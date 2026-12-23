@@ -245,6 +245,11 @@ func (s *ProxyService) ListProxies() []model.ProxyNode {
 	return s.store.Get().Proxies
 }
 
+// ListSSHKeys returns discovered local SSH private key paths for the current user.
+func (s *ProxyService) ListSSHKeys() []string {
+	return proxy.ListLocalSSHKeys()
+}
+
 func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) {
 	if strings.TrimSpace(node.Name) == "" || strings.TrimSpace(node.Host) == "" {
 		return node, errors.New("节点名称与服务器地址不能为空")
@@ -254,6 +259,10 @@ func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) 
 	}
 	if node.Protocol == "" {
 		node.Protocol = "SOCKS5"
+	}
+	if strings.EqualFold(node.Protocol, "SSH") &&
+		(strings.EqualFold(node.AuthType, "PrivateKey") || strings.TrimSpace(node.PrivateKeyPath) != "") {
+		node.PrivateKeyPath = proxy.ExpandSSHKeyPath(node.PrivateKeyPath)
 	}
 	if node.Source == "" {
 		node.Source = "手动添加"

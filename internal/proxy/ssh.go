@@ -48,19 +48,92 @@ func (d *SSHDialer) Close() error {
 	return nil
 }
 
+// ListLocalSSHKeys returns absolute paths of likely SSH private key files found in ~/.ssh.
+func ListLocalSSHKeys() []string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	sshDir := filepath.Join(home, ".ssh")
+	entries, err := os.ReadDir(sshDir)
+	if err != nil {
+		return nil
+	}
+	skipNames := map[string]bool{
+		"config":          true,
+		"known_hosts":     true,
+		"known_hosts.old": true,
+		"authorized_keys": true,
+		"environment":     true,
+	}
+	preferredOrder := []string{"id_ed25519", "id_ecdsa", "id_rsa", "id_dsa"}
+	found := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		if strings.HasSuffix(lower, ".pub") || strings.HasPrefix(lower, "known_hosts") || strings.HasPrefix(lower, "config.") || skipNames[lower] {
+			continue
+		}
+		fullPath := filepath.Join(sshDir, name)
+		info, err := os.Stat(fullPath)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		found[name] = fullPath
+	}
+
+	var keys []string
+	added := make(map[string]bool, len(found))
+	for _, name := range preferredOrder {
+		if p, ok := found[name]; ok {
+			keys = append(keys, p)
+			added[name] = true
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if added[name] {
+			continue
+		}
+		if p, ok := found[name]; ok {
+			keys = append(keys, p)
+		}
+	}
+	return keys
+}
+
+// ExpandSSHKeyPath expands leading ~ against the current user's home directory.
+// When raw is empty, it returns the first discovered local SSH key if available.
+func ExpandSSHKeyPath(raw string) string {
+	keyPath := strings.TrimSpace(raw)
+	if keyPath == "" {
+		if keys := ListLocalSSHKeys(); len(keys) > 0 {
+			return keys[0]
+		}
+		keyPath = "~/.ssh/id_ed25519"
+	}
+	if keyPath == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home
+		}
+		return keyPath
+	}
+	if strings.HasPrefix(keyPath, "~/") || strings.HasPrefix(keyPath, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, keyPath[2:])
+		}
+	}
+	return keyPath
+}
+
 func (d *SSHDialer) buildSSHConfig() (*ssh.ClientConfig, error) {
 	var authMethods []ssh.AuthMethod
 	useKey := strings.EqualFold(d.node.AuthType, "PrivateKey") || d.node.PrivateKeyPath != ""
 	if useKey {
-		keyPath := d.node.PrivateKeyPath
-		if keyPath == "" {
-			keyPath = "~/.ssh/id_ed25519"
-		}
-		if strings.HasPrefix(keyPath, "~/") {
-			if home, err := os.UserHomeDir(); err == nil {
-				keyPath = filepath.Join(home, keyPath[2:])
-			}
-		}
+		keyPath := ExpandSSHKeyPath(d.node.PrivateKeyPath)
 		keyBytes, err := os.ReadFile(keyPath)
 		if err != nil {
 			return nil, fmt.Errorf("read ssh private key %s: %w", keyPath, err)

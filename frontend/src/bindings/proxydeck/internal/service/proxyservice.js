@@ -65,6 +65,14 @@ export function ListProxies() {
 }
 
 /**
+ * ListSSHKeys returns discovered local SSH private key paths for the current user.
+ * @returns {$CancellablePromise<string[] | null>}
+ */
+export function ListSSHKeys() {
+    return $Call.ByID(1726961027);
+}
+
+/**
  * @returns {$CancellablePromise<model$0.Subscription[] | null>}
  */
 export function ListSubscriptions() {

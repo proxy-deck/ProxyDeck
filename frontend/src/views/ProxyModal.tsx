@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { AutoComplete, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { api } from '../api/client';
 import type { ProxyNode } from '../types';
 
 interface ProxyModalProps {
@@ -12,7 +13,30 @@ interface ProxyModalProps {
 export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel, onSave }) => {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  const [sshKeys, setSshKeys] = useState<string[]>([]);
   const protocol = Form.useWatch('protocol', form) || 'SOCKS5';
+  const authType = Form.useWatch('authType', form) || 'Password';
+
+  useEffect(() => {
+    if (!open || protocol !== 'SSH') return;
+    let cancelled = false;
+    api.proxy
+      .listSSHKeys()
+      .then((keys) => {
+        if (cancelled) return;
+        setSshKeys(keys);
+        const current = String(form.getFieldValue('privateKeyPath') || '').trim();
+        if (!current && keys.length > 0 && form.getFieldValue('authType') === 'PrivateKey') {
+          form.setFieldValue('privateKeyPath', keys[0]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSshKeys([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, protocol, authType, form]);
 
   useEffect(() => {
     if (open) {
@@ -175,13 +199,13 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
         ) : (
           <div className="grid grid-cols-2 gap-3">
             <Form.Item label="用户名（可选）" name="username" className="mb-3">
-              <Input />
+              <Input autoCapitalize="none" autoCorrect="off" spellCheck={false} />
             </Form.Item>
             {protocol === 'SSH' ? (
               <Form.Item label="认证方式" name="authType" className="mb-3">
                 <Select
                   options={[
-                    { value: 'PrivateKey', label: 'SSH 私钥 (~/.ssh/id_ed25519)' },
+                    { value: 'PrivateKey', label: 'SSH 私钥' },
                     { value: 'Password', label: '密码认证' },
                   ]}
                 />
@@ -197,7 +221,14 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
         {protocol === 'SSH' && (
           <div className="grid grid-cols-2 gap-3">
             <Form.Item label="私钥路径" name="privateKeyPath" className="mb-3">
-              <Input className="font-mono" placeholder="~/.ssh/id_ed25519" />
+              <AutoComplete
+                className="font-mono"
+                options={sshKeys.map((p) => ({ value: p, label: p }))}
+                placeholder={sshKeys[0] || '未检测到 ~/.ssh 私钥，可输入绝对路径'}
+                filterOption={(inputValue, option) =>
+                  String(option?.value || '').toLowerCase().includes(inputValue.toLowerCase())
+                }
+              />
             </Form.Item>
             <Form.Item label="密码 / 私钥口令" name="password" className="mb-3">
               <Input.Password />

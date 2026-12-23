@@ -79,6 +79,7 @@ export const api = {
   },
   proxy: {
     list: async (): Promise<ProxyNode[]> => ((await ProxySvc.ListProxies()) || []) as unknown as ProxyNode[],
+    listSSHKeys: async (): Promise<string[]> => ((await ProxySvc.ListSSHKeys()) || []) as unknown as string[],
     save: (node: ProxyNode): Promise<ProxyNode> => ProxySvc.SaveProxy(node as never) as unknown as Promise<ProxyNode>,
     remove: (id: string) => ProxySvc.DeleteProxy(id),
     testOne: (id: string): Promise<LatencyResultItem> => ProxySvc.TestLatency(id) as unknown as Promise<LatencyResultItem>,
