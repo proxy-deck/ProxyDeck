@@ -1,0 +1,63 @@
+package dns
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+
+	mdns "github.com/miekg/dns"
+
+	"proxydeck/internal/proxy"
+)
+
+// DoHClient executes RFC 8484 DNS-over-HTTPS queries through a chosen proxy.Dialer.
+type DoHClient struct{}
+
+func NewDoHClient() *DoHClient { return &DoHClient{} }
+
+// Query sends a raw DNS wire-format query to dohURL via dialer.
+func (c *DoHClient) Query(ctx context.Context, dohURL string, rawQuery []byte, dialer proxy.Dialer) (*mdns.Msg, error) {
+	qctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	transport := &http.Transport{
+		DisableKeepAlives: false,
+	}
+	if dialer != nil {
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		}
+	}
+	defer transport.CloseIdleConnections()
+
+	client := &http.Client{Transport: transport}
+	req, err := http.NewRequestWithContext(qctx, http.MethodPost, dohURL, bytes.NewReader(rawQuery))
+	if err != nil {
+		return nil, fmt.Errorf("doh request build: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("doh query %s: %w", dohURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("doh HTTP %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil, fmt.Errorf("doh read body: %w", err)
+	}
+	var msg mdns.Msg
+	if err := msg.Unpack(body); err != nil {
+		return nil, fmt.Errorf("doh unpack dns message: %w", err)
+	}
+	return &msg, nil
+}

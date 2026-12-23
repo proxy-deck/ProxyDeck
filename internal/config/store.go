@@ -1,0 +1,298 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+
+	"proxydeck/internal/model"
+)
+
+// Store handles thread-safe atomic persistence of the application configuration.
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	cfg  model.Config
+}
+
+// DefaultPath returns the default configuration file path under UserConfigDir.
+func DefaultPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user config dir: %w", err)
+	}
+	return filepath.Join(dir, "ProxyDeck", "config.json"), nil
+}
+
+// DefaultConfig creates a clean default configuration aligned with the ProxyDeck prototype.
+func DefaultConfig() model.Config {
+	tunName := "utun"
+	if runtime.GOOS == "windows" {
+		tunName = "wintun0"
+	}
+	return model.Config{
+		Proxies:       []model.ProxyNode{},
+		Subscriptions: []model.Subscription{},
+		ProxyGroups:   []model.ProxyGroup{},
+		Rules: []model.RoutingRule{
+			{
+				ID:        "rule-catchall",
+				Processes: []string{},
+				Dests:     []string{"*"},
+				Target:    "DIRECT",
+				Enabled:   true,
+				Hits:      0,
+				Note:      "未命中规则默认直连",
+			},
+		},
+		DNS: model.DNSConfig{
+			Mode:           "fake-ip",
+			FakeIPCidr:     "198.18.0.1/16",
+			FakeIPPoolSize: 65535,
+			DohProxyID:     "DIRECT",
+			SelectedDohID:  "doh1",
+			DohServers: []model.DohServer{
+				{ID: "doh1", Name: "Google DNS", URL: "https://dns.google/dns-query"},
+				{ID: "doh2", Name: "Cloudflare", URL: "https://cloudflare-dns.com/dns-query"},
+				{ID: "doh3", Name: "AliDNS (阿里)", URL: "https://dns.alidns.com/dns-query"},
+				{ID: "doh4", Name: "DNSPod (腾讯)", URL: "https://doh.pub/dns-query"},
+			},
+			CacheDefaultTTL: 300,
+			CacheMinTTL:     60,
+			CacheMaxTTL:     3600,
+		},
+		StaticDNS: []model.StaticDNSRule{},
+		ExcludedDomains: []string{
+			"*.lan",
+			"*.local",
+			"localhost",
+			"*.home.arpa",
+			"*.msftconnecttest.com",
+			"time.windows.com",
+		},
+		Settings: model.AppSettings{
+			ThemeMode:      "light",
+			PrimaryColor:   "#1677ff",
+			WindowPlatform: "auto",
+			AutoStart:      false,
+			AutoStartTun:   false,
+			StartMinimized: false,
+			CloseAction:    "tray",
+			TunName:        tunName,
+			TunMTU:         9000,
+			LogRetention:   1000,
+		},
+	}
+}
+
+// NewStore loads configuration from path, or creates and saves DefaultConfig if absent.
+func NewStore(path string) (*Store, error) {
+	if path == "" {
+		var err error
+		path, err = DefaultPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	s := &Store{
+		path: path,
+		cfg:  DefaultConfig(),
+	}
+	if err := s.load(); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if saveErr := s.saveLocked(); saveErr != nil {
+				return nil, saveErr
+			}
+			return s, nil
+		}
+		return nil, err
+	}
+	s.normalizeLocked()
+	return s, nil
+}
+
+// Path returns the underlying config file path.
+func (s *Store) Path() string {
+	return s.path
+}
+
+// Get returns a deep copy of the current configuration.
+func (s *Store) Get() model.Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneConfig(s.cfg)
+}
+
+// Update atomically applies mutator to the config and persists it to disk.
+func (s *Store) Update(mutator func(cfg *model.Config) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	draft := cloneConfig(s.cfg)
+	if err := mutator(&draft); err != nil {
+		return err
+	}
+	s.cfg = draft
+	s.normalizeLocked()
+	return s.saveLocked()
+}
+
+// Save replaces the entire config and writes it atomically.
+func (s *Store) Save(cfg model.Config) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg = cloneConfig(cfg)
+	s.normalizeLocked()
+	return s.saveLocked()
+}
+
+func (s *Store) load() error {
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return err
+	}
+	var cfg model.Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("parse config %s: %w", s.path, err)
+	}
+	s.cfg = cfg
+	return nil
+}
+
+func (s *Store) normalizeLocked() {
+	def := DefaultConfig()
+	if s.cfg.Proxies == nil {
+		s.cfg.Proxies = []model.ProxyNode{}
+	}
+	if s.cfg.Subscriptions == nil {
+		s.cfg.Subscriptions = []model.Subscription{}
+	}
+	if s.cfg.ProxyGroups == nil {
+		s.cfg.ProxyGroups = []model.ProxyGroup{}
+	}
+	if s.cfg.StaticDNS == nil {
+		s.cfg.StaticDNS = []model.StaticDNSRule{}
+	}
+	if s.cfg.ExcludedDomains == nil {
+		s.cfg.ExcludedDomains = def.ExcludedDomains
+	}
+	if len(s.cfg.Rules) == 0 {
+		s.cfg.Rules = def.Rules
+	}
+	// Ensure catch-all rule exists and stays at the bottom.
+	var normal, catchAll []model.RoutingRule
+	for _, r := range s.cfg.Rules {
+		if r.Processes == nil {
+			r.Processes = []string{}
+		}
+		if len(r.Dests) == 0 {
+			r.Dests = []string{"*"}
+		}
+		if model.IsCatchAllRule(r) {
+			catchAll = append(catchAll, r)
+		} else {
+			normal = append(normal, r)
+		}
+	}
+	if len(catchAll) == 0 {
+		catchAll = def.Rules
+	}
+	s.cfg.Rules = append(normal, catchAll...)
+
+	if s.cfg.DNS.Mode != "fake-ip" && s.cfg.DNS.Mode != "local-doh" {
+		s.cfg.DNS.Mode = def.DNS.Mode
+	}
+	if s.cfg.DNS.FakeIPCidr == "" {
+		s.cfg.DNS.FakeIPCidr = def.DNS.FakeIPCidr
+	}
+	if s.cfg.DNS.FakeIPPoolSize <= 0 {
+		s.cfg.DNS.FakeIPPoolSize = def.DNS.FakeIPPoolSize
+	}
+	if s.cfg.DNS.DohProxyID == "" {
+		s.cfg.DNS.DohProxyID = "DIRECT"
+	}
+	if len(s.cfg.DNS.DohServers) == 0 {
+		s.cfg.DNS.DohServers = def.DNS.DohServers
+	}
+	if s.cfg.DNS.SelectedDohID == "" {
+		s.cfg.DNS.SelectedDohID = s.cfg.DNS.DohServers[0].ID
+	}
+	if s.cfg.DNS.CacheDefaultTTL <= 0 {
+		s.cfg.DNS.CacheDefaultTTL = def.DNS.CacheDefaultTTL
+	}
+	if s.cfg.DNS.CacheMinTTL <= 0 {
+		s.cfg.DNS.CacheMinTTL = def.DNS.CacheMinTTL
+	}
+	if s.cfg.DNS.CacheMaxTTL < s.cfg.DNS.CacheMinTTL {
+		s.cfg.DNS.CacheMaxTTL = def.DNS.CacheMaxTTL
+	}
+
+	if s.cfg.Settings.ThemeMode == "" {
+		s.cfg.Settings.ThemeMode = def.Settings.ThemeMode
+	}
+	if s.cfg.Settings.PrimaryColor == "" {
+		s.cfg.Settings.PrimaryColor = def.Settings.PrimaryColor
+	}
+	if s.cfg.Settings.WindowPlatform == "" {
+		s.cfg.Settings.WindowPlatform = def.Settings.WindowPlatform
+	}
+	if s.cfg.Settings.CloseAction == "" {
+		s.cfg.Settings.CloseAction = def.Settings.CloseAction
+	}
+	if s.cfg.Settings.TunName == "" {
+		s.cfg.Settings.TunName = def.Settings.TunName
+	}
+	if s.cfg.Settings.TunMTU <= 0 {
+		s.cfg.Settings.TunMTU = def.Settings.TunMTU
+	}
+	if s.cfg.Settings.LogRetention <= 0 {
+		s.cfg.Settings.LogRetention = def.Settings.LogRetention
+	}
+}
+
+func (s *Store) saveLocked() error {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create config dir %s: %w", dir, err)
+	}
+	data, err := json.MarshalIndent(s.cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+
+	tmpPath := s.path + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("open temp config: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write temp config: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("sync temp config: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close temp config: %w", err)
+	}
+	if err := os.Rename(tmpPath, s.path); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("rename temp config: %w", err)
+	}
+	return nil
+}
+
+func cloneConfig(src model.Config) model.Config {
+	data, _ := json.Marshal(src)
+	var dst model.Config
+	_ = json.Unmarshal(data, &dst)
+	return dst
+}

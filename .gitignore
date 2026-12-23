@@ -1,0 +1,26 @@
+# Binaries and build outputs
+/bin/
+/build/ProxyDeck
+*.exe
+*.dll
+*.so
+*.dylib
+*.app
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Logs / temp / secrets
+*.log
+.env
+.env.*

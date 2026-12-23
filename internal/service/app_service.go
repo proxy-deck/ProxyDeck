@@ -1,0 +1,258 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"proxydeck/internal/config"
+	"proxydeck/internal/daemon"
+	"proxydeck/internal/dns"
+	"proxydeck/internal/model"
+	"proxydeck/internal/sys"
+	"proxydeck/internal/tracker"
+	"proxydeck/internal/tun"
+)
+
+const AppVersion = "1.0.0"
+
+// AppService exposes runtime info, global settings, TUN control, and window management.
+type AppService struct {
+	mu      sync.Mutex
+	store   *config.Store
+	tun     *tun.Engine
+	dns     *dns.Engine
+	tracker *tracker.Tracker
+	helper  *daemon.Client
+	app     *application.App
+	window  *application.WebviewWindow
+	lastErr string
+}
+
+func NewAppService(store *config.Store, tunEng *tun.Engine, dnsEng *dns.Engine, trk *tracker.Tracker, helper *daemon.Client) *AppService {
+	return &AppService{
+		store:   store,
+		tun:     tunEng,
+		dns:     dnsEng,
+		tracker: trk,
+		helper:  helper,
+	}
+}
+
+// AttachWails connects the Wails v3 App and main window references after initialization.
+func (s *AppService) AttachWails(app *application.App, win *application.WebviewWindow) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.app = app
+	s.window = win
+}
+
+func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
+	s.mu.Lock()
+	lastErr := s.lastErr
+	s.mu.Unlock()
+
+	helperInstalled := daemon.IsInstalled()
+	helperRunning := false
+	tunRunning := s.tun != nil && s.tun.IsRunning()
+
+	if s.helper != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		if ping, err := s.helper.Ping(ctx); err == nil && ping.OK {
+			helperRunning = true
+			tunRunning = ping.TunRunning
+			if lastErr == "" {
+				lastErr = ping.LastError
+			}
+		}
+		cancel()
+	}
+	if lastErr == "" && s.tun != nil {
+		lastErr = s.tun.LastError()
+	}
+	return model.RuntimeInfo{
+		OS:              runtime.GOOS,
+		IsElevated:      sys.IsElevated(),
+		HelperInstalled: helperInstalled,
+		HelperRunning:   helperRunning,
+		TunRunning:      tunRunning,
+		TunError:        lastErr,
+		Version:         AppVersion,
+	}
+}
+
+// InstallHelper installs the privileged proxydeck-helper daemon (one-time admin prompt).
+func (s *AppService) InstallHelper() (model.RuntimeInfo, error) {
+	if err := daemon.Install(""); err != nil {
+		return s.GetRuntimeInfo(), err
+	}
+	// Wait briefly for LaunchDaemon / Task Scheduler to bring up the socket.
+	if s.helper != nil {
+		for i := 0; i < 20; i++ {
+			if s.helper.IsRunning() {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	return s.GetRuntimeInfo(), nil
+}
+
+// UninstallHelper stops TUN and removes the privileged proxydeck-helper daemon.
+func (s *AppService) UninstallHelper() (model.RuntimeInfo, error) {
+	if s.helper != nil && s.helper.IsRunning() {
+		_, _ = s.helper.StopTUN(context.Background())
+	}
+	if err := daemon.Uninstall(); err != nil {
+		return s.GetRuntimeInfo(), err
+	}
+	return s.GetRuntimeInfo(), nil
+}
+
+// SyncHelperConfig pushes the current config snapshot to the running helper daemon.
+func (s *AppService) SyncHelperConfig() {
+	if s.helper == nil || !s.helper.IsRunning() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = s.helper.SyncConfig(ctx, s.store.Get())
+}
+
+func (s *AppService) GetSettings() model.AppSettings {
+	return s.store.Get().Settings
+}
+
+func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings, error) {
+	if settings.TunMTU <= 0 {
+		settings.TunMTU = 9000
+	}
+	if settings.LogRetention <= 0 {
+		settings.LogRetention = 1000
+	}
+	if err := s.store.Update(func(cfg *model.Config) error {
+		cfg.Settings = settings
+		return nil
+	}); err != nil {
+		return settings, err
+	}
+	if err := sys.SetAutoStart(settings.AutoStart, ""); err != nil {
+		// Log non-fatal autostart error without failing settings save.
+		fmt.Printf("autostart update warning: %v\n", err)
+	}
+	s.dns.SetLogRetention(settings.LogRetention)
+	s.tracker.SetLogRetention(settings.LogRetention)
+	s.SyncHelperConfig()
+	return settings, nil
+}
+
+func (s *AppService) ToggleTUN(enable bool) (model.RuntimeInfo, error) {
+	// Prefer privileged helper daemon so the main GUI never needs root.
+	if s.helper != nil && s.helper.IsRunning() {
+		var err error
+		if enable {
+			_, err = s.helper.StartTUN(context.Background(), s.store.Get())
+		} else {
+			_, err = s.helper.StopTUN(context.Background())
+		}
+		s.mu.Lock()
+		if err != nil {
+			s.lastErr = err.Error()
+		} else {
+			s.lastErr = ""
+		}
+		s.mu.Unlock()
+		return s.GetRuntimeInfo(), err
+	}
+
+	if s.tun == nil {
+		return s.GetRuntimeInfo(), errors.New("TUN engine unavailable")
+	}
+	if !enable {
+		err := s.tun.Stop()
+		s.mu.Lock()
+		if err != nil {
+			s.lastErr = err.Error()
+		} else {
+			s.lastErr = ""
+		}
+		s.mu.Unlock()
+		return s.GetRuntimeInfo(), err
+	}
+
+	if !sys.IsElevated() {
+		errMsg := "HELPER_REQUIRED: 尚未安装或启动特权后台服务（仅需授权一次，之后主程序免密运行）。"
+		s.mu.Lock()
+		s.lastErr = errMsg
+		s.mu.Unlock()
+		return s.GetRuntimeInfo(), errors.New(errMsg)
+	}
+
+	cfg := s.store.Get()
+	err := s.tun.Start(context.Background(), cfg.Settings, cfg.DNS)
+	s.mu.Lock()
+	if err != nil {
+		s.lastErr = err.Error()
+	} else {
+		s.lastErr = ""
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return s.GetRuntimeInfo(), err
+	}
+	return s.GetRuntimeInfo(), nil
+}
+
+func (s *AppService) WindowMinimize() {
+	s.mu.Lock()
+	win := s.window
+	s.mu.Unlock()
+	if win != nil {
+		win.Minimise()
+	}
+}
+
+func (s *AppService) WindowToggleMaximize() {
+	s.mu.Lock()
+	win := s.window
+	s.mu.Unlock()
+	if win != nil {
+		win.ToggleMaximise()
+	}
+}
+
+func (s *AppService) WindowClose() {
+	s.mu.Lock()
+	win := s.window
+	app := s.app
+	s.mu.Unlock()
+	if s.store.Get().Settings.CloseAction == "quit" {
+		if s.tun != nil {
+			_ = s.tun.Stop()
+		}
+		if app != nil {
+			app.Quit()
+		}
+		return
+	}
+	if win != nil {
+		win.Hide()
+	}
+}
+
+func (s *AppService) Quit() {
+	s.mu.Lock()
+	app := s.app
+	s.mu.Unlock()
+	if s.tun != nil {
+		_ = s.tun.Stop()
+	}
+	if app != nil {
+		app.Quit()
+	}
+}

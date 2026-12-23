@@ -1,0 +1,43 @@
+# Wails v3 project configuration for ProxyDeck
+version: '3'
+
+info:
+  companyName: "ProxyDeck"
+  productName: "ProxyDeck"
+  productIdentifier: "com.proxydeck.app"
+  description: "Cross-platform transparent proxy desktop client"
+  copyright: "(c) 2026, ProxyDeck"
+  comments: "ProxyDeck Desktop Client"
+  version: "1.0.0"
+
+dev_mode:
+  root_path: .
+  log_level: info
+  debounce: 1000
+  ignore:
+    dir:
+      - .git
+      - node_modules
+      - frontend
+      - bin
+      - build
+    file:
+      - .DS_Store
+      - .gitignore
+      - .gitkeep
+      - "*_test.go"
+    watched_extension:
+      - "*.go"
+    git_ignore: true
+  executes:
+    - cmd: wails3 task common:dev:prepare
+      type: blocking
+    - cmd: wails3 task common:dev:frontend
+      type: background
+      readiness:
+        http: "http://localhost:9245/"
+        timeout: "60s"
+        interval: "200ms"
+    - cmd: wails3 task run
+      type: primary
+      exit_policy: shutdown

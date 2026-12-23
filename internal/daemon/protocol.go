@@ -1,0 +1,61 @@
+package daemon
+
+import (
+	"runtime"
+
+	"proxydeck/internal/model"
+)
+
+// DefaultSocketPath returns the platform default Unix domain socket path for proxydeck-helper.
+func DefaultSocketPath() string {
+	if runtime.GOOS == "windows" {
+		return `C:\ProgramData\ProxyDeck\proxydeck-helper.sock`
+	}
+	return "/var/run/proxydeck-helper.sock"
+}
+
+// PingResponse is returned by GET /v1/ping.
+type PingResponse struct {
+	OK         bool   `json:"ok"`
+	Version    string `json:"version"`
+	Elevated   bool   `json:"elevated"`
+	TunRunning bool   `json:"tunRunning"`
+	LastError  string `json:"lastError,omitempty"`
+}
+
+// ErrorResponse is returned on non-2xx helper API responses.
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+// EditCacheRequest is the payload for POST /v1/dns/cache/edit.
+type EditCacheRequest struct {
+	Domain string `json:"domain"`
+	IP     string `json:"ip"`
+	TTL    int    `json:"ttl"`
+}
+
+// DomainRequest is used for POST /v1/dns/cache/delete.
+type DomainRequest struct {
+	Domain string `json:"domain"`
+}
+
+// IDRequest is used for POST /v1/conn/close.
+type IDRequest struct {
+	ID string `json:"id"`
+}
+
+// PIDRequest is used for POST /v1/conn/kill-pid.
+type PIDRequest struct {
+	PID int `json:"pid"`
+}
+
+// CloseCountResponse is returned by close-all and kill-pid.
+type CloseCountResponse struct {
+	Closed int `json:"closed"`
+}
+
+// StartTUNRequest contains the full config snapshot needed to start TUN in the daemon.
+type StartTUNRequest struct {
+	Config model.Config `json:"config"`
+}

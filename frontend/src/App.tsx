@@ -1,0 +1,710 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { App as AntdApp, ConfigProvider, theme } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
+import { api, isWailsRuntime } from './api/client';
+import { TitleBar } from './components/TitleBar';
+import { ProxyPoolView } from './views/ProxyPoolView';
+import { RulesView } from './views/RulesView';
+import { ConnectionsView } from './views/ConnectionsView';
+import { LogsView } from './views/LogsView';
+import { DnsView } from './views/DnsView';
+import { SettingsView } from './views/SettingsView';
+import type {
+  ActiveConnection,
+  AppSettings,
+  ConnectionLog,
+  DNSCacheEntry,
+  DNSConfig,
+  DNSLogEntry,
+  NavKey,
+  ProxyGroup,
+  ProxyNode,
+  RoutingRule,
+  RuntimeInfo,
+  StaticDNSRule,
+  Subscription,
+  TrafficPoint,
+} from './types';
+
+const DEFAULT_SETTINGS: AppSettings = {
+  themeMode: 'light',
+  primaryColor: '#1677ff',
+  windowPlatform: 'auto',
+  autoStart: false,
+  autoStartTun: false,
+  startMinimized: false,
+  closeAction: 'tray',
+  tunName: 'utun',
+  tunMtu: 9000,
+  logRetention: 1000,
+};
+
+const DEFAULT_DNS: DNSConfig = {
+  mode: 'fake-ip',
+  fakeIpCidr: '198.18.0.1/16',
+  fakeIpPoolSize: 65535,
+  dohProxyId: 'DIRECT',
+  selectedDohId: 'doh1',
+  dohServers: [
+    { id: 'doh1', name: 'Google DNS', url: 'https://dns.google/dns-query' },
+    { id: 'doh2', name: 'Cloudflare', url: 'https://cloudflare-dns.com/dns-query' },
+    { id: 'doh3', name: 'AliDNS (阿里)', url: 'https://dns.alidns.com/dns-query' },
+    { id: 'doh4', name: 'DNSPod (腾讯)', url: 'https://doh.pub/dns-query' },
+  ],
+  cacheDefaultTtl: 300,
+  cacheMinTtl: 60,
+  cacheMaxTtl: 3600,
+};
+
+const DEFAULT_RUNTIME: RuntimeInfo = {
+  os: 'darwin',
+  isElevated: false,
+  tunRunning: false,
+  version: '1.0.0',
+};
+
+const ProxyDeckShell: React.FC<{
+  settings: AppSettings;
+  setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
+}> = ({ settings, setSettings }) => {
+  const { message, modal } = AntdApp.useApp();
+  const { token } = theme.useToken();
+
+  const [activeNav, setActiveNav] = useState<NavKey>('proxies');
+  const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo>(DEFAULT_RUNTIME);
+  const [tunLoading, setTunLoading] = useState(false);
+
+  const [proxies, setProxies] = useState<ProxyNode[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [proxyGroups, setProxyGroups] = useState<ProxyGroup[]>([]);
+  const [rules, setRules] = useState<RoutingRule[]>([]);
+  const [connections, setConnections] = useState<ActiveConnection[]>([]);
+  const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
+  const [dnsConfig, setDnsConfig] = useState<DNSConfig>(DEFAULT_DNS);
+  const [dnsLogs, setDnsLogs] = useState<DNSLogEntry[]>([]);
+  const [dnsCache, setDnsCache] = useState<DNSCacheEntry[]>([]);
+  const [staticDns, setStaticDns] = useState<StaticDNSRule[]>([]);
+  const [excludedDomains, setExcludedDomains] = useState<string[]>([
+    '*.lan',
+    '*.local',
+    'localhost',
+    '*.home.arpa',
+  ]);
+
+  const [upRate, setUpRate] = useState(0);
+  const [downRate, setDownRate] = useState(0);
+  const [totalUpBytes, setTotalUpBytes] = useState(0);
+  const [totalDownBytes, setTotalDownBytes] = useState(0);
+  const [trafficRange, setTrafficRange] = useState('1m');
+  const [trafficHistory, setTrafficHistory] = useState<TrafficPoint[]>([]);
+  const [livePaused, setLivePaused] = useState(false);
+  const [presetRuleDraft, setPresetRuleDraft] = useState<Partial<RoutingRule> | null>(null);
+
+  const loadAll = useCallback(async () => {
+    if (!isWailsRuntime()) return;
+    try {
+      const [rt, st, prx, subs, grps, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
+        await Promise.all([
+          api.app.getRuntimeInfo(),
+          api.app.getSettings(),
+          api.proxy.list(),
+          api.proxy.listSubs(),
+          api.proxy.listGroups(),
+          api.rule.list(),
+          api.dns.getConfig(),
+          api.dns.listStatic(),
+          api.dns.listExcluded(),
+          api.conn.getHistory('1m'),
+          api.conn.listActive(),
+          api.conn.listLogs(),
+          api.dns.listLogs(),
+          api.dns.listCache(),
+        ]);
+      setRuntimeInfo(rt);
+      setSettings(st);
+      setProxies(prx);
+      setSubscriptions(subs);
+      setProxyGroups(grps);
+      setRules(rls);
+      setDnsConfig(dnsCfg);
+      setStaticDns(stDns);
+      setExcludedDomains(excl);
+      setTrafficHistory(hist);
+      setConnections(conns);
+      setConnLogs(cLogs);
+      setDnsLogs(dLogs);
+      setDnsCache(dCache);
+    } catch (err) {
+      message.error(`初始化数据失败：${String(err)}`);
+    }
+  }, [message, setSettings]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  // Subscribe to Wails 1s telemetry snapshot.
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    const unsub = api.subscribeTelemetry((snap) => {
+      setRuntimeInfo((prev) => ({ ...prev, tunRunning: snap.tunRunning }));
+      if (livePaused) return;
+      setUpRate(snap.upRate || 0);
+      setDownRate(snap.downRate || 0);
+      setTotalUpBytes(snap.totalUpBytes || 0);
+      setTotalDownBytes(snap.totalDownBytes || 0);
+      setConnections(snap.connections || []);
+      if (snap.ruleHits) {
+        setRules((prev) =>
+          prev.map((r) =>
+            snap.ruleHits[r.id] !== undefined ? { ...r, hits: snap.ruleHits[r.id] } : r
+          )
+        );
+      }
+      if (trafficRange === '1m' && snap.latestPoint) {
+        setTrafficHistory((prev) => [...prev.slice(-19), snap.latestPoint]);
+      }
+    });
+    return unsub;
+  }, [livePaused, trafficRange]);
+
+  // Refresh log/cache tabs when user navigates to them.
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    if (activeNav === 'logs') {
+      api.conn.listLogs().then(setConnLogs).catch(() => {});
+    } else if (activeNav === 'dns') {
+      api.dns.listLogs().then(setDnsLogs).catch(() => {});
+      api.dns.listCache().then(setDnsCache).catch(() => {});
+    }
+  }, [activeNav]);
+
+  const effectivePlatform: 'mac' | 'win' = useMemo(() => {
+    if (settings.windowPlatform === 'mac') return 'mac';
+    if (settings.windowPlatform === 'win') return 'win';
+    return runtimeInfo.os === 'windows' ? 'win' : 'mac';
+  }, [settings.windowPlatform, runtimeInfo.os]);
+
+  const resolveTargetLabel = useCallback(
+    (targetId: string): string => {
+      if (targetId === 'DIRECT') return 'DIRECT · 直连';
+      if (targetId === 'REJECT') return 'REJECT · 阻断';
+      if (targetId.startsWith('sub-group:')) {
+        const subId = targetId.slice('sub-group:'.length);
+        const sub = subscriptions.find((s) => s.id === subId);
+        return sub ? `订阅 · ${sub.name}` : '订阅规则组';
+      }
+      const grp = proxyGroups.find((g) => g.id === targetId);
+      if (grp) return `${grp.name} (${grp.mode === 'chain' ? 'Chain' : 'LB'})`;
+      const found = proxies.find((p) => p.id === targetId);
+      return found ? found.name : targetId;
+    },
+    [proxies, proxyGroups, subscriptions]
+  );
+
+  const resolveTargetColor = useCallback(
+    (targetId: string): string => {
+      if (targetId === 'DIRECT') return 'green';
+      if (targetId === 'REJECT') return 'red';
+      if (targetId.startsWith('sub-group:')) return 'geekblue';
+      const grp = proxyGroups.find((g) => g.id === targetId);
+      if (grp) return grp.mode === 'chain' ? 'purple' : 'cyan';
+      return 'blue';
+    },
+    [proxyGroups]
+  );
+
+  const activeConnCountByRule = useMemo(() => {
+    const map: Record<string, number> = {};
+    connections.forEach((c) => {
+      if (c.ruleId) map[c.ruleId] = (map[c.ruleId] || 0) + 1;
+    });
+    return map;
+  }, [connections]);
+
+  const handleInstallHelper = async () => {
+    if (!isWailsRuntime()) {
+      message.info('请在 Wails 桌面客户端中安装特权后台服务');
+      return;
+    }
+    const hide = message.loading('正在请求系统授权并安装后台守护服务...', 0);
+    try {
+      const info = await api.app.installHelper();
+      setRuntimeInfo(info);
+      hide();
+      if (info.helperRunning) {
+        message.success('后台守护服务安装并启动成功，现在可免密开启 TUN！');
+      } else {
+        message.warning('后台服务已安装，正在等待启动');
+      }
+    } catch (err) {
+      hide();
+      message.error(`安装后台服务失败：${String(err)}`);
+    }
+  };
+
+  const handleUninstallHelper = async () => {
+    if (!isWailsRuntime()) return;
+    const hide = message.loading('正在请求系统授权并卸载后台守护服务...', 0);
+    try {
+      const info = await api.app.uninstallHelper();
+      setRuntimeInfo(info);
+      hide();
+      message.info('已卸载后台守护服务');
+    } catch (err) {
+      hide();
+      message.error(`卸载后台服务失败：${String(err)}`);
+    }
+  };
+
+  const handleToggleTun = async (enable: boolean) => {
+    if (!isWailsRuntime()) {
+      message.info('当前为浏览器预览模式，请在 Wails 桌面客户端中启用真实 TUN');
+      return;
+    }
+    setTunLoading(true);
+    try {
+      const info = await api.app.toggleTUN(enable);
+      setRuntimeInfo(info);
+      message.success(enable ? 'TUN 虚拟网卡已启动，gVisor 协议栈接管流量' : '已停止 TUN 流量拦截并恢复系统 DNS');
+    } catch (err) {
+      const msg = String(err);
+      if (msg.includes('HELPER_REQUIRED') || msg.includes('PRIVILEGE_REQUIRED')) {
+        modal.confirm({
+          title: '需要安装特权后台服务（仅需一次授权）',
+          content:
+            '主程序本身不需要 root / 管理员权限运行。点击「立即安装」后，系统会请求一次管理员密码，将 proxydeck-helper 注册为开机自启的后台服务；之后开机与开关 TUN 均无需再输入密码。',
+          okText: '立即安装',
+          cancelText: '稍后再说',
+          onOk: handleInstallHelper,
+        });
+      } else {
+        message.error(`TUN 操作失败：${msg}`);
+      }
+    } finally {
+      setTunLoading(false);
+    }
+  };
+
+  const handleSaveProxy = async (node: ProxyNode) => {
+    try {
+      if (isWailsRuntime()) {
+        await api.proxy.save(node);
+        setProxies(await api.proxy.list());
+      } else {
+        setProxies((prev) =>
+          node.id ? prev.map((p) => (p.id === node.id ? node : p)) : [{ ...node, id: `p-${Date.now()}` }, ...prev]
+        );
+      }
+      message.success(node.id ? `已更新节点「${node.name}」` : `已添加节点「${node.name}」`);
+    } catch (err) {
+      message.error(`保存节点失败：${String(err)}`);
+    }
+  };
+
+  return (
+    <div
+      className="h-screen w-screen overflow-hidden flex flex-col"
+      style={{ backgroundColor: token.colorBgLayout, color: token.colorText }}
+    >
+      <TitleBar
+        activeNav={activeNav}
+        onSelectNav={setActiveNav}
+        platform={effectivePlatform}
+        primaryColor={settings.primaryColor}
+        tunRunning={runtimeInfo.tunRunning}
+        tunLoading={tunLoading}
+        upRate={upRate}
+        downRate={downRate}
+        onToggleTun={handleToggleTun}
+        onMinimize={() => (isWailsRuntime() ? api.app.minimize() : message.info('桌面窗口最小化'))}
+        onToggleMaximize={() => (isWailsRuntime() ? api.app.toggleMaximize() : message.info('桌面窗口最大化切换'))}
+        onClose={() => (isWailsRuntime() ? api.app.close() : message.info('关闭窗口'))}
+      />
+
+      <main className="flex-1 min-w-0 min-h-0 p-4 lg:p-5 overflow-y-auto">
+        {activeNav === 'proxies' && (
+          <ProxyPoolView
+            proxies={proxies}
+            subscriptions={subscriptions}
+            proxyGroups={proxyGroups}
+            onSaveProxy={handleSaveProxy}
+            onDeleteProxy={async (id, name) => {
+              if (isWailsRuntime()) {
+                await api.proxy.remove(id);
+                setProxies(await api.proxy.list());
+                setProxyGroups(await api.proxy.listGroups());
+              } else {
+                setProxies((prev) => prev.filter((p) => p.id !== id));
+              }
+              message.info(`已删除节点「${name}」`);
+            }}
+            onTestOne={async (id) => {
+              if (!isWailsRuntime()) {
+                message.info('浏览器预览模式不支持真实代理测速');
+                return;
+              }
+              await api.proxy.testOne(id);
+              setProxies(await api.proxy.list());
+              message.success('单节点测速完成');
+            }}
+            onTestGroup={async (source) => {
+              if (!isWailsRuntime()) return;
+              await api.proxy.testGroup(source);
+              setProxies(await api.proxy.list());
+              message.success(`已完成「${source}」分组测速`);
+            }}
+            onTestAll={async () => {
+              if (!isWailsRuntime()) return;
+              await api.proxy.testAll();
+              setProxies(await api.proxy.list());
+              message.success('已完成全部代理节点延迟测速');
+            }}
+            onAddSub={async (req) => {
+              try {
+                if (isWailsRuntime()) {
+                  const sub = await api.proxy.addSub(req);
+                  setSubscriptions(await api.proxy.listSubs());
+                  setProxies(await api.proxy.list());
+                  message.success(`订阅「${sub.name}」已拉取 ${sub.nodeCount} 个节点`);
+                }
+              } catch (err) {
+                message.error(`拉取订阅失败：${String(err)}`);
+                throw err;
+              }
+            }}
+            onSyncSub={async (sub) => {
+              try {
+                if (isWailsRuntime()) {
+                  const updated = await api.proxy.syncSub(sub.id);
+                  setSubscriptions(await api.proxy.listSubs());
+                  setProxies(await api.proxy.list());
+                  message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
+                }
+              } catch (err) {
+                message.error(`更新订阅失败：${String(err)}`);
+              }
+            }}
+            onToggleSubAuto={async (sub, autoUpdate) => {
+              const next = { ...sub, autoUpdate };
+              if (isWailsRuntime()) {
+                await api.proxy.updateSub(next);
+                setSubscriptions(await api.proxy.listSubs());
+              } else {
+                setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? next : s)));
+              }
+            }}
+            onDeleteSub={async (sub) => {
+              if (isWailsRuntime()) {
+                await api.proxy.removeSub(sub.id);
+                setSubscriptions(await api.proxy.listSubs());
+                setProxies(await api.proxy.list());
+              }
+              message.info(`已删除订阅「${sub.name}」`);
+            }}
+            onSaveGroup={async (grp) => {
+              try {
+                if (isWailsRuntime()) {
+                  await api.proxy.saveGroup(grp);
+                  setProxyGroups(await api.proxy.listGroups());
+                } else {
+                  setProxyGroups((prev) =>
+                    grp.id ? prev.map((g) => (g.id === grp.id ? grp : g)) : [{ ...grp, id: `g-${Date.now()}` }, ...prev]
+                  );
+                }
+                message.success(`已保存代理组「${grp.name}」`);
+              } catch (err) {
+                message.error(`保存代理组失败：${String(err)}`);
+                throw err;
+              }
+            }}
+            onDeleteGroup={async (grp) => {
+              if (isWailsRuntime()) {
+                await api.proxy.removeGroup(grp.id);
+                setProxyGroups(await api.proxy.listGroups());
+              } else {
+                setProxyGroups((prev) => prev.filter((g) => g.id !== grp.id));
+              }
+              message.info(`已删除代理组「${grp.name}」`);
+            }}
+          />
+        )}
+
+        {activeNav === 'rules' && (
+          <RulesView
+            rules={rules}
+            proxies={proxies}
+            proxyGroups={proxyGroups}
+            subscriptions={subscriptions}
+            activeConnCountByRule={activeConnCountByRule}
+            resolveTargetLabel={resolveTargetLabel}
+            resolveTargetColor={resolveTargetColor}
+            presetRuleDraft={presetRuleDraft}
+            onClearPresetDraft={() => setPresetRuleDraft(null)}
+            onSaveRule={async (rule) => {
+              if (isWailsRuntime()) {
+                setRules(await api.rule.save(rule));
+              }
+              message.success('规则已保存并实时热加载');
+            }}
+            onDeleteRule={async (id) => {
+              try {
+                if (isWailsRuntime()) {
+                  setRules(await api.rule.remove(id));
+                }
+                message.info('已删除分流规则');
+              } catch (err) {
+                message.error(String(err));
+              }
+            }}
+            onReorderRules={async (ids) => {
+              if (isWailsRuntime()) {
+                setRules(await api.rule.reorder(ids));
+              }
+              message.success('规则优先级已更新');
+            }}
+            onToggleRule={async (id, enabled) => {
+              if (isWailsRuntime()) {
+                setRules(await api.rule.toggle(id, enabled));
+              }
+            }}
+            onUpdateTarget={async (id, target) => {
+              if (isWailsRuntime()) {
+                setRules(await api.rule.updateTarget(id, target));
+              }
+              message.success(`已切换至 ${resolveTargetLabel(target)}`);
+            }}
+            onTestMatch={(proc, dom) => api.rule.testMatch(proc, dom)}
+            onJumpConnections={() => setActiveNav('connections')}
+          />
+        )}
+
+        {activeNav === 'connections' && (
+          <ConnectionsView
+            connections={connections}
+            proxies={proxies}
+            proxyGroups={proxyGroups}
+            dnsMode={dnsConfig.mode}
+            upRate={upRate}
+            downRate={downRate}
+            totalUpBytes={totalUpBytes}
+            totalDownBytes={totalDownBytes}
+            trafficRange={trafficRange}
+            trafficHistory={trafficHistory}
+            livePaused={livePaused}
+            primaryColor={settings.primaryColor}
+            onTogglePause={() => setLivePaused((v) => !v)}
+            onChangeRange={async (range) => {
+              setTrafficRange(range);
+              if (isWailsRuntime()) {
+                setTrafficHistory(await api.conn.getHistory(range));
+              }
+            }}
+            onCloseConn={async (id) => {
+              if (isWailsRuntime()) {
+                await api.conn.close(id);
+                setConnections(await api.conn.listActive());
+              }
+              message.info('已断开该连接');
+            }}
+            onCloseAll={async () => {
+              if (isWailsRuntime()) {
+                await api.conn.closeAll();
+                setConnections([]);
+              }
+              message.info('已断开全部活跃连接');
+            }}
+            onKillProcess={async (conn) => {
+              if (isWailsRuntime()) {
+                try {
+                  const closed = await api.conn.killProcess(conn.pid);
+                  setConnections(await api.conn.listActive());
+                  message.info(`已结束 ${conn.process} (PID ${conn.pid})，断开 ${closed} 条连接`);
+                } catch (err) {
+                  message.error(`结束进程失败：${String(err)}`);
+                }
+              }
+            }}
+            onQuickAddRule={(conn) => {
+              setPresetRuleDraft({
+                processes: conn.process ? [conn.process] : [],
+                dests: [conn.domain],
+                target: conn.target,
+                note: `来自活跃连接快速创建 (${conn.process})`,
+              });
+              setActiveNav('rules');
+            }}
+            resolveTargetLabel={resolveTargetLabel}
+            resolveTargetColor={resolveTargetColor}
+          />
+        )}
+
+        {activeNav === 'logs' && (
+          <LogsView
+            logs={connLogs}
+            onClearLogs={async () => {
+              if (isWailsRuntime()) await api.conn.clearLogs();
+              setConnLogs([]);
+              message.info('已清空连接日志');
+            }}
+            onQuickAddRule={(log, mode) => {
+              setPresetRuleDraft({
+                processes: [log.process],
+                dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
+                target: proxies[0]?.id || 'DIRECT',
+                note: mode === 'DOMAIN' ? `放行 ${log.process} 访问 ${log.domain}` : `来自连接日志一键放行`,
+              });
+              setActiveNav('rules');
+            }}
+          />
+        )}
+
+        {activeNav === 'dns' && (
+          <DnsView
+            dnsConfig={dnsConfig}
+            dnsLogs={dnsLogs}
+            dnsCache={dnsCache}
+            staticDns={staticDns}
+            excludedDomains={excludedDomains}
+            onSetMode={async (mode) => {
+              if (isWailsRuntime()) {
+                setDnsConfig(await api.dns.setMode(mode));
+                setDnsCache(await api.dns.listCache());
+              } else {
+                setDnsConfig((prev) => ({ ...prev, mode }));
+              }
+              message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
+            }}
+            onOpenSettings={() => setActiveNav('settings')}
+            onClearLogs={async () => {
+              if (isWailsRuntime()) await api.dns.clearLogs();
+              setDnsLogs([]);
+              message.info('已清空 DNS 请求日志');
+            }}
+            onEditCache={async (domain, ip, ttl) => {
+              if (isWailsRuntime()) {
+                await api.dns.editCache(domain, ip, ttl);
+                setDnsCache(await api.dns.listCache());
+              }
+              message.success('已更新本地 DNS 缓存');
+            }}
+            onDeleteCache={async (domain) => {
+              if (isWailsRuntime()) {
+                await api.dns.deleteCache(domain);
+                setDnsCache(await api.dns.listCache());
+              }
+              message.info(`已移除 ${domain} 缓存`);
+            }}
+            onClearCache={async () => {
+              if (isWailsRuntime()) await api.dns.clearCache();
+              setDnsCache([]);
+              message.info('已清空全部 DNS 缓存');
+            }}
+            onAddStatic={async (rule) => {
+              if (isWailsRuntime()) {
+                setStaticDns(await api.dns.addStatic(rule));
+              }
+              message.success('已添加固定 DNS 解析');
+            }}
+            onToggleStatic={async (id, enabled) => {
+              if (isWailsRuntime()) {
+                setStaticDns(await api.dns.toggleStatic(id, enabled));
+              }
+            }}
+            onDeleteStatic={async (id) => {
+              if (isWailsRuntime()) {
+                setStaticDns(await api.dns.deleteStatic(id));
+              }
+              message.info('已删除固定解析记录');
+            }}
+            onAddExcluded={async (pat) => {
+              if (isWailsRuntime()) {
+                setExcludedDomains(await api.dns.addExcluded(pat));
+              }
+              message.success(`已排除域名模式「${pat}」`);
+            }}
+            onRemoveExcluded={async (pat) => {
+              if (isWailsRuntime()) {
+                setExcludedDomains(await api.dns.removeExcluded(pat));
+              }
+              message.info(`已移除排除规则「${pat}」`);
+            }}
+          />
+        )}
+
+        {activeNav === 'settings' && (
+          <SettingsView
+            settings={settings}
+            dnsConfig={dnsConfig}
+            runtimeInfo={runtimeInfo}
+            proxies={proxies}
+            proxyGroups={proxyGroups}
+            resolveTargetLabel={resolveTargetLabel}
+            onSaveSettings={async (next) => {
+              if (isWailsRuntime()) {
+                const saved = await api.app.saveSettings(next);
+                setSettings(saved);
+              } else {
+                setSettings(next);
+              }
+              message.success('设置已保存');
+            }}
+            onInstallHelper={handleInstallHelper}
+            onUninstallHelper={handleUninstallHelper}
+            onSaveDns={async (next) => {
+              if (isWailsRuntime()) {
+                setDnsConfig(await api.dns.saveConfig(next));
+              } else {
+                setDnsConfig(next);
+              }
+              message.success('已保存 DNS 引擎配置');
+            }}
+            onAddDoh={async (name, url) => {
+              try {
+                if (isWailsRuntime()) {
+                  setDnsConfig(await api.dns.addDoh(name, url));
+                }
+                message.success('已添加并选中自定义 DoH 上游');
+              } catch (err) {
+                message.error(String(err));
+              }
+            }}
+          />
+        )}
+      </main>
+    </div>
+  );
+};
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+
+  const isDark = settings.themeMode === 'dark' || (settings.themeMode === 'system' && systemDark);
+
+  return (
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        token: {
+          colorPrimary: settings.primaryColor || '#1677ff',
+          borderRadius: 6,
+        },
+      }}
+    >
+      <AntdApp message={{ top: 58 }}>
+        <ProxyDeckShell settings={settings} setSettings={setSettings} />
+      </AntdApp>
+    </ConfigProvider>
+  );
+}

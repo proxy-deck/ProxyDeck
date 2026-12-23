@@ -1,0 +1,109 @@
+package proxy
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"proxydeck/internal/model"
+)
+
+const defaultTestURL = "http://cp.cloudflare.com/generate_204"
+
+// TestLatency measures HTTP 204 round-trip latency through the given dialer.
+func TestLatency(ctx context.Context, d Dialer, testURL string) model.LatencyResult {
+	if testURL == "" {
+		testURL = defaultTestURL
+	}
+	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(c context.Context, network, addr string) (net.Conn, error) {
+				return d.DialContext(c, network, addr)
+			},
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: false},
+			DisableKeepAlives: true,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	req, err := http.NewRequestWithContext(tctx, http.MethodGet, testURL, nil)
+	if err != nil {
+		return model.LatencyResult{ID: d.ID(), Latency: -1, Status: "timeout", Error: err.Error()}
+	}
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return model.LatencyResult{ID: d.ID(), Latency: -1, Status: "timeout", Error: err.Error()}
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	ms := int(time.Since(start).Milliseconds())
+	if ms < 1 {
+		ms = 1
+	}
+	if resp.StatusCode >= 500 {
+		return model.LatencyResult{
+			ID:      d.ID(),
+			Latency: -1,
+			Status:  "timeout",
+			Error:   fmt.Sprintf("HTTP %d", resp.StatusCode),
+		}
+	}
+	return model.LatencyResult{
+		ID:      d.ID(),
+		Latency: ms,
+		Status:  "online",
+	}
+}
+
+// TestBatch measures latencies concurrently using a bounded worker pool.
+func TestBatch(ctx context.Context, reg *Registry, ids []string, concurrency int, testURL string) []model.LatencyResult {
+	if concurrency <= 0 {
+		concurrency = 8
+	}
+	results := make([]model.LatencyResult, len(ids))
+	jobs := make(chan int, len(ids))
+	for i := range ids {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	workers := concurrency
+	if len(ids) < workers {
+		workers = len(ids)
+	}
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				id := ids[idx]
+				d, ok := reg.Get(id)
+				if !ok {
+					results[idx] = model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: "node not found"}
+					continue
+				}
+				res := TestLatency(ctx, d, testURL)
+				if res.Latency > 0 {
+					reg.SetLatency(id, res.Latency)
+				}
+				results[idx] = res
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}

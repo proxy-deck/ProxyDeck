@@ -1,0 +1,62 @@
+version: '3'
+
+vars:
+  APP_NAME: "ProxyDeck"
+  BIN_DIR: "bin"
+  BUILD_TAGS: "with_gvisor"
+  GOPROXY: "https://goproxy.cn,direct"
+  FRONTEND_DEVSERVER_URL: '{{.FRONTEND_DEVSERVER_URL | default "http://localhost:9245"}}'
+
+tasks:
+  build:
+    summary: Build ProxyDeck GUI, privileged helper daemon, and frontend
+    deps:
+      - common:generate:bindings
+      - common:build:frontend
+    cmds:
+      - mkdir -p "{{.BIN_DIR}}"
+      - go build -tags "{{.BUILD_TAGS}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
+      - go build -tags "{{.BUILD_TAGS}}" -o "{{.BIN_DIR}}/proxydeck-helper" ./cmd/proxydeck-helper
+    env:
+      GOPROXY: "{{.GOPROXY}}"
+      CGO_ENABLED: "1"
+
+  run:
+    summary: Run ProxyDeck in dev mode
+    cmds:
+      - '"./{{.BIN_DIR}}/{{.APP_NAME}}"'
+    env:
+      FRONTEND_DEVSERVER_URL: "{{.FRONTEND_DEVSERVER_URL}}"
+
+  common:dev:prepare:
+    summary: Generate bindings and build dev GUI + helper binaries
+    deps:
+      - common:generate:bindings
+    cmds:
+      - mkdir -p "{{.BIN_DIR}}"
+      - go build -tags "{{.BUILD_TAGS}},private_mac_apis" -buildvcs=false -gcflags=all="-l" -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
+      - go build -tags "{{.BUILD_TAGS}}" -buildvcs=false -o "{{.BIN_DIR}}/proxydeck-helper" ./cmd/proxydeck-helper
+    env:
+      GOPROXY: "{{.GOPROXY}}"
+      CGO_ENABLED: "1"
+
+  common:generate:bindings:
+    summary: Generate Wails v3 bindings for frontend
+    cmds:
+      - wails3 generate bindings -f "-tags {{.BUILD_TAGS}}" -d frontend/src/bindings -i
+    env:
+      GOPROXY: "{{.GOPROXY}}"
+
+  common:build:frontend:
+    summary: Typecheck and build React + Ant Design frontend with bun
+    dir: frontend
+    cmds:
+      - bun run build
+
+  common:dev:frontend:
+    summary: Start Vite dev server with bun for Wails v3 hot reload
+    dir: frontend
+    cmds:
+      - bun run dev -- --strictPort
+    env:
+      FRONTEND_DEVSERVER_URL: "{{.FRONTEND_DEVSERVER_URL}}"

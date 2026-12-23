@@ -1,0 +1,209 @@
+export type ProxyProtocol = 'SOCKS5' | 'HTTP' | 'HTTPS' | 'SSH' | 'Trojan' | 'VMess' | 'SS';
+
+export interface ProxyExtra {
+  tls?: boolean;
+  sni?: string;
+  skipCertVerify?: boolean;
+  alpn?: string[];
+  cipher?: string;
+  uuid?: string;
+  alterId?: number;
+  security?: string;
+  network?: string;
+  wsPath?: string;
+  wsHost?: string;
+  wsHeaders?: Record<string, string>;
+}
+
+export interface ProxyNode {
+  id: string;
+  name: string;
+  protocol: string;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  authType?: string;
+  privateKeyPath?: string;
+  udp: boolean;
+  source: string;
+  subscriptionId?: string;
+  latency: number;
+  status: string;
+  remark?: string;
+  extra?: ProxyExtra;
+}
+
+export interface Subscription {
+  id: string;
+  name: string;
+  url: string;
+  nodeCount: number;
+  usedGb: number;
+  totalGb: number;
+  expireDate: string;
+  lastUpdated: string;
+  autoUpdate: boolean;
+  intervalHours: number;
+}
+
+export interface AddSubscriptionRequest {
+  name: string;
+  url: string;
+  autoUpdate: boolean;
+  intervalHours: number;
+}
+
+export interface ProxyGroup {
+  id: string;
+  name: string;
+  mode: 'load-balance' | 'chain' | string;
+  strategy: 'round-robin' | 'least-conn' | 'lowest-latency' | 'random' | string;
+  members: string[];
+  remark?: string;
+}
+
+export interface RoutingRule {
+  id: string;
+  processes: string[];
+  dests: string[];
+  target: string;
+  enabled: boolean;
+  hits: number;
+  note?: string;
+}
+
+export interface RuleMatchResult {
+  matched: boolean;
+  index: number;
+  rule?: RoutingRule;
+  targetLabel: string;
+}
+
+export interface ActiveConnection {
+  id: string;
+  process: string;
+  pid: number;
+  domain: string;
+  port: number;
+  protocol: string;
+  fakeIp: string;
+  realIp: string;
+  ruleId: string;
+  ruleLabel: string;
+  target: string;
+  startTimeUnix: number;
+  durationSec: number;
+  upBytes: number;
+  downBytes: number;
+  upRate: number;
+  downRate: number;
+}
+
+export interface ConnectionLog {
+  id: string;
+  time: string;
+  process: string;
+  pid: number;
+  domain: string;
+  port: number;
+  protocol: string;
+  ip: string;
+  action: 'PROXY' | 'DIRECT' | 'REJECT' | string;
+  targetLabel?: string;
+  reasonType: 'RULE' | 'FALLBACK' | string;
+  reason: string;
+}
+
+export interface DohServer {
+  id: string;
+  name: string;
+  url: string;
+}
+
+export interface DNSConfig {
+  mode: 'fake-ip' | 'local-doh' | string;
+  fakeIpCidr: string;
+  fakeIpPoolSize: number;
+  dohProxyId: string;
+  selectedDohId: string;
+  dohServers: DohServer[];
+  cacheDefaultTtl: number;
+  cacheMinTtl: number;
+  cacheMaxTtl: number;
+}
+
+export interface DNSCacheEntry {
+  id: string;
+  domain: string;
+  recordType: string;
+  ip: string;
+  fakeIp: string;
+  ttl: number;
+  maxTtl: number;
+  source: string;
+  hits: number;
+}
+
+export interface DNSLogEntry {
+  id: string;
+  time: string;
+  process: string;
+  pid: number;
+  domain: string;
+  qtype: string;
+  mode: 'FAKE-IP' | 'DOH_CACHE' | 'DOH_UPSTREAM' | 'STATIC' | 'EXCLUDED' | string;
+  replyIp: string;
+  detail: string;
+  latencyMs: number;
+}
+
+export interface StaticDNSRule {
+  id: string;
+  domain: string;
+  ip: string;
+  enabled: boolean;
+  remark?: string;
+}
+
+export interface AppSettings {
+  themeMode: 'light' | 'dark' | 'system' | string;
+  primaryColor: string;
+  windowPlatform: 'auto' | 'mac' | 'win' | string;
+  autoStart: boolean;
+  autoStartTun: boolean;
+  startMinimized: boolean;
+  closeAction: 'tray' | 'quit' | string;
+  tunName: string;
+  tunMtu: number;
+  logRetention: number;
+}
+
+export interface RuntimeInfo {
+  os: string;
+  isElevated: boolean;
+  helperInstalled?: boolean;
+  helperRunning?: boolean;
+  tunRunning: boolean;
+  tunError?: string;
+  version: string;
+}
+
+export interface TrafficPoint {
+  time: string;
+  up: number;
+  down: number;
+}
+
+export interface TelemetrySnapshot {
+  tunRunning: boolean;
+  upRate: number;
+  downRate: number;
+  totalUpBytes: number;
+  totalDownBytes: number;
+  connections: ActiveConnection[];
+  ruleHits: Record<string, number>;
+  latestPoint: TrafficPoint;
+}
+
+export type NavKey = 'proxies' | 'rules' | 'connections' | 'logs' | 'dns' | 'settings';

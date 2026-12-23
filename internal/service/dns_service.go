@@ -1,0 +1,268 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"proxydeck/internal/config"
+	"proxydeck/internal/daemon"
+	"proxydeck/internal/dns"
+	"proxydeck/internal/model"
+)
+
+// DNSService manages DNS modes, DoH servers, logs, cache, static records, and excluded domains.
+type DNSService struct {
+	store    *config.Store
+	engine   *dns.Engine
+	helper   *daemon.Client
+	onChange func()
+}
+
+func NewDNSService(store *config.Store, engine *dns.Engine, helper *daemon.Client) *DNSService {
+	return &DNSService{
+		store:  store,
+		engine: engine,
+		helper: helper,
+	}
+}
+
+func (s *DNSService) SetOnChange(fn func()) {
+	s.onChange = fn
+}
+
+func (s *DNSService) notifyChange() {
+	if s.onChange != nil {
+		s.onChange()
+	}
+}
+
+func (s *DNSService) GetConfig() model.DNSConfig {
+	return s.store.Get().DNS
+}
+
+func (s *DNSService) SaveConfig(cfg model.DNSConfig) (model.DNSConfig, error) {
+	if err := s.engine.UpdateConfig(cfg); err != nil {
+		return cfg, err
+	}
+	err := s.store.Update(func(root *model.Config) error {
+		root.DNS = cfg
+		return nil
+	})
+	s.notifyChange()
+	return s.store.Get().DNS, err
+}
+
+func (s *DNSService) SetMode(mode string) (model.DNSConfig, error) {
+	if mode != "fake-ip" && mode != "local-doh" {
+		return model.DNSConfig{}, errors.New("不支持的 DNS 模式")
+	}
+	var next model.DNSConfig
+	err := s.store.Update(func(root *model.Config) error {
+		root.DNS.Mode = mode
+		next = root.DNS
+		return nil
+	})
+	if err != nil {
+		return next, err
+	}
+	if err := s.engine.UpdateConfig(next); err != nil {
+		return next, err
+	}
+	s.notifyChange()
+	return next, nil
+}
+
+func (s *DNSService) AddDohServer(name, url string) (model.DNSConfig, error) {
+	u := strings.TrimSpace(url)
+	if !strings.HasPrefix(u, "https://") {
+		return model.DNSConfig{}, errors.New("DoH 地址必须以 https:// 开头")
+	}
+	n := strings.TrimSpace(name)
+	if n == "" {
+		n = "自定义 DoH"
+	}
+	var next model.DNSConfig
+	err := s.store.Update(func(root *model.Config) error {
+		id := fmt.Sprintf("doh-%d", time.Now().UnixNano())
+		root.DNS.DohServers = append(root.DNS.DohServers, model.DohServer{
+			ID:   id,
+			Name: n,
+			URL:  u,
+		})
+		root.DNS.SelectedDohID = id
+		next = root.DNS
+		return nil
+	})
+	if err != nil {
+		return next, err
+	}
+	_ = s.engine.UpdateConfig(next)
+	return next, nil
+}
+
+func (s *DNSService) ListLogs() []model.DNSLogEntry {
+	if s.helper != nil && s.helper.IsRunning() {
+		if logs, err := s.helper.ListDNSLogs(context.Background()); err == nil {
+			return logs
+		}
+	}
+	return s.engine.ListLogs()
+}
+
+func (s *DNSService) ClearLogs() {
+	if s.helper != nil && s.helper.IsRunning() {
+		_ = s.helper.ClearDNSLogs(context.Background())
+		return
+	}
+	s.engine.ClearLogs()
+}
+
+func (s *DNSService) ListCache() []model.DNSCacheEntry {
+	if s.helper != nil && s.helper.IsRunning() {
+		if list, err := s.helper.ListDNSCache(context.Background()); err == nil {
+			return list
+		}
+	}
+	return s.engine.ListCache()
+}
+
+func (s *DNSService) EditCacheEntry(domain, ip string, ttl int) bool {
+	if s.helper != nil && s.helper.IsRunning() {
+		if ok, err := s.helper.EditDNSCache(context.Background(), domain, ip, ttl); err == nil {
+			return ok
+		}
+	}
+	return s.engine.EditCacheEntry(domain, ip, ttl)
+}
+
+func (s *DNSService) DeleteCacheEntry(domain string) {
+	if s.helper != nil && s.helper.IsRunning() {
+		_ = s.helper.DeleteDNSCache(context.Background(), domain)
+		return
+	}
+	s.engine.DeleteCacheEntry(domain)
+}
+
+func (s *DNSService) ClearCache() {
+	if s.helper != nil && s.helper.IsRunning() {
+		_ = s.helper.ClearDNSCache(context.Background())
+		return
+	}
+	s.engine.ClearCache()
+}
+
+func (s *DNSService) ListStatic() []model.StaticDNSRule {
+	return s.store.Get().StaticDNS
+}
+
+func (s *DNSService) AddStatic(rule model.StaticDNSRule) ([]model.StaticDNSRule, error) {
+	rule.Domain = strings.TrimSpace(rule.Domain)
+	rule.IP = strings.TrimSpace(rule.IP)
+	if rule.Domain == "" || rule.IP == "" {
+		return nil, errors.New("域名与目标 IP 不能为空")
+	}
+	if rule.ID == "" {
+		rule.ID = fmt.Sprintf("sd-%d", time.Now().UnixNano())
+	}
+	rule.Enabled = true
+	err := s.store.Update(func(root *model.Config) error {
+		root.StaticDNS = append([]model.StaticDNSRule{rule}, root.StaticDNS...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := s.store.Get().StaticDNS
+	s.engine.SetStaticRules(list)
+	s.notifyChange()
+	return list, nil
+}
+
+func (s *DNSService) ToggleStatic(id string, enabled bool) ([]model.StaticDNSRule, error) {
+	err := s.store.Update(func(root *model.Config) error {
+		for i := range root.StaticDNS {
+			if root.StaticDNS[i].ID == id {
+				root.StaticDNS[i].Enabled = enabled
+				return nil
+			}
+		}
+		return errors.New("未找到固定解析记录")
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := s.store.Get().StaticDNS
+	s.engine.SetStaticRules(list)
+	s.notifyChange()
+	return list, nil
+}
+
+func (s *DNSService) DeleteStatic(id string) ([]model.StaticDNSRule, error) {
+	err := s.store.Update(func(root *model.Config) error {
+		next := make([]model.StaticDNSRule, 0, len(root.StaticDNS))
+		for _, r := range root.StaticDNS {
+			if r.ID != id {
+				next = append(next, r)
+			}
+		}
+		root.StaticDNS = next
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := s.store.Get().StaticDNS
+	s.engine.SetStaticRules(list)
+	s.notifyChange()
+	return list, nil
+}
+
+func (s *DNSService) ListExcluded() []string {
+	return s.store.Get().ExcludedDomains
+}
+
+func (s *DNSService) AddExcluded(pattern string) ([]string, error) {
+	pat := strings.TrimSpace(pattern)
+	if pat == "" {
+		return s.store.Get().ExcludedDomains, errors.New("排除域名模式不能为空")
+	}
+	err := s.store.Update(func(root *model.Config) error {
+		for _, existing := range root.ExcludedDomains {
+			if strings.EqualFold(existing, pat) {
+				return nil
+			}
+		}
+		root.ExcludedDomains = append(root.ExcludedDomains, pat)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := s.store.Get().ExcludedDomains
+	s.engine.SetExcluded(list)
+	s.notifyChange()
+	return list, nil
+}
+
+func (s *DNSService) RemoveExcluded(pattern string) ([]string, error) {
+	err := s.store.Update(func(root *model.Config) error {
+		next := make([]string, 0, len(root.ExcludedDomains))
+		for _, existing := range root.ExcludedDomains {
+			if existing != pattern {
+				next = append(next, existing)
+			}
+		}
+		root.ExcludedDomains = next
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := s.store.Get().ExcludedDomains
+	s.engine.SetExcluded(list)
+	s.notifyChange()
+	return list, nil
+}

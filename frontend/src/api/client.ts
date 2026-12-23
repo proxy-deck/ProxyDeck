@@ -1,0 +1,144 @@
+import { Events } from '@wailsio/runtime';
+import * as AppSvc from '../bindings/proxydeck/internal/service/appservice.js';
+import * as ProxySvc from '../bindings/proxydeck/internal/service/proxyservice.js';
+import * as RuleSvc from '../bindings/proxydeck/internal/service/ruleservice.js';
+import * as ConnSvc from '../bindings/proxydeck/internal/service/connectionservice.js';
+import * as DNSSvc from '../bindings/proxydeck/internal/service/dnsservice.js';
+import type {
+  ActiveConnection,
+  AddSubscriptionRequest,
+  AppSettings,
+  ConnectionLog,
+  DNSCacheEntry,
+  DNSConfig,
+  DNSLogEntry,
+  ProxyGroup,
+  ProxyNode,
+  RoutingRule,
+  RuleMatchResult,
+  RuntimeInfo,
+  StaticDNSRule,
+  Subscription,
+  TelemetrySnapshot,
+  TrafficPoint,
+} from '../types';
+
+export interface LatencyResultItem {
+  id: string;
+  latency: number;
+  status: string;
+  error?: string;
+}
+
+export const isWailsRuntime = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as {
+    _wails?: { flags?: unknown; environment?: unknown };
+    webkit?: { messageHandlers?: { wails?: unknown } };
+  };
+  return Boolean(
+    w._wails?.flags !== undefined ||
+    w._wails?.environment !== undefined ||
+    w.webkit?.messageHandlers?.wails ||
+    window.location.protocol === 'wails:' ||
+    window.location.hostname === 'wails.localhost' ||
+    window.location.hostname.endsWith('.wails.localhost')
+  );
+};
+
+const normRule = (r: RoutingRule): RoutingRule => ({
+  ...r,
+  processes: Array.isArray(r.processes) ? r.processes : [],
+  dests: Array.isArray(r.dests) && r.dests.length > 0 ? r.dests : ['*'],
+});
+
+const normGroup = (g: ProxyGroup): ProxyGroup => ({
+  ...g,
+  members: Array.isArray(g.members) ? g.members : [],
+});
+
+const normDnsCfg = (c: DNSConfig): DNSConfig => ({
+  ...c,
+  dohServers: Array.isArray(c.dohServers) ? c.dohServers : [],
+});
+
+// Re-export typed service wrappers so null Go slices always normalize to [].
+export const api = {
+  app: {
+    getRuntimeInfo: (): Promise<RuntimeInfo> => AppSvc.GetRuntimeInfo() as unknown as Promise<RuntimeInfo>,
+    getSettings: (): Promise<AppSettings> => AppSvc.GetSettings() as unknown as Promise<AppSettings>,
+    saveSettings: (s: AppSettings): Promise<AppSettings> => AppSvc.SaveSettings(s as never) as unknown as Promise<AppSettings>,
+    toggleTUN: (enable: boolean): Promise<RuntimeInfo> => AppSvc.ToggleTUN(enable) as unknown as Promise<RuntimeInfo>,
+    installHelper: (): Promise<RuntimeInfo> => AppSvc.InstallHelper() as unknown as Promise<RuntimeInfo>,
+    uninstallHelper: (): Promise<RuntimeInfo> => AppSvc.UninstallHelper() as unknown as Promise<RuntimeInfo>,
+    minimize: () => AppSvc.WindowMinimize(),
+    toggleMaximize: () => AppSvc.WindowToggleMaximize(),
+    close: () => AppSvc.WindowClose(),
+    quit: () => AppSvc.Quit(),
+  },
+  proxy: {
+    list: async (): Promise<ProxyNode[]> => ((await ProxySvc.ListProxies()) || []) as unknown as ProxyNode[],
+    save: (node: ProxyNode): Promise<ProxyNode> => ProxySvc.SaveProxy(node as never) as unknown as Promise<ProxyNode>,
+    remove: (id: string) => ProxySvc.DeleteProxy(id),
+    testOne: (id: string): Promise<LatencyResultItem> => ProxySvc.TestLatency(id) as unknown as Promise<LatencyResultItem>,
+    testGroup: async (source: string): Promise<LatencyResultItem[]> => ((await ProxySvc.TestGroupLatency(source)) || []) as unknown as LatencyResultItem[],
+    testAll: async (): Promise<LatencyResultItem[]> => ((await ProxySvc.TestAllLatency()) || []) as unknown as LatencyResultItem[],
+    listSubs: async (): Promise<Subscription[]> => ((await ProxySvc.ListSubscriptions()) || []) as unknown as Subscription[],
+    addSub: (req: AddSubscriptionRequest): Promise<Subscription> => ProxySvc.AddSubscription(req as never) as unknown as Promise<Subscription>,
+    syncSub: (id: string): Promise<Subscription> => ProxySvc.SyncSubscription(id) as unknown as Promise<Subscription>,
+    updateSub: (sub: Subscription): Promise<Subscription> => ProxySvc.UpdateSubscription(sub as never) as unknown as Promise<Subscription>,
+    removeSub: (id: string) => ProxySvc.DeleteSubscription(id),
+    listGroups: async (): Promise<ProxyGroup[]> => (((await ProxySvc.ListGroups()) || []) as unknown as ProxyGroup[]).map(normGroup),
+    saveGroup: async (grp: ProxyGroup): Promise<ProxyGroup> => normGroup((await ProxySvc.SaveGroup(grp as never)) as unknown as ProxyGroup),
+    removeGroup: (id: string) => ProxySvc.DeleteGroup(id),
+  },
+  rule: {
+    list: async (): Promise<RoutingRule[]> => (((await RuleSvc.ListRules()) || []) as unknown as RoutingRule[]).map(normRule),
+    save: async (rule: RoutingRule): Promise<RoutingRule[]> => (((await RuleSvc.SaveRule(rule as never)) || []) as unknown as RoutingRule[]).map(normRule),
+    remove: async (id: string): Promise<RoutingRule[]> => (((await RuleSvc.DeleteRule(id)) || []) as unknown as RoutingRule[]).map(normRule),
+    reorder: async (ids: string[]): Promise<RoutingRule[]> => (((await RuleSvc.ReorderRules(ids)) || []) as unknown as RoutingRule[]).map(normRule),
+    toggle: async (id: string, enabled: boolean): Promise<RoutingRule[]> => (((await RuleSvc.ToggleRule(id, enabled)) || []) as unknown as RoutingRule[]).map(normRule),
+    updateTarget: async (id: string, target: string): Promise<RoutingRule[]> => (((await RuleSvc.UpdateRuleTarget(id, target)) || []) as unknown as RoutingRule[]).map(normRule),
+    testMatch: async (process: string, domain: string): Promise<RuleMatchResult> => {
+      const res = (await RuleSvc.TestMatch(process, domain)) as unknown as RuleMatchResult;
+      return res?.rule ? { ...res, rule: normRule(res.rule) } : res;
+    },
+  },
+  conn: {
+    listActive: async (): Promise<ActiveConnection[]> => ((await ConnSvc.ListActive()) || []) as unknown as ActiveConnection[],
+    close: (id: string) => ConnSvc.CloseConnection(id),
+    closeAll: () => ConnSvc.CloseAll(),
+    killProcess: (pid: number) => ConnSvc.KillProcess(pid),
+    listLogs: async (): Promise<ConnectionLog[]> => ((await ConnSvc.ListLogs()) || []) as unknown as ConnectionLog[],
+    clearLogs: () => ConnSvc.ClearLogs(),
+    getHistory: async (rangeKey: string): Promise<TrafficPoint[]> => ((await ConnSvc.GetTrafficHistory(rangeKey)) || []) as unknown as TrafficPoint[],
+  },
+  dns: {
+    getConfig: async (): Promise<DNSConfig> => normDnsCfg((await DNSSvc.GetConfig()) as unknown as DNSConfig),
+    saveConfig: async (cfg: DNSConfig): Promise<DNSConfig> => normDnsCfg((await DNSSvc.SaveConfig(cfg as never)) as unknown as DNSConfig),
+    setMode: async (mode: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.SetMode(mode)) as unknown as DNSConfig),
+    addDoh: async (name: string, url: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.AddDohServer(name, url)) as unknown as DNSConfig),
+    listLogs: async (): Promise<DNSLogEntry[]> => ((await DNSSvc.ListLogs()) || []) as unknown as DNSLogEntry[],
+    clearLogs: () => DNSSvc.ClearLogs(),
+    listCache: async (): Promise<DNSCacheEntry[]> => ((await DNSSvc.ListCache()) || []) as unknown as DNSCacheEntry[],
+    editCache: (domain: string, ip: string, ttl: number) => DNSSvc.EditCacheEntry(domain, ip, ttl),
+    deleteCache: (domain: string) => DNSSvc.DeleteCacheEntry(domain),
+    clearCache: () => DNSSvc.ClearCache(),
+    listStatic: async (): Promise<StaticDNSRule[]> => ((await DNSSvc.ListStatic()) || []) as unknown as StaticDNSRule[],
+    addStatic: async (rule: StaticDNSRule): Promise<StaticDNSRule[]> => ((await DNSSvc.AddStatic(rule as never)) || []) as unknown as StaticDNSRule[],
+    toggleStatic: async (id: string, enabled: boolean): Promise<StaticDNSRule[]> => ((await DNSSvc.ToggleStatic(id, enabled)) || []) as unknown as StaticDNSRule[],
+    deleteStatic: async (id: string): Promise<StaticDNSRule[]> => ((await DNSSvc.DeleteStatic(id)) || []) as unknown as StaticDNSRule[],
+    listExcluded: async (): Promise<string[]> => ((await DNSSvc.ListExcluded()) || []) as string[],
+    addExcluded: async (pattern: string): Promise<string[]> => ((await DNSSvc.AddExcluded(pattern)) || []) as string[],
+    removeExcluded: async (pattern: string): Promise<string[]> => ((await DNSSvc.RemoveExcluded(pattern)) || []) as string[],
+  },
+  subscribeTelemetry: (cb: (snap: TelemetrySnapshot) => void): (() => void) => {
+    try {
+      return Events.On('telemetry:snapshot', (evt: { data: TelemetrySnapshot }) => {
+        if (evt?.data) cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
+  },
+};

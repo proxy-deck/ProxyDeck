@@ -1,0 +1,387 @@
+package tracker
+
+import (
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"proxydeck/internal/model"
+)
+
+type trackedEntry struct {
+	info      model.ActiveConnection
+	upBytes   atomic.Int64
+	downBytes atomic.Int64
+	lastUp    int64
+	lastDown  int64
+	upRate    atomic.Int64
+	downRate  atomic.Int64
+	cancel    func()
+}
+
+// Tracker records active connections, byte counters, multi-window throughput, and connection logs.
+type Tracker struct {
+	mu           sync.RWMutex
+	conns        map[string]*trackedEntry
+	logs         []model.ConnectionLog
+	logRetention int
+	seq          atomic.Int64
+	logSeq       atomic.Int64
+
+	totalUpBase   atomic.Int64
+	totalDownBase atomic.Int64
+	aggUpRate     atomic.Int64
+	aggDownRate   atomic.Int64
+
+	hist1m  []model.TrafficPoint
+	hist5m  []model.TrafficPoint
+	hist15m []model.TrafficPoint
+	hist1h  []model.TrafficPoint
+	tickCnt int
+
+	stopCh chan struct{}
+	once   sync.Once
+}
+
+func NewTracker(logRetention int) *Tracker {
+	if logRetention <= 0 {
+		logRetention = 1000
+	}
+	t := &Tracker{
+		conns:        make(map[string]*trackedEntry),
+		logRetention: logRetention,
+		stopCh:       make(chan struct{}),
+	}
+	now := time.Now()
+	t.hist1m = seedEmptySeries(now, 20, 3*time.Second, "15:04:05")
+	t.hist5m = seedEmptySeries(now, 20, 15*time.Second, "15:04:05")
+	t.hist15m = seedEmptySeries(now, 20, 45*time.Second, "15:04")
+	t.hist1h = seedEmptySeries(now, 24, 150*time.Second, "15:04")
+	return t
+}
+
+func seedEmptySeries(now time.Time, count int, step time.Duration, layout string) []model.TrafficPoint {
+	out := make([]model.TrafficPoint, count)
+	for i := 0; i < count; i++ {
+		ts := now.Add(-time.Duration(count-1-i) * step)
+		out[i] = model.TrafficPoint{Time: ts.Format(layout), Up: 0, Down: 0}
+	}
+	return out
+}
+
+func (t *Tracker) SetLogRetention(limit int) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.logRetention = limit
+	if len(t.logs) > limit {
+		t.logs = t.logs[:limit]
+	}
+}
+
+// Start begins the 1-second telemetry sampling loop.
+func (t *Tracker) Start(isTunRunning func() bool, ruleHitsFn func() map[string]int64, onSnapshot func(model.TelemetrySnapshot)) {
+	go func() {
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-t.stopCh:
+				return
+			case now := <-ticker.C:
+				snap := t.sample(now, isTunRunning, ruleHitsFn)
+				if onSnapshot != nil {
+					onSnapshot(snap)
+				}
+			}
+		}
+	}()
+}
+
+// Stop terminates the sampling loop.
+func (t *Tracker) Stop() {
+	t.once.Do(func() {
+		close(t.stopCh)
+	})
+}
+
+func (t *Tracker) sample(now time.Time, isTunRunning func() bool, ruleHitsFn func() map[string]int64) model.TelemetrySnapshot {
+	var totalUpRate, totalDownRate int64
+	var activeUp, activeDown int64
+
+	t.mu.Lock()
+	conns := make([]model.ActiveConnection, 0, len(t.conns))
+	for _, e := range t.conns {
+		u := e.upBytes.Load()
+		d := e.downBytes.Load()
+		ur := u - e.lastUp
+		dr := d - e.lastDown
+		if ur < 0 {
+			ur = 0
+		}
+		if dr < 0 {
+			dr = 0
+		}
+		e.lastUp = u
+		e.lastDown = d
+		e.upRate.Store(ur)
+		e.downRate.Store(dr)
+		totalUpRate += ur
+		totalDownRate += dr
+		activeUp += u
+		activeDown += d
+
+		cp := e.info
+		cp.UpBytes = u
+		cp.DownBytes = d
+		cp.UpRate = ur
+		cp.DownRate = dr
+		cp.DurationSec = int64(now.Unix() - cp.StartTimeUnix)
+		if cp.DurationSec < 0 {
+			cp.DurationSec = 0
+		}
+		conns = append(conns, cp)
+	}
+
+	t.aggUpRate.Store(totalUpRate)
+	t.aggDownRate.Store(totalDownRate)
+
+	pt := model.TrafficPoint{
+		Time: now.Format("15:04:05"),
+		Up:   totalUpRate / 1024,
+		Down: totalDownRate / 1024,
+	}
+	t.hist1m = appendRing(t.hist1m, pt, 20)
+	t.tickCnt++
+	if t.tickCnt%15 == 0 {
+		t.hist5m = appendRing(t.hist5m, pt, 20)
+	}
+	if t.tickCnt%45 == 0 {
+		t.hist15m = appendRing(t.hist15m, model.TrafficPoint{Time: now.Format("15:04"), Up: pt.Up, Down: pt.Down}, 20)
+	}
+	if t.tickCnt%150 == 0 {
+		t.hist1h = appendRing(t.hist1h, model.TrafficPoint{Time: now.Format("15:04"), Up: pt.Up, Down: pt.Down}, 24)
+	}
+	t.mu.Unlock()
+
+	running := false
+	if isTunRunning != nil {
+		running = isTunRunning()
+	}
+	var hits map[string]int64
+	if ruleHitsFn != nil {
+		hits = ruleHitsFn()
+	}
+	return model.TelemetrySnapshot{
+		TunRunning:     running,
+		UpRate:         totalUpRate,
+		DownRate:       totalDownRate,
+		TotalUpBytes:   t.totalUpBase.Load() + activeUp,
+		TotalDownBytes: t.totalDownBase.Load() + activeDown,
+		Connections:    conns,
+		RuleHits:       hits,
+		LatestPoint:    pt,
+	}
+}
+
+func appendRing(slice []model.TrafficPoint, pt model.TrafficPoint, maxLen int) []model.TrafficPoint {
+	slice = append(slice, pt)
+	if len(slice) > maxLen {
+		slice = slice[len(slice)-maxLen:]
+	}
+	return slice
+}
+
+// Register adds an active connection and returns its ID and an unregister func.
+func (t *Tracker) Register(info model.ActiveConnection, cancel func()) (string, func(int64, int64), func()) {
+	id := fmt.Sprintf("conn-%d", t.seq.Add(1))
+	info.ID = id
+	if info.StartTimeUnix == 0 {
+		info.StartTimeUnix = time.Now().Unix()
+	}
+	e := &trackedEntry{
+		info:   info,
+		cancel: cancel,
+	}
+	t.mu.Lock()
+	t.conns[id] = e
+	t.mu.Unlock()
+
+	addBytes := func(upDelta, downDelta int64) {
+		if upDelta > 0 {
+			e.upBytes.Add(upDelta)
+		}
+		if downDelta > 0 {
+			e.downBytes.Add(downDelta)
+		}
+	}
+	done := func() {
+		t.mu.Lock()
+		if _, ok := t.conns[id]; ok {
+			t.totalUpBase.Add(e.upBytes.Load())
+			t.totalDownBase.Add(e.downBytes.Load())
+			delete(t.conns, id)
+		}
+		t.mu.Unlock()
+	}
+	return id, addBytes, done
+}
+
+// TrackConn wraps net.Conn to count transmitted bytes (client -> remote = up, remote -> client = down).
+func (t *Tracker) TrackConn(conn net.Conn, addBytes func(up, down int64)) net.Conn {
+	return &trackedConn{Conn: conn, addBytes: addBytes}
+}
+
+type trackedConn struct {
+	net.Conn
+	addBytes func(up, down int64)
+}
+
+func (c *trackedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.addBytes(int64(n), 0)
+	}
+	return n, err
+}
+
+func (c *trackedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.addBytes(0, int64(n))
+	}
+	return n, err
+}
+
+// ActiveList returns a snapshot of all currently tracked connections.
+func (t *Tracker) ActiveList() []model.ActiveConnection {
+	now := time.Now().Unix()
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out := make([]model.ActiveConnection, 0, len(t.conns))
+	for _, e := range t.conns {
+		cp := e.info
+		cp.UpBytes = e.upBytes.Load()
+		cp.DownBytes = e.downBytes.Load()
+		cp.UpRate = e.upRate.Load()
+		cp.DownRate = e.downRate.Load()
+		cp.DurationSec = now - cp.StartTimeUnix
+		if cp.DurationSec < 0 {
+			cp.DurationSec = 0
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
+// Close disconnects a single tracked connection by ID.
+func (t *Tracker) Close(id string) bool {
+	t.mu.Lock()
+	e, ok := t.conns[id]
+	if ok {
+		t.totalUpBase.Add(e.upBytes.Load())
+		t.totalDownBase.Add(e.downBytes.Load())
+		delete(t.conns, id)
+	}
+	t.mu.Unlock()
+	if ok && e.cancel != nil {
+		e.cancel()
+	}
+	return ok
+}
+
+// CloseByPID disconnects all tracked connections owned by pid.
+func (t *Tracker) CloseByPID(pid int) int {
+	var cancels []func()
+	t.mu.Lock()
+	for id, e := range t.conns {
+		if e.info.PID == pid {
+			t.totalUpBase.Add(e.upBytes.Load())
+			t.totalDownBase.Add(e.downBytes.Load())
+			if e.cancel != nil {
+				cancels = append(cancels, e.cancel)
+			}
+			delete(t.conns, id)
+		}
+	}
+	t.mu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+	return len(cancels)
+}
+
+// CloseAll disconnects all active connections.
+func (t *Tracker) CloseAll() int {
+	var cancels []func()
+	t.mu.Lock()
+	for id, e := range t.conns {
+		t.totalUpBase.Add(e.upBytes.Load())
+		t.totalDownBase.Add(e.downBytes.Load())
+		if e.cancel != nil {
+			cancels = append(cancels, e.cancel)
+		}
+		delete(t.conns, id)
+	}
+	t.mu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+	return len(cancels)
+}
+
+// AddLog records a connection routing decision in the ring buffer (newest first).
+func (t *Tracker) AddLog(entry model.ConnectionLog) {
+	if entry.ID == "" {
+		entry.ID = fmt.Sprintf("lg-%d", t.logSeq.Add(1))
+	}
+	if entry.Time == "" {
+		entry.Time = time.Now().Format("15:04:05")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.logs = append([]model.ConnectionLog{entry}, t.logs...)
+	if len(t.logs) > t.logRetention {
+		t.logs = t.logs[:t.logRetention]
+	}
+}
+
+// ListLogs returns a snapshot of connection logs.
+func (t *Tracker) ListLogs() []model.ConnectionLog {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out := make([]model.ConnectionLog, len(t.logs))
+	copy(out, t.logs)
+	return out
+}
+
+// ClearLogs empties the connection log buffer.
+func (t *Tracker) ClearLogs() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.logs = nil
+}
+
+// GetTrafficHistory returns the sampled series for "1m", "5m", "15m", or "1h".
+func (t *Tracker) GetTrafficHistory(rangeKey string) []model.TrafficPoint {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	var src []model.TrafficPoint
+	switch rangeKey {
+	case "5m":
+		src = t.hist5m
+	case "15m":
+		src = t.hist15m
+	case "1h":
+		src = t.hist1h
+	default:
+		src = t.hist1m
+	}
+	out := make([]model.TrafficPoint, len(src))
+	copy(out, src)
+	return out
+}
