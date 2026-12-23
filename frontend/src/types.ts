@@ -65,6 +65,7 @@ export interface ProxyGroup {
 
 export interface RoutingRule {
   id: string;
+  name?: string;
   processes: string[];
   dests: string[];
   target: string;

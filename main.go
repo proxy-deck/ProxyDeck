@@ -42,7 +42,7 @@ func main() {
 	registry := proxy.NewRegistry(hooks)
 	_ = registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions)
 
-	subMgr := subscription.NewManager()
+	subMgr := subscription.NewManagerWithDialer(hooks.DialContext)
 	proxySvc := service.NewProxyService(store, registry, subMgr)
 
 	ruleEng := router.NewEngine(cfg.Rules, proxySvc.ResolveTargetLabel)
@@ -53,6 +53,7 @@ func main() {
 	trk := tracker.NewTracker(cfg.Settings.LogRetention)
 	tunEng := tun.NewEngine(registry, ruleEng, dnsEng, trk, proxySvc.ResolveTargetLabel)
 	helperClient := daemon.NewClient("")
+	proxySvc.SetHelper(helperClient)
 
 	appSvc := service.NewAppService(store, tunEng, dnsEng, trk, helperClient)
 	ruleSvc := service.NewRuleService(store, ruleEng)
@@ -126,6 +127,9 @@ func main() {
 		win.OpenDevTools()
 	})
 
+	proxySvc.SetEventEmitter(func(name string, data any) {
+		app.Event.Emit(name, data)
+	})
 	appSvc.AttachWails(app, win)
 
 	// Intercept window close according to settings.CloseAction.

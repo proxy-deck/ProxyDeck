@@ -15,8 +15,33 @@ import {
   X,
 } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
-import { isCatchAllRule } from '../utils/format';
-import { TagInput } from '../components/TagInput';
+import { isCatchAllRule, latencyColorClass } from '../utils/format';
+import { sortRows, useTableSort } from '../utils/sort';
+import { SortHeader } from '../components/SortHeader';
+import { TargetPickerModal } from '../components/TargetPickerModal';
+
+type RuleSortKey = 'priority' | 'name' | 'processes' | 'dests' | 'target' | 'hits' | 'enabled';
+
+const getRuleName = (rule: RoutingRule): string => {
+  const explicit = (rule.name || '').trim();
+  if (explicit) return explicit;
+  if (isCatchAllRule(rule)) return '默认规则';
+  const proc = rule.processes?.find((p) => p.trim());
+  if (proc) return proc.trim();
+  const dest = rule.dests?.find((d) => d.trim() && d.trim() !== '*');
+  if (dest) return dest.trim();
+  return '未命名规则';
+};
+
+const parseRuleList = (text: string): string[] =>
+  Array.from(
+    new Set(
+      text
+        .split(/[\n,，;；]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  );
 
 interface RulesViewProps {
   rules: RoutingRule[];
@@ -65,21 +90,27 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const { sort: ruleSort, onSort: onRuleSort } = useTableSort<RuleSortKey>('priority', 'asc');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<RoutingRule | null>(null);
-  const [formProcesses, setFormProcesses] = useState<string[]>([]);
-  const [formDests, setFormDests] = useState<string[]>(['*']);
+  const [formName, setFormName] = useState('');
+  const [formProcessesText, setFormProcessesText] = useState('');
+  const [formDestsText, setFormDestsText] = useState('*');
   const [formTarget, setFormTarget] = useState('DIRECT');
   const [formNote, setFormNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [targetPickerOpen, setTargetPickerOpen] = useState(false);
+  const [targetPickerMode, setTargetPickerMode] = useState<'form' | 'table'>('form');
+  const [targetPickerRuleId, setTargetPickerRuleId] = useState<string | null>(null);
 
   // Open modal when redirected from Connections or Logs with a preset draft.
   useEffect(() => {
     if (presetRuleDraft) {
       setEditing(null);
-      setFormProcesses(presetRuleDraft.processes || []);
-      setFormDests(presetRuleDraft.dests?.length ? presetRuleDraft.dests : ['*']);
+      setFormName(presetRuleDraft.name || '');
+      setFormProcessesText((presetRuleDraft.processes || []).join('\n'));
+      setFormDestsText((presetRuleDraft.dests?.length ? presetRuleDraft.dests : ['*']).join('\n'));
       setFormTarget(presetRuleDraft.target || proxies[0]?.id || 'DIRECT');
       setFormNote(presetRuleDraft.note || '');
       setModalOpen(true);
@@ -100,52 +131,6 @@ export const RulesView: React.FC<RulesViewProps> = ({
     };
   }, [simOpen, testProc, testDomain, rules, onTestMatch]);
 
-  const targetSelectOptions = useMemo(
-    () => [
-      {
-        label: '基础策略',
-        options: [
-          { value: 'DIRECT', label: 'DIRECT · 直连' },
-          { value: 'REJECT', label: 'REJECT · 阻断' },
-        ],
-      },
-      ...(proxyGroups.length > 0
-        ? [
-            {
-              label: '代理组（负载均衡 / Chain）',
-              options: proxyGroups.map((g) => ({
-                value: g.id,
-                label: `${g.name} (${g.mode === 'chain' ? 'Chain' : '负载均衡'})`,
-              })),
-            },
-          ]
-        : []),
-      ...(subscriptions.length > 0
-        ? [
-            {
-              label: '订阅规则组',
-              options: subscriptions.map((s) => ({
-                value: `sub-group:${s.id}`,
-                label: `订阅 · ${s.name} (${s.nodeCount} 节点)`,
-              })),
-            },
-          ]
-        : []),
-      ...(proxies.length > 0
-        ? [
-            {
-              label: '单个代理节点',
-              options: proxies.map((p) => ({
-                value: p.id,
-                label: `${p.name} (${p.protocol})`,
-              })),
-            },
-          ]
-        : []),
-    ],
-    [proxies, proxyGroups, subscriptions]
-  );
-
   const filteredRules = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rules.filter((r) => {
@@ -160,6 +145,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
         (modeFilter === 'NODE' && !isDirect && !isSub && !isGroup);
       const okQ =
         !q ||
+        getRuleName(r).toLowerCase().includes(q) ||
         r.processes.some((p) => p.toLowerCase().includes(q)) ||
         r.dests.some((d) => d.toLowerCase().includes(q)) ||
         (r.note || '').toLowerCase().includes(q) ||
@@ -168,7 +154,71 @@ export const RulesView: React.FC<RulesViewProps> = ({
     });
   }, [rules, modeFilter, search, proxyGroups, resolveTargetLabel]);
 
-  const canDrag = search.trim() === '' && modeFilter === 'ALL';
+  const rulePriority = useMemo(() => {
+    const map = new Map<string, number>();
+    rules.forEach((r, idx) => map.set(r.id, idx));
+    return map;
+  }, [rules]);
+
+  const sortedRules = useMemo(
+    () =>
+      sortRows<RoutingRule, RuleSortKey>(
+        filteredRules,
+        ruleSort,
+        (r, key) => {
+          switch (key) {
+            case 'priority':
+              return rulePriority.get(r.id) ?? 0;
+            case 'name':
+              return getRuleName(r);
+            case 'processes':
+              return r.processes.join(',');
+            case 'dests':
+              return `${r.dests.join(',')} ${r.note || ''}`;
+            case 'target':
+              return resolveTargetLabel(r.target);
+            case 'hits':
+              return r.hits || 0;
+            case 'enabled':
+              return r.enabled ? 1 : 0;
+          }
+        },
+        (a, b) => (rulePriority.get(a.id) ?? 0) - (rulePriority.get(b.id) ?? 0)
+      ),
+    [filteredRules, ruleSort, rulePriority, resolveTargetLabel]
+  );
+
+  const canDrag =
+    search.trim() === '' &&
+    modeFilter === 'ALL' &&
+    ruleSort.key === 'priority' &&
+    ruleSort.dir === 'asc';
+
+  const openTableTargetPicker = (rule: RoutingRule) => {
+    setTargetPickerMode('table');
+    setTargetPickerRuleId(rule.id);
+    setTargetPickerOpen(true);
+  };
+
+  const openFormTargetPicker = () => {
+    setTargetPickerMode('form');
+    setTargetPickerRuleId(null);
+    setTargetPickerOpen(true);
+  };
+
+  const handleTargetPickerSelect = (value: string) => {
+    if (targetPickerMode === 'table' && targetPickerRuleId) {
+      void onUpdateTarget(targetPickerRuleId, value);
+    } else {
+      setFormTarget(value);
+    }
+    setTargetPickerOpen(false);
+  };
+
+  const pickerCurrentValue =
+    targetPickerMode === 'table' && targetPickerRuleId
+      ? rules.find((r) => r.id === targetPickerRuleId)?.target || 'DIRECT'
+      : formTarget;
 
   const moveRule = async (idx: number, dir: number) => {
     const targetIdx = idx + dir;
@@ -197,8 +247,9 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   const openNew = () => {
     setEditing(null);
-    setFormProcesses([]);
-    setFormDests(['*']);
+    setFormName('');
+    setFormProcessesText('');
+    setFormDestsText('*');
     setFormTarget(proxies[0]?.id || 'DIRECT');
     setFormNote('');
     setModalOpen(true);
@@ -206,8 +257,9 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   const openEdit = (r: RoutingRule) => {
     setEditing(r);
-    setFormProcesses([...r.processes]);
-    setFormDests(r.dests.length ? [...r.dests] : ['*']);
+    setFormName(r.name || '');
+    setFormProcessesText((r.processes || []).join('\n'));
+    setFormDestsText((r.dests?.length ? r.dests : ['*']).join('\n'));
     setFormTarget(r.target);
     setFormNote(r.note || '');
     setModalOpen(true);
@@ -216,10 +268,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
   const handleSaveModal = async () => {
     setSaving(true);
     try {
+      const processes = parseRuleList(formProcessesText);
+      const dests = parseRuleList(formDestsText);
       await onSaveRule({
         id: editing?.id || '',
-        processes: formProcesses,
-        dests: formDests.length ? formDests : ['*'],
+        name: formName.trim(),
+        processes,
+        dests: dests.length ? dests : ['*'],
         target: formTarget,
         enabled: editing ? editing.enabled : true,
         hits: editing?.hits || 0,
@@ -232,8 +287,8 @@ export const RulesView: React.FC<RulesViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-4 h-full min-h-0 w-full">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
             分流规则引擎
@@ -263,7 +318,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
       {simOpen && (
         <div
-          className="rounded-[8px] border px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+          className="rounded-[8px] border px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0"
           style={{
             backgroundColor: token.colorFillAlter,
             borderColor: token.colorBorder,
@@ -315,6 +370,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       )}
 
       <Card
+        className="flex-1 min-h-0 flex flex-col"
         title={
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4" style={{ color: token.colorPrimary }} />
@@ -345,11 +401,30 @@ export const RulesView: React.FC<RulesViewProps> = ({
             />
           </div>
         }
-        styles={{ body: { padding: 0 } }}
+        styles={{
+          body: {
+            padding: 0,
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          },
+        }}
       >
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-[13px]">
-            <thead>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          <table className="w-full table-fixed text-left border-collapse text-[13px]">
+            <colgroup>
+              <col style={{ width: '10%' }} />
+              <col style={{ width: '11.5%' }} />
+              <col style={{ width: '15%' }} />
+              <col style={{ width: '23.5%' }} />
+              <col style={{ width: '16.5%' }} />
+              <col style={{ width: '9%' }} />
+              <col style={{ width: '5.5%' }} />
+              <col style={{ width: '9%' }} />
+            </colgroup>
+            <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
               <tr
                 className="border-b text-xs font-medium"
                 style={{
@@ -358,17 +433,18 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   color: token.colorText,
                 }}
               >
-                <th className="py-3 px-3 w-28">优先级</th>
-                <th className="py-3 px-3 w-56">进程名（留空不限）</th>
-                <th className="py-3 px-3">访问目标（域名 / CIDR）</th>
-                <th className="py-3 px-3 w-64">代理方式</th>
-                <th className="py-3 px-3 w-28 text-right">命中 / 活跃</th>
-                <th className="py-3 px-3 w-16 text-center">启用</th>
-                <th className="py-3 px-4 w-24 text-right">操作</th>
+                <SortHeader column="priority" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">优先级</SortHeader>
+                <SortHeader column="name" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">规则名称</SortHeader>
+                <SortHeader column="processes" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">进程名</SortHeader>
+                <SortHeader column="dests" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">访问目标</SortHeader>
+                <SortHeader column="target" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">代理方式</SortHeader>
+                <SortHeader column="hits" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3 text-right">命中 / 活跃</SortHeader>
+                <SortHeader column="enabled" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3 text-center">启用</SortHeader>
+                <th className="py-3 px-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
-              {filteredRules.map((rule) => {
+              {sortedRules.map((rule) => {
                 const realIdx = rules.findIndex((r) => r.id === rule.id);
                 const isCatchAll = isCatchAllRule(rule);
                 const isNextCatchAll = realIdx + 1 < rules.length && isCatchAllRule(rules[realIdx + 1]);
@@ -380,25 +456,12 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 return (
                   <tr
                     key={rule.id}
-                    draggable={!isCatchAll && canDrag}
-                    onDragStart={(e) => {
-                      if (isCatchAll) {
-                        e.preventDefault();
-                        return;
-                      }
-                      setDragId(rule.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                    }}
                     onDragOver={(e) => {
                       if (!dragId || isCatchAll || dragId === rule.id) return;
                       e.preventDefault();
                       if (dragOverId !== rule.id) setDragOverId(rule.id);
                     }}
                     onDrop={() => handleDrop(rule)}
-                    onDragEnd={() => {
-                      setDragId(null);
-                      setDragOverId(null);
-                    }}
                     style={{
                       borderColor: token.colorBorderSecondary,
                       borderTopColor: isDragOver ? token.colorPrimary : undefined,
@@ -410,7 +473,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                         : 'transparent',
                       opacity: isDragging ? 0.45 : rule.enabled ? 1 : 0.55,
                     }}
-                    className="border-b transition-colors"
+                    className="border-b transition-colors h-[56px]"
                   >
                     <td className="py-2.5 px-3">
                       <div className="flex items-center gap-1 whitespace-nowrap">
@@ -422,7 +485,21 @@ export const RulesView: React.FC<RulesViewProps> = ({
                           </Tooltip>
                         ) : (
                           <span
-                            title="拖拽调整优先级"
+                            draggable={canDrag}
+                            title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选并恢复优先级排序后可拖拽'}
+                            onDragStart={(e) => {
+                              if (!canDrag) {
+                                e.preventDefault();
+                                return;
+                              }
+                              setDragId(rule.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', rule.id);
+                            }}
+                            onDragEnd={() => {
+                              setDragId(null);
+                              setDragOverId(null);
+                            }}
                             className={`w-4 h-4 inline-flex items-center justify-center ${
                               canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
                             }`}
@@ -451,47 +528,72 @@ export const RulesView: React.FC<RulesViewProps> = ({
                         </button>
                       </div>
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-3 align-middle">
+                      <div
+                        className="text-xs font-medium truncate w-full"
+                        title={getRuleName(rule)}
+                      >
+                        {getRuleName(rule)}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 align-middle">
                       {rule.processes?.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {rule.processes.map((proc) => (
-                            <Tag key={proc} color="purple" style={{ margin: 0, fontFamily: 'monospace', fontSize: 11 }}>
-                              {proc}
-                            </Tag>
-                          ))}
+                        <div
+                          className="font-mono text-xs truncate w-full select-text"
+                          title={rule.processes.join('\n')}
+                        >
+                          {rule.processes.join(', ')}
                         </div>
                       ) : (
                         <span className="text-xs opacity-40">不限进程</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        {(rule.dests?.length ? rule.dests : ['*']).map((d) => (
-                          <Tag key={d} color="blue" style={{ margin: 0, fontFamily: 'monospace', fontSize: 11 }}>
-                            {d}
-                          </Tag>
-                        ))}
-                        {isCatchAll && <Tag style={{ margin: 0 }}>默认兜底</Tag>}
+                    <td className="py-2.5 px-3 align-middle">
+                      <div className="flex items-center gap-1.5 min-w-0 w-full">
+                        <div
+                          className="font-mono text-xs truncate flex-1 min-w-0 select-text"
+                          title={(rule.dests?.length ? rule.dests : ['*']).join('\n')}
+                        >
+                          {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
+                        </div>
                         {isSimHit && (
-                          <Tag color="processing" style={{ margin: 0 }}>
+                          <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
                             模拟命中
                           </Tag>
                         )}
                       </div>
                       {rule.note && (
-                        <div className="text-[11px] mt-0.5" style={{ color: token.colorTextSecondary }}>
+                        <div
+                          className="text-[11px] mt-0.5 truncate w-full"
+                          style={{ color: token.colorTextSecondary }}
+                          title={rule.note}
+                        >
                           {rule.note}
                         </div>
                       )}
                     </td>
                     <td className="py-2.5 px-3">
-                      <Select
-                        size="small"
-                        className="w-full"
-                        value={rule.target}
-                        onChange={(nextTarget) => onUpdateTarget(rule.id, nextTarget)}
-                        options={targetSelectOptions}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => openTableTargetPicker(rule)}
+                        title="点击选择代理方式"
+                        className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
+                      >
+                        <Tag
+                          color={resolveTargetColor(rule.target)}
+                          style={{
+                            margin: 0,
+                            maxWidth: '100%',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {resolveTargetLabel(rule.target)}
+                        </Tag>
+                        <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
+                      </button>
                     </td>
                     <td className="py-2.5 px-3 text-right tabular-nums">
                       <div className="font-mono text-xs">{(rule.hits || 0).toLocaleString()}</div>
@@ -528,7 +630,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
               })}
               {filteredRules.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10">
+                  <td colSpan={8} className="py-10">
                     <Empty description="没有匹配的分流规则" />
                   </td>
                 </tr>
@@ -551,29 +653,66 @@ export const RulesView: React.FC<RulesViewProps> = ({
         <div className="space-y-4 mt-3 text-xs">
           <div>
             <div className="mb-1 opacity-75">
-              进程名 <span className="opacity-60">（可多个，回车或逗号分隔；留空不限，支持 *）</span>
+              规则名称 <span className="opacity-60">（用于连接日志和详情展示，留空将自动生成）</span>
             </div>
-            <TagInput
-              values={formProcesses}
-              onChange={setFormProcesses}
-              placeholder="如 chrome.exe, msedge*.exe"
-              tagColor="purple"
+            <Input
+              value={formName}
+              onChange={(e) => setFormName(e.target.value)}
+              placeholder="例如：Claude 走香港 / 公司内网直连"
+              maxLength={60}
             />
           </div>
           <div>
             <div className="mb-1 opacity-75">
-              访问目标 <span className="opacity-60">（可多个，域名 / IP / CIDR，留空视为 *）</span>
+              进程名{' '}
+              <span className="opacity-60">（每行一个，也可用逗号/分号分隔；留空不限，支持 *）</span>
             </div>
-            <TagInput
-              values={formDests}
-              onChange={setFormDests}
-              placeholder="如 *.xxx.com, *.cn, 192.168.0.0/16"
-              tagColor="blue"
+            <Input.TextArea
+              autoSize={{ minRows: 2, maxRows: 6 }}
+              value={formProcessesText}
+              onChange={(e) => setFormProcessesText(e.target.value)}
+              placeholder={'每行一个，例如：\nchrome.exe\nmsedge*.exe\nClaude Helper'}
+              className="font-mono"
+            />
+          </div>
+          <div>
+            <div className="mb-1 opacity-75">
+              访问目标{' '}
+              <span className="opacity-60">（每行一个，也可用逗号/分号分隔；域名 / IP / CIDR，留空视为 *）</span>
+            </div>
+            <Input.TextArea
+              autoSize={{ minRows: 2, maxRows: 6 }}
+              value={formDestsText}
+              onChange={(e) => setFormDestsText(e.target.value)}
+              placeholder={'每行一个，例如：\n*.xxx.com\n*.cn\n192.168.0.0/16'}
+              className="font-mono"
             />
           </div>
           <div>
             <div className="mb-1 opacity-75">代理方式 *</div>
-            <Select className="w-full" value={formTarget} onChange={setFormTarget} options={targetSelectOptions} />
+            <button
+              type="button"
+              onClick={openFormTargetPicker}
+              title="点击选择代理方式"
+              className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
+              style={{
+                borderColor: token.colorBorder,
+                backgroundColor: token.colorBgContainer,
+                color: token.colorText,
+                height: 36,
+              }}
+            >
+              <Tag
+                color={resolveTargetColor(formTarget)}
+                style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {resolveTargetLabel(formTarget)}
+              </Tag>
+              <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
+                <Edit3 className="w-3 h-3" />
+                点击选择
+              </span>
+            </button>
           </div>
           <div>
             <div className="mb-1 opacity-75">备注说明</div>
@@ -581,6 +720,16 @@ export const RulesView: React.FC<RulesViewProps> = ({
           </div>
         </div>
       </Modal>
+
+      <TargetPickerModal
+        open={targetPickerOpen}
+        value={pickerCurrentValue}
+        proxies={proxies}
+        proxyGroups={proxyGroups}
+        subscriptions={subscriptions}
+        onSelect={handleTargetPickerSelect}
+        onCancel={() => setTargetPickerOpen(false)}
+      />
     </div>
   );
 };

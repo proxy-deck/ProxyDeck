@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, theme } from 'antd';
 import {
   ChevronDown,
@@ -17,6 +17,11 @@ import { LB_STRATEGY_LABELS, latencyColorClass, protocolColor } from '../utils/f
 import { ProxyModal } from './ProxyModal';
 import { ProxyGroupModal } from './ProxyGroupModal';
 import { SubscriptionModal } from './SubscriptionModal';
+import { sortRows, useTableSort } from '../utils/sort';
+import { SortHeader } from '../components/SortHeader';
+import { api, isWailsRuntime } from '../api/client';
+
+type NodeSortKey = 'name' | 'protocol' | 'server' | 'features' | 'latency';
 
 interface ProxyPoolViewProps {
   proxies: ProxyNode[];
@@ -29,6 +34,7 @@ interface ProxyPoolViewProps {
   onTestAll: () => Promise<void>;
   onAddSub: (req: AddSubscriptionRequest) => Promise<void>;
   onSyncSub: (sub: Subscription) => Promise<void>;
+  onSyncSubs: (subs: Subscription[]) => Promise<void>;
   onToggleSubAuto: (sub: Subscription, autoUpdate: boolean) => Promise<void>;
   onDeleteSub: (sub: Subscription) => Promise<void>;
   onSaveGroup: (grp: ProxyGroup) => Promise<void>;
@@ -46,6 +52,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   onTestAll,
   onAddSub,
   onSyncSub,
+  onSyncSubs,
   onToggleSubAuto,
   onDeleteSub,
   onSaveGroup,
@@ -56,8 +63,22 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [testingAll, setTestingAll] = useState(false);
-  const [syncingSubId, setSyncingSubId] = useState<string | null>(null);
+  type TestJob = { kind: 'all' } | { kind: 'group'; source: string } | { kind: 'node'; id: string };
+  const [testJob, setTestJob] = useState<TestJob | null>(null);
+  const testJobRef = useRef<TestJob | null>(null);
+  const [completedTestIds, setCompletedTestIds] = useState<Record<string, boolean>>({});
+  const testingAll = testJob?.kind === 'all';
+  const isTesting = testJob !== null;
+
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    return api.subscribeProxyLatency((res) => {
+      setCompletedTestIds((prev) => (prev[res.id] ? prev : { ...prev, [res.id]: true }));
+    });
+  }, []);
+  const { sort: nodeSort, onSort: onNodeSort } = useTableSort<NodeSortKey>('name', 'asc');
+  const [syncingSubIds, setSyncingSubIds] = useState<Record<string, boolean>>({});
+  const [syncingAllSubs, setSyncingAllSubs] = useState(false);
 
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [editingProxy, setEditingProxy] = useState<ProxyNode | null>(null);
@@ -106,27 +127,79 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
     return order.map((source) => ({ source, items: map.get(source)! }));
   }, [proxies, subscriptions, search, sourceFilter]);
 
-  const handleTestAll = async () => {
-    setTestingAll(true);
+  const sortedGroupedProxies = useMemo(
+    () =>
+      groupedProxies.map((group) => ({
+        ...group,
+        items: sortRows<ProxyNode, NodeSortKey>(group.items, nodeSort, (p, key) => {
+          switch (key) {
+            case 'name':
+              return p.name;
+            case 'protocol':
+              return p.protocol;
+            case 'server':
+              return `${p.host}:${String(p.port).padStart(5, '0')}`;
+            case 'features':
+              return `${p.udp ? '1' : '0'}:${p.protocol === 'SSH' ? p.authType || 'Key' : ''}`;
+            case 'latency':
+              return p.latency > 0 ? p.latency : p.latency < 0 ? 1_000_000_000 : 999_999_999;
+          }
+        }),
+      })),
+    [groupedProxies, nodeSort]
+  );
+
+  const runTestJob = async (job: TestJob, action: () => Promise<void>) => {
+    if (testJobRef.current) return;
+    testJobRef.current = job;
+    setCompletedTestIds({});
+    setTestJob(job);
     try {
-      await onTestAll();
+      await action();
     } finally {
-      setTestingAll(false);
+      testJobRef.current = null;
+      setTestJob(null);
+      setCompletedTestIds({});
     }
   };
 
+  const handleTestAll = () => runTestJob({ kind: 'all' }, onTestAll);
+  const handleTestGroup = (source: string) => runTestJob({ kind: 'group', source }, () => onTestGroup(source));
+  const handleTestOne = (id: string) => runTestJob({ kind: 'node', id }, () => onTestOne(id));
+
   const handleSync = async (sub: Subscription) => {
-    setSyncingSubId(sub.id);
+    if (syncingAllSubs || syncingSubIds[sub.id]) return;
+    setSyncingSubIds((prev) => ({ ...prev, [sub.id]: true }));
     try {
       await onSyncSub(sub);
     } finally {
-      setSyncingSubId(null);
+      setSyncingSubIds((prev) => {
+        const next = { ...prev };
+        delete next[sub.id];
+        return next;
+      });
+    }
+  };
+
+  const handleSyncAll = async () => {
+    if (syncingAllSubs || subscriptions.length === 0) return;
+    const next: Record<string, boolean> = {};
+    subscriptions.forEach((sub) => {
+      next[sub.id] = true;
+    });
+    setSyncingAllSubs(true);
+    setSyncingSubIds(next);
+    try {
+      await onSyncSubs(subscriptions);
+    } finally {
+      setSyncingAllSubs(false);
+      setSyncingSubIds({});
     }
   };
 
   return (
-    <div className="space-y-4 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-4 h-full min-h-0 w-full">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
             代理池与订阅管理
@@ -136,8 +209,13 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button icon={<Zap className="w-3.5 h-3.5" />} loading={testingAll} onClick={handleTestAll}>
-            一键测速
+          <Button
+            icon={<Zap className="w-3.5 h-3.5" />}
+            loading={testingAll}
+            disabled={isTesting}
+            onClick={handleTestAll}
+          >
+            {testingAll ? '测速中...' : '一键测速'}
           </Button>
           <Button
             icon={<Layers className="w-3.5 h-3.5" />}
@@ -165,12 +243,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
       </div>
 
       <div
-        className="rounded-[8px] border overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
         style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
       >
         {/* Single-row tab header matching prototype */}
         <div
-          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px]"
+          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
           style={{ borderColor: token.colorBorderSecondary }}
         >
           <div className="flex items-center gap-6 shrink-0">
@@ -201,6 +279,19 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
             })}
           </div>
 
+          {subTab === 'subs' && (
+            <div className="flex items-center gap-2 py-2 shrink-0">
+              <Button
+                icon={<RefreshCw className="w-3.5 h-3.5" />}
+                loading={syncingAllSubs}
+                disabled={subscriptions.length === 0 || syncingAllSubs}
+                onClick={handleSyncAll}
+              >
+                全部更新
+              </Button>
+            </div>
+          )}
+
           {subTab === 'nodes' && (
             <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
               <Input
@@ -226,9 +317,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
 
         {/* Tab 1: Proxy Nodes Table */}
         {subTab === 'nodes' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[13px]">
-              <thead>
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+            <table className="w-full table-fixed text-left border-collapse text-[13px]">
+              <colgroup>
+                <col style={{ width: '32%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '25%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '12%' }} />
+              </colgroup>
+              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
                 <tr
                   className="border-b text-xs font-medium"
                   style={{
@@ -237,18 +336,20 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                     color: token.colorText,
                   }}
                 >
-                  <th className="py-3 px-4">节点名称</th>
-                  <th className="py-3 px-3 w-28">协议</th>
-                  <th className="py-3 px-3">服务器地址</th>
-                  <th className="py-3 px-3 w-28">特性</th>
-                  <th className="py-3 px-3 w-24">延迟</th>
-                  <th className="py-3 px-4 w-32 text-right">操作</th>
+                  <SortHeader column="name" sort={nodeSort} onSort={onNodeSort} className="py-3 px-4">节点名称</SortHeader>
+                  <SortHeader column="protocol" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">协议</SortHeader>
+                  <SortHeader column="server" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">服务器地址</SortHeader>
+                  <SortHeader column="features" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">特性</SortHeader>
+                  <SortHeader column="latency" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">延迟</SortHeader>
+                  <th className="py-3 px-4 text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {groupedProxies.map((group) => {
+                {sortedGroupedProxies.map((group) => {
                   const isCollapsed = Boolean(collapsed[group.source]);
                   const isManual = group.source === '手动添加';
+                  const groupTesting =
+                    testingAll || (testJob?.kind === 'group' && testJob.source === group.source);
                   return (
                     <React.Fragment key={group.source}>
                       <tr
@@ -267,7 +368,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                               ) : (
                                 <ChevronDown className="w-4 h-4 opacity-50" />
                               )}
-                              <span className="font-medium text-xs" style={{ color: token.colorText }}>
+                              <span className="font-medium text-xs truncate" style={{ color: token.colorText }} title={group.source}>
                                 {group.source}
                               </span>
                               <Tag color={isManual ? 'default' : 'geekblue'} style={{ margin: 0 }}>
@@ -279,9 +380,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                 type="text"
                                 size="small"
                                 icon={<Zap className="w-3 h-3" />}
-                                onClick={() => onTestGroup(group.source)}
+                                loading={groupTesting}
+                                disabled={isTesting}
+                                onClick={() => handleTestGroup(group.source)}
                               >
-                                测速本组
+                                {groupTesting ? '测速中...' : '测速本组'}
                               </Button>
                             </div>
                           </div>
@@ -295,11 +398,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                             style={{ borderColor: token.colorBorderSecondary }}
                           >
                             <td className="py-3 pl-9 pr-4">
-                              <div className="font-medium" style={{ color: token.colorText }}>
+                              <div className="font-medium truncate" style={{ color: token.colorText }} title={p.name}>
                                 {p.name}
                               </div>
                               {p.remark && (
-                                <div className="text-[11px]" style={{ color: token.colorTextSecondary }}>
+                                <div className="text-[11px] truncate" style={{ color: token.colorTextSecondary }} title={p.remark}>
                                   {p.remark}
                                 </div>
                               )}
@@ -309,7 +412,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                 {p.protocol}
                               </Tag>
                             </td>
-                            <td className="py-3 px-3 font-mono text-xs" style={{ color: token.colorTextSecondary }}>
+                            <td className="py-3 px-3 font-mono text-xs truncate" style={{ color: token.colorTextSecondary }} title={`${p.host}:${p.port}`}>
                               {p.host}:{p.port}
                             </td>
                             <td className="py-3 px-3">
@@ -326,17 +429,52 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                 )}
                               </div>
                             </td>
-                            <td className="py-3 px-3 tabular-nums font-medium text-xs">
-                              <button
-                                type="button"
-                                onClick={() => onTestOne(p.id)}
-                                title="点击重新测速"
-                                className={`hover:underline cursor-pointer ${latencyColorClass(p.latency)}`}
-                              >
-                                {p.latency > 0 ? `${p.latency} ms` : p.latency < 0 ? '超时' : '测速'}
-                              </button>
+                            <td className="py-3 px-3 tabular-nums font-medium text-xs whitespace-nowrap">
+                              {(() => {
+                                const inJobScope =
+                                  testJob?.kind === 'all' ||
+                                  (testJob?.kind === 'group' && p.source === testJob.source) ||
+                                  (testJob?.kind === 'node' && testJob.id === p.id);
+                                const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={isTesting}
+                                    onClick={() => handleTestOne(p.id)}
+                                    title={
+                                      isNodePending
+                                        ? '正在测速...'
+                                        : isTesting
+                                        ? '测速任务进行中，结果会实时更新'
+                                        : '点击重新测速'
+                                    }
+                                    className={
+                                      isNodePending
+                                        ? 'inline-flex items-center gap-1 opacity-70 cursor-wait'
+                                        : inJobScope
+                                        ? `opacity-80 cursor-wait ${latencyColorClass(p.latency)}`
+                                        : isTesting
+                                        ? 'opacity-60 cursor-wait'
+                                        : `hover:underline cursor-pointer ${latencyColorClass(p.latency)}`
+                                    }
+                                  >
+                                    {isNodePending ? (
+                                      <>
+                                        <RefreshCw className="w-3 h-3 animate-spin" />
+                                        测速中...
+                                      </>
+                                    ) : p.latency > 0 ? (
+                                      `${p.latency} ms`
+                                    ) : p.latency < 0 ? (
+                                      '超时'
+                                    ) : (
+                                      '测速'
+                                    )}
+                                  </button>
+                                );
+                              })()}
                             </td>
-                            <td className="py-3 px-4 text-right">
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-1">
                                 <Button
                                   type="text"
@@ -362,7 +500,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                     </React.Fragment>
                   );
                 })}
-                {groupedProxies.length === 0 && (
+                {sortedGroupedProxies.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-12">
                       <Empty description="暂无代理节点，请点击右上角「手动添加代理」或「导入 Clash 订阅」" />
@@ -376,7 +514,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
 
         {/* Tab 2: Clash Subscriptions */}
         {subTab === 'subs' && (
-          <div className="p-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4">
             {subscriptions.length === 0 ? (
               <Empty description="暂无订阅源，点击右上角「导入 Clash 订阅」" className="py-8" />
             ) : (
@@ -415,7 +553,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                           <Button
                             size="small"
                             icon={<RefreshCw className="w-3 h-3" />}
-                            loading={syncingSubId === sub.id}
+                            loading={Boolean(syncingSubIds[sub.id])}
+                            disabled={syncingAllSubs || Boolean(syncingSubIds[sub.id])}
                             onClick={() => handleSync(sub)}
                           >
                             更新
@@ -465,7 +604,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
 
         {/* Tab 3: Proxy Groups */}
         {subTab === 'groups' && (
-          <div className="p-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4">
             {proxyGroups.length === 0 ? (
               <Empty description="暂无代理组，点击右上角「新建代理组」创建负载均衡或链式代理组" className="py-8" />
             ) : (

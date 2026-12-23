@@ -42,6 +42,7 @@ func (s *RuleService) ListRules() []model.RoutingRule {
 }
 
 func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, error) {
+	rule.Name = strings.TrimSpace(rule.Name)
 	rule.Processes = cleanUnique(rule.Processes)
 	rule.Dests = cleanUnique(rule.Dests)
 	if len(rule.Dests) == 0 {
@@ -49,6 +50,9 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 	}
 	if rule.Target == "" {
 		rule.Target = "DIRECT"
+	}
+	if rule.Name == "" {
+		rule.Name = model.RuleDisplayName(rule)
 	}
 
 	isNew := rule.ID == ""

@@ -7,10 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"time"
 
 	mdns "github.com/miekg/dns"
 
+	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 )
 
@@ -21,7 +21,7 @@ func NewDoHClient() *DoHClient { return &DoHClient{} }
 
 // Query sends a raw DNS wire-format query to dohURL via dialer.
 func (c *DoHClient) Query(ctx context.Context, dohURL string, rawQuery []byte, dialer proxy.Dialer) (*mdns.Msg, error) {
-	qctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	qctx, cancel := context.WithTimeout(ctx, model.DefaultHTTPTimeout)
 	defer cancel()
 
 	transport := &http.Transport{
@@ -34,7 +34,10 @@ func (c *DoHClient) Query(ctx context.Context, dohURL string, rawQuery []byte, d
 	}
 	defer transport.CloseIdleConnections()
 
-	client := &http.Client{Transport: transport}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   model.DefaultHTTPTimeout,
+	}
 	req, err := http.NewRequestWithContext(qctx, http.MethodPost, dohURL, bytes.NewReader(rawQuery))
 	if err != nil {
 		return nil, fmt.Errorf("doh request build: %w", err)

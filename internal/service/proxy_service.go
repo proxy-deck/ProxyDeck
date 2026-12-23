@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"proxydeck/internal/config"
+	"proxydeck/internal/daemon"
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 	"proxydeck/internal/subscription"
@@ -18,7 +20,9 @@ type ProxyService struct {
 	store    *config.Store
 	registry *proxy.Registry
 	subs     *subscription.Manager
+	helper   *daemon.Client
 	onChange func()
+	emit     func(name string, data any)
 }
 
 func NewProxyService(store *config.Store, reg *proxy.Registry, subMgr *subscription.Manager) *ProxyService {
@@ -31,6 +35,93 @@ func NewProxyService(store *config.Store, reg *proxy.Registry, subMgr *subscript
 
 func (s *ProxyService) SetOnChange(fn func()) {
 	s.onChange = fn
+}
+
+// SetHelper wires the privileged helper client so latency tests can run through
+// its TUN-safe outbound path when TUN is managed by the helper.
+func (s *ProxyService) SetHelper(helper *daemon.Client) {
+	s.helper = helper
+}
+
+// SetEventEmitter wires the frontend event emitter used for live latency progress.
+func (s *ProxyService) SetEventEmitter(emit func(name string, data any)) {
+	s.emit = emit
+}
+
+func (s *ProxyService) emitLatencyResult(res model.LatencyResult) {
+	if s.emit != nil {
+		s.emit("proxy:latency", res)
+	}
+}
+
+func timeoutLatencyResult(id string, err error) model.LatencyResult {
+	errText := "latency test failed"
+	if err != nil {
+		errText = err.Error()
+	}
+	return model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: errText}
+}
+
+func (s *ProxyService) testOneLatency(id string, useHelper bool) model.LatencyResult {
+	timeout := model.DefaultHTTPTimeout
+	if useHelper {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
+		defer cancel()
+		results, err := s.helper.TestProxyLatency(ctx, []string{id}, 1, timeout)
+		if err != nil || len(results) != 1 {
+			return timeoutLatencyResult(id, err)
+		}
+		if results[0].Latency > 0 {
+			s.registry.SetLatency(id, results[0].Latency)
+		}
+		return results[0]
+	}
+	results := proxy.TestBatchWithTimeout(context.Background(), s.registry, []string{id}, 1, "", timeout)
+	if len(results) != 1 {
+		return timeoutLatencyResult(id, nil)
+	}
+	return results[0]
+}
+
+// runLatencyBatch tests each node independently so completed nodes can be
+// pushed to the UI immediately instead of waiting for the whole batch.
+func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) []model.LatencyResult {
+	if len(ids) == 0 {
+		return []model.LatencyResult{}
+	}
+	useHelper := s.helper != nil && s.helper.IsRunning()
+	if useHelper && s.onChange != nil {
+		// Sync the latest nodes/groups once before starting the worker pool.
+		s.onChange()
+	}
+	if concurrency <= 0 {
+		concurrency = 8
+	}
+	if concurrency > len(ids) {
+		concurrency = len(ids)
+	}
+	results := make([]model.LatencyResult, len(ids))
+	jobs := make(chan int, len(ids))
+	for i := range ids {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for w := 0; w < concurrency; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				id := ids[idx]
+				res := s.testOneLatency(id, useHelper)
+				results[idx] = res
+				s.emitLatencyResult(res)
+			}
+		}()
+	}
+	wg.Wait()
+	return results
 }
 
 func (s *ProxyService) RebuildRegistry() error {
@@ -156,7 +247,7 @@ func (s *ProxyService) DeleteProxy(id string) error {
 }
 
 func (s *ProxyService) TestLatency(id string) (model.LatencyResult, error) {
-	results := proxy.TestBatch(context.Background(), s.registry, []string{id}, 1, "")
+	results := s.runLatencyBatch([]string{id}, 1)
 	if len(results) == 0 {
 		return model.LatencyResult{ID: id, Latency: -1, Status: "timeout"}, errors.New("测速无结果")
 	}
@@ -171,7 +262,7 @@ func (s *ProxyService) TestGroupLatency(source string) []model.LatencyResult {
 			ids = append(ids, p.ID)
 		}
 	}
-	results := proxy.TestBatch(context.Background(), s.registry, ids, 8, "")
+	results := s.runLatencyBatch(ids, 16)
 	s.persistLatencies(results)
 	return results
 }
@@ -182,7 +273,7 @@ func (s *ProxyService) TestAllLatency() []model.LatencyResult {
 	for i, p := range proxies {
 		ids[i] = p.ID
 	}
-	results := proxy.TestBatch(context.Background(), s.registry, ids, 8, "")
+	results := s.runLatencyBatch(ids, 16)
 	s.persistLatencies(results)
 	return results
 }
@@ -203,6 +294,33 @@ func (s *ProxyService) persistLatencies(results []model.LatencyResult) {
 	})
 }
 
+func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, subName string) (*subscription.FetchResult, error) {
+	if s.helper != nil && s.helper.IsRunning() {
+		res, err := s.helper.FetchSubscription(ctx, subURL, subID, subName, model.DefaultHTTPTimeout)
+		if err != nil {
+			return nil, err
+		}
+		nodes := res.Nodes
+		if nodes == nil {
+			nodes = []model.ProxyNode{}
+		}
+		fetchedAt := time.Unix(res.FetchedAt, 0)
+		if res.FetchedAt == 0 {
+			fetchedAt = time.Now()
+		}
+		return &subscription.FetchResult{
+			Nodes: nodes,
+			UserInfo: subscription.UserInfo{
+				UsedGB:     res.UsedGB,
+				TotalGB:    res.TotalGB,
+				ExpireDate: res.ExpireDate,
+			},
+			Fetched: fetchedAt,
+		}, nil
+	}
+	return s.subs.Fetch(ctx, subURL, subID, subName)
+}
+
 func (s *ProxyService) ListSubscriptions() []model.Subscription {
 	return s.store.Get().Subscriptions
 }
@@ -217,7 +335,7 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 		req.IntervalHours = 12
 	}
 	subID := fmt.Sprintf("sub-%d", time.Now().UnixNano())
-	fetched, err := s.subs.Fetch(context.Background(), urlStr, subID, name)
+	fetched, err := s.fetchSubscription(context.Background(), urlStr, subID, name)
 	if err != nil {
 		return model.Subscription{}, err
 	}
@@ -260,7 +378,7 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 	if target == nil {
 		return model.Subscription{}, errors.New("未找到对应订阅源")
 	}
-	fetched, err := s.subs.Fetch(context.Background(), target.URL, target.ID, target.Name)
+	fetched, err := s.fetchSubscription(context.Background(), target.URL, target.ID, target.Name)
 	if err != nil {
 		return *target, err
 	}

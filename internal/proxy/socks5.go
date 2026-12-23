@@ -85,7 +85,7 @@ func (d *SOCKS5Dialer) ListenPacket(ctx context.Context, _ string) (net.PacketCo
 	if rHost == "0.0.0.0" || rHost == "::" || rHost == "" {
 		rHost = d.node.Host
 	}
-	udpAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(rHost, rPort))
+	udpAddr, err := d.hooks.ResolveUDPAddr(ctx, "udp", net.JoinHostPort(rHost, rPort))
 	if err != nil {
 		_ = ctrlConn.Close()
 		return nil, err

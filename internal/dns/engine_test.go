@@ -94,11 +94,32 @@ func TestDNSEngineStages(t *testing.T) {
 		t.Fatalf("reverse lookup failed: got %q ok=%v", dom, ok)
 	}
 
+	// Fake-IP mode does not expose, edit or clear the local DoH cache table.
+	eng.cache.Set("stale.test", "A", "1.1.1.1", "", 300, "pre-existing")
+	if entries := eng.ListCache(); len(entries) != 0 {
+		t.Fatalf("fake-ip mode must not expose a cache table, got %d entries", len(entries))
+	}
+	if eng.EditCacheEntry("stale.test", "2.2.2.2", 120) {
+		t.Fatalf("fake-ip mode must not edit local DNS cache entries")
+	}
+	eng.DeleteCacheEntry("stale.test")
+	eng.ClearCache()
+	if _, ok := eng.LookupFakeIP(addr); !ok {
+		t.Fatalf("fake-ip cache API must not clear Fake-IP mappings")
+	}
+	if _, ok := eng.cache.Get("stale.test"); !ok {
+		t.Fatalf("fake-ip mode must not clear the local DNS cache table")
+	}
+
 	// Stage 4: Local DoH query + cache hit + edit + delete.
 	cfg.Mode = "local-doh"
 	if err := eng.UpdateConfig(cfg); err != nil {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
+	if _, ok := eng.cache.Get("stale.test"); !ok {
+		t.Fatalf("local DoH cache should survive a fake-ip mode clear")
+	}
+	eng.cache.Delete("stale.test")
 	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.org", mdns.TypeA), "curl", 789)
 	if err != nil {
 		t.Fatalf("doh HandleDNS: %v", err)

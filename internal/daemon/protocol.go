@@ -59,3 +59,27 @@ type CloseCountResponse struct {
 type StartTUNRequest struct {
 	Config model.Config `json:"config"`
 }
+
+// LatencyTestRequest asks the helper to test proxy node latency using its TUN-safe outbound path.
+type LatencyTestRequest struct {
+	IDs         []string `json:"ids"`
+	Concurrency int      `json:"concurrency,omitempty"`
+	TimeoutMs   int64    `json:"timeoutMs,omitempty"`
+}
+
+// FetchSubscriptionRequest asks the helper to download and parse a subscription URL.
+type FetchSubscriptionRequest struct {
+	URL       string `json:"url"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	TimeoutMs int64  `json:"timeoutMs,omitempty"`
+}
+
+// FetchSubscriptionResponse carries the parsed subscription snapshot returned by the helper.
+type FetchSubscriptionResponse struct {
+	Nodes      []model.ProxyNode `json:"nodes"`
+	UsedGB     float64           `json:"usedGb"`
+	TotalGB    float64           `json:"totalGb"`
+	ExpireDate string            `json:"expireDate"`
+	FetchedAt  int64             `json:"fetchedAt"`
+}

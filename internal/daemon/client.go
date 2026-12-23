@@ -36,12 +36,16 @@ func NewClient(socketPath string) *Client {
 		socketPath: socketPath,
 		httpClient: &http.Client{
 			Transport: tr,
-			Timeout:   15 * time.Second,
+			Timeout:   model.DefaultHTTPTimeout,
 		},
 	}
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, respBody any) error {
+	return c.doJSONWithClient(c.httpClient, ctx, method, path, reqBody, respBody)
+}
+
+func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, method, path string, reqBody any, respBody any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		data, err := json.Marshal(reqBody)
@@ -57,7 +61,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -103,6 +107,36 @@ func (c *Client) StopTUN(ctx context.Context) (PingResponse, error) {
 
 func (c *Client) SyncConfig(ctx context.Context, cfg model.Config) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/config/sync", cfg, nil)
+}
+
+func (c *Client) clientForTimeout(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		return c.httpClient
+	}
+	// Allow the helper to reach its own request timeout and return a structured error first.
+	clone := *c.httpClient
+	clone.Timeout = timeout + 5*time.Second
+	return &clone
+}
+
+func (c *Client) TestProxyLatency(ctx context.Context, ids []string, concurrency int, timeout time.Duration) ([]model.LatencyResult, error) {
+	var out []model.LatencyResult
+	req := LatencyTestRequest{IDs: ids, Concurrency: concurrency}
+	if timeout > 0 {
+		req.TimeoutMs = timeout.Milliseconds()
+	}
+	err := c.doJSONWithClient(c.clientForTimeout(timeout), ctx, http.MethodPost, "/v1/proxy/latency", req, &out)
+	return out, err
+}
+
+func (c *Client) FetchSubscription(ctx context.Context, subURL, id, name string, timeout time.Duration) (FetchSubscriptionResponse, error) {
+	var out FetchSubscriptionResponse
+	req := FetchSubscriptionRequest{URL: subURL, ID: id, Name: name}
+	if timeout > 0 {
+		req.TimeoutMs = timeout.Milliseconds()
+	}
+	err := c.doJSONWithClient(c.clientForTimeout(timeout), ctx, http.MethodPost, "/v1/subscription/fetch", req, &out)
+	return out, err
 }
 
 func (c *Client) GetTelemetry(ctx context.Context) (model.TelemetrySnapshot, error) {

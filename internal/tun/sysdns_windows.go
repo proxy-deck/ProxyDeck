@@ -24,6 +24,16 @@ func (b *systemDNSBackup) discoverFirstDNS() string {
 	return b.primary
 }
 
+func (b *systemDNSBackup) systemServer() string {
+	b.mu.Lock()
+	primary := b.primary
+	b.mu.Unlock()
+	if primary != "" {
+		return primary
+	}
+	return "223.5.5.5:53"
+}
+
 // On Windows, sing-tun manages Wintun interface DNS automatically when AutoRoute is enabled.
 func (b *systemDNSBackup) applyTUN(_ string) error {
 	return nil

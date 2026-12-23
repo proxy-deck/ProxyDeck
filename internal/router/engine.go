@@ -139,23 +139,13 @@ func (e *Engine) MatchTest(process, dest string) model.RuleMatchResult {
 	}
 }
 
-// FormatRuleLabel produces a concise label like "#2 chrome.exe → *".
+// FormatRuleLabel returns a label like "#6 默认规则" shown in connection logs and connection detail.
 func FormatRuleLabel(index int, r model.RoutingRule) string {
-	proc := "*"
-	if len(r.Processes) > 0 {
-		proc = r.Processes[0]
-		if len(r.Processes) > 1 {
-			proc = fmt.Sprintf("%s +%d", proc, len(r.Processes)-1)
-		}
+	name := model.RuleDisplayName(r)
+	if index > 0 {
+		return fmt.Sprintf("#%d %s", index, name)
 	}
-	dest := "*"
-	if len(r.Dests) > 0 {
-		dest = r.Dests[0]
-		if len(r.Dests) > 1 {
-			dest = fmt.Sprintf("%s +%d", dest, len(r.Dests)-1)
-		}
-	}
-	return fmt.Sprintf("#%d %s → %s", index, proc, dest)
+	return name
 }
 
 func (e *Engine) findMatchLocked(process, domain, ip string) (int, bool) {

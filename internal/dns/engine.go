@@ -265,38 +265,47 @@ func (e *Engine) querySystemDirect(ctx context.Context, serverAddr string, rawQu
 	return &msg, nil
 }
 
-// ListCache returns either Fake-IP mappings (in fake-ip mode) or local DoH cache entries.
+// ListCache returns local DoH cache entries. Fake-IP mode does not use or expose the cache table.
 func (e *Engine) ListCache() []model.DNSCacheEntry {
 	e.mu.RLock()
 	mode := e.cfg.Mode
-	pool := e.pool
 	e.mu.RUnlock()
 	if mode == "fake-ip" {
-		return pool.Entries()
+		return []model.DNSCacheEntry{}
 	}
 	return e.cache.List()
 }
 
-// EditCacheEntry updates a local DoH cache entry.
+// EditCacheEntry updates a local DoH cache entry. Fake-IP mode has no local cache to edit.
 func (e *Engine) EditCacheEntry(domain, ip string, ttl int) bool {
+	e.mu.RLock()
+	mode := e.cfg.Mode
+	e.mu.RUnlock()
+	if mode == "fake-ip" {
+		return false
+	}
 	return e.cache.Edit(domain, ip, ttl)
 }
 
-// DeleteCacheEntry deletes a single entry from both Fake-IP pool and local DoH cache.
+// DeleteCacheEntry deletes a local DoH cache entry. Fake-IP mode has no cache table to modify.
 func (e *Engine) DeleteCacheEntry(domain string) {
 	e.mu.RLock()
-	pool := e.pool
+	mode := e.cfg.Mode
 	e.mu.RUnlock()
-	pool.Delete(domain)
+	if mode == "fake-ip" {
+		return
+	}
 	e.cache.Delete(domain)
 }
 
-// ClearCache clears both Fake-IP pool and local DoH cache.
+// ClearCache clears local DoH cache entries. Fake-IP mode has no cache table to clear.
 func (e *Engine) ClearCache() {
 	e.mu.RLock()
-	pool := e.pool
+	mode := e.cfg.Mode
 	e.mu.RUnlock()
-	pool.Clear()
+	if mode == "fake-ip" {
+		return
+	}
 	e.cache.Clear()
 }
 

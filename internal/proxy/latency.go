@@ -17,13 +17,21 @@ const defaultTestURL = "http://cp.cloudflare.com/generate_204"
 
 // TestLatency measures HTTP 204 round-trip latency through the given dialer.
 func TestLatency(ctx context.Context, d Dialer, testURL string) model.LatencyResult {
+	return testLatency(ctx, d, testURL, model.DefaultHTTPTimeout)
+}
+
+func testLatency(ctx context.Context, d Dialer, testURL string, timeout time.Duration) model.LatencyResult {
 	if testURL == "" {
 		testURL = defaultTestURL
 	}
-	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	if timeout <= 0 {
+		timeout = model.DefaultHTTPTimeout
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	client := &http.Client{
+		Timeout: timeout,
 		Transport: &http.Transport{
 			DialContext: func(c context.Context, network, addr string) (net.Conn, error) {
 				return d.DialContext(c, network, addr)
@@ -70,6 +78,14 @@ func TestLatency(ctx context.Context, d Dialer, testURL string) model.LatencyRes
 
 // TestBatch measures latencies concurrently using a bounded worker pool.
 func TestBatch(ctx context.Context, reg *Registry, ids []string, concurrency int, testURL string) []model.LatencyResult {
+	return TestBatchWithTimeout(ctx, reg, ids, concurrency, testURL, model.DefaultHTTPTimeout)
+}
+
+// TestBatchWithTimeout measures latencies concurrently with an explicit per-node timeout.
+func TestBatchWithTimeout(ctx context.Context, reg *Registry, ids []string, concurrency int, testURL string, timeout time.Duration) []model.LatencyResult {
+	if timeout <= 0 {
+		timeout = model.DefaultHTTPTimeout
+	}
 	if concurrency <= 0 {
 		concurrency = 8
 	}
@@ -96,7 +112,7 @@ func TestBatch(ctx context.Context, reg *Registry, ids []string, concurrency int
 					results[idx] = model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: "node not found"}
 					continue
 				}
-				res := TestLatency(ctx, d, testURL)
+				res := testLatency(ctx, d, testURL, timeout)
 				if res.Latency > 0 {
 					reg.SetLatency(id, res.Latency)
 				}

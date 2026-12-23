@@ -34,21 +34,21 @@ var ErrPrivilegeRequired = errors.New("administrator/root privileges required to
 // Engine coordinates the cross-platform TUN interface (macOS utun / Windows Wintun),
 // gVisor userspace TCP/IP stack, anti-loop interface binding, DNS hijacking, routing, and tracking.
 type Engine struct {
-	mu              sync.Mutex
-	running         bool
-	lastErr         string
-	cancel          context.CancelFunc
-	tunDev          singtun.Tun
-	stack           singtun.Stack
-	netMonitor      singtun.NetworkUpdateMonitor
-	ifaceMonitor    singtun.DefaultInterfaceMonitor
-	ifaceFinder     *control.DefaultInterfaceFinder
-	dnsBackup       *systemDNSBackup
-	registry        *proxy.Registry
-	router          *router.Engine
-	dns             *dns.Engine
-	tracker         *tracker.Tracker
-	resolveLabelFn  func(string) string
+	mu             sync.Mutex
+	running        bool
+	lastErr        string
+	cancel         context.CancelFunc
+	tunDev         singtun.Tun
+	stack          singtun.Stack
+	netMonitor     singtun.NetworkUpdateMonitor
+	ifaceMonitor   singtun.DefaultInterfaceMonitor
+	ifaceFinder    *control.DefaultInterfaceFinder
+	dnsBackup      *systemDNSBackup
+	registry       *proxy.Registry
+	router         *router.Engine
+	dns            *dns.Engine
+	tracker        *tracker.Tracker
+	resolveLabelFn func(string) string
 }
 
 func NewEngine(
@@ -98,7 +98,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return err
 	}
 
-	e.dns.SetSystemDNSResolver(e.dnsBackup.discoverFirstDNS)
+	e.dns.SetSystemDNSResolver(e.dnsBackup.systemServer)
 
 	ctx, cancel := context.WithCancel(parentCtx)
 	nopLog := logger.NOP()
@@ -136,24 +136,93 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return fmt.Errorf("start default interface monitor: %w", err)
 	}
 
+	var ownTunName string
+	bindToPhysical := func() control.Func {
+		di := ifaceMon.DefaultInterface()
+		if di == nil || (ownTunName != "" && di.Name == ownTunName) {
+			return nil
+		}
+		return control.BindToInterface(ifaceFinder, di.Name, di.Index)
+	}
+
+	// Resolve names through the physical DNS server instead of system DNS.
+	// While TUN is up system DNS points at the Fake-IP hijacker, so normal Go
+	// resolution would return 198.18.x.x and outbound dials would loop or fail.
+	physicalResolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(rctx context.Context, network, _ string) (net.Conn, error) {
+			server := e.dnsBackup.systemServer()
+			if server == "" {
+				return nil, errors.New("no physical DNS server available")
+			}
+			var rd net.Dialer
+			rd.Timeout = 5 * time.Second
+			if ctl := bindToPhysical(); ctl != nil {
+				rd.Control = ctl
+			}
+			return rd.DialContext(rctx, network, server)
+		},
+	}
+
 	// Bind raw outbound connections to physical interface to prevent TUN routing loops.
 	boundDial := func(dctx context.Context, network, addr string) (net.Conn, error) {
 		var nd net.Dialer
 		nd.Timeout = 15 * time.Second
 		nd.KeepAlive = 30 * time.Second
-		if di := ifaceMon.DefaultInterface(); di != nil {
-			nd.Control = control.BindToInterface(ifaceFinder, di.Name, di.Index)
+		nd.Resolver = physicalResolver
+		if ctl := bindToPhysical(); ctl != nil {
+			nd.Control = ctl
 		}
 		return nd.DialContext(dctx, network, addr)
 	}
 	boundPacket := func(pctx context.Context, network, addr string) (net.PacketConn, error) {
 		var lc net.ListenConfig
-		if di := ifaceMon.DefaultInterface(); di != nil {
-			lc.Control = control.BindToInterface(ifaceFinder, di.Name, di.Index)
+		if ctl := bindToPhysical(); ctl != nil {
+			lc.Control = ctl
 		}
 		return lc.ListenPacket(pctx, network, addr)
 	}
-	e.registry.Hooks().SetOverrides(boundDial, boundPacket)
+	boundResolveUDPAddr := func(rctx context.Context, network, address string) (*net.UDPAddr, error) {
+		host, portStr, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil {
+			return nil, err
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			return &net.UDPAddr{IP: ip, Port: port}, nil
+		}
+		if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+			return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, nil
+		}
+		qctx := rctx
+		var cancel context.CancelFunc
+		if _, hasDeadline := rctx.Deadline(); !hasDeadline {
+			qctx, cancel = context.WithTimeout(rctx, 8*time.Second)
+			defer cancel()
+		}
+		ips, err := physicalResolver.LookupIPAddr(qctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no address for %s", host)
+		}
+		var chosen net.IP
+		for _, ip := range ips {
+			if v4 := ip.IP.To4(); v4 != nil {
+				chosen = v4
+				break
+			}
+		}
+		if chosen == nil {
+			chosen = ips[0].IP
+		}
+		return &net.UDPAddr{IP: chosen, Port: port}, nil
+	}
+	e.registry.Hooks().SetOverrides(boundDial, boundPacket, boundResolveUDPAddr)
 
 	prefixStr := dnsCfg.FakeIPCidr
 	if prefixStr == "" {
@@ -214,7 +283,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		tunDev, err = singtun.New(tunOpts)
 	}
 	if err != nil {
-		e.registry.Hooks().SetOverrides(nil, nil)
+		e.registry.Hooks().SetOverrides(nil, nil, nil)
 		_ = ifaceMon.Close()
 		_ = netMon.Close()
 		cancel()
@@ -222,6 +291,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return fmt.Errorf("create TUN device: %w", err)
 	}
 	if name, nameErr := tunDev.Name(); nameErr == nil && name != "" {
+		ownTunName = name
 		ifaceMon.RegisterMyInterface(name)
 	}
 
@@ -237,7 +307,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	})
 	if err != nil {
 		_ = tunDev.Close()
-		e.registry.Hooks().SetOverrides(nil, nil)
+		e.registry.Hooks().SetOverrides(nil, nil, nil)
 		_ = ifaceMon.Close()
 		_ = netMon.Close()
 		cancel()
@@ -248,7 +318,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	if err := tunDev.Start(); err != nil {
 		_ = stack.Close()
 		_ = tunDev.Close()
-		e.registry.Hooks().SetOverrides(nil, nil)
+		e.registry.Hooks().SetOverrides(nil, nil, nil)
 		_ = ifaceMon.Close()
 		_ = netMon.Close()
 		cancel()
@@ -258,7 +328,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	if err := stack.Start(); err != nil {
 		_ = stack.Close()
 		_ = tunDev.Close()
-		e.registry.Hooks().SetOverrides(nil, nil)
+		e.registry.Hooks().SetOverrides(nil, nil, nil)
 		_ = ifaceMon.Close()
 		_ = netMon.Close()
 		cancel()
@@ -277,7 +347,36 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	e.ifaceFinder = ifaceFinder
 	e.running = true
 	e.lastErr = ""
+	go e.pruneDeadProcessConnections(ctx)
 	return nil
+}
+
+// pruneDeadProcessConnections periodically closes tracked connections whose owning
+// process has already exited. This releases stale UDP NAT sessions and half-open TCP
+// relays immediately instead of waiting for protocol idle timeouts.
+func (e *Engine) pruneDeadProcessConnections(ctx context.Context) {
+	if e.tracker == nil {
+		return
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			checked := make(map[int]bool)
+			for _, conn := range e.tracker.ActiveList() {
+				if conn.PID <= 0 || checked[conn.PID] {
+					continue
+				}
+				checked[conn.PID] = true
+				if !sys.IsProcessAlive(conn.PID) {
+					e.tracker.CloseByPID(conn.PID)
+				}
+			}
+		}
+	}
 }
 
 // Stop closes the TUN device, tears down gVisor, disconnects tracked sessions,
@@ -288,7 +387,7 @@ func (e *Engine) Stop() error {
 
 	// Always attempt DNS rollback even if partially started.
 	e.dnsBackup.restore()
-	e.registry.Hooks().SetOverrides(nil, nil)
+	e.registry.Hooks().SetOverrides(nil, nil, nil)
 
 	if e.cancel != nil {
 		e.cancel()
@@ -334,14 +433,18 @@ func (e *Engine) JudgeFlow(_ uint8, _ netip.AddrPort, destination netip.AddrPort
 }
 
 // NewDNSPacket handles hijacked DNS queries through the 4-stage DNS engine.
-func (e *Engine) NewDNSPacket(payload []byte, source M.Socksaddr, _ M.Socksaddr, writer N.PacketWriter) {
+func (e *Engine) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
+	// payload aliases the gVisor receive buffer, which is released and zeroed as
+	// soon as this callback returns; copy it before handing off to the goroutine.
+	query := append([]byte(nil), payload...)
 	go func() {
 		procName, pid := FindProcessByPort("udp", source.AddrString(), source.Port)
-		reply, err := e.dns.HandleDNS(context.Background(), payload, procName, pid)
+		reply, err := e.dns.HandleDNS(context.Background(), query, procName, pid)
 		if err != nil || len(reply) == 0 {
 			return
 		}
-		_ = writer.WritePacket(buf.As(reply), source)
+		// The writer derives the reply source (original DNS server address/port) from destination.
+		_ = writer.WritePacket(buf.As(reply), destination)
 	}()
 }
 
@@ -517,6 +620,7 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 		if !ok || !dialer.SupportUDP() {
 			dialer, _ = e.registry.Get("DIRECT")
 		}
+		isDirect := dialer == nil || dialer.ID() == "DIRECT"
 
 		remotePC, err := dialer.ListenPacket(ctx, net.JoinHostPort(domain, strconv.Itoa(int(destination.Port))))
 		if err != nil {
@@ -543,15 +647,20 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 		defer unregister()
 
 		var targetAddr net.Addr
-		if destination.Addr.IsValid() && fakeIP == "" {
-			targetAddr = &net.UDPAddr{IP: destination.Addr.AsSlice(), Port: int(destination.Port)}
-		} else {
-			rAddr, rErr := net.ResolveUDPAddr("udp", net.JoinHostPort(domain, strconv.Itoa(int(destination.Port))))
+		port := int(destination.Port)
+		switch {
+		case destination.Addr.IsValid() && fakeIP == "":
+			targetAddr = &net.UDPAddr{IP: destination.Addr.AsSlice(), Port: port}
+		case isDirect:
+			rAddr, rErr := e.registry.Hooks().ResolveUDPAddr(ctx, "udp", net.JoinHostPort(domain, strconv.Itoa(port)))
 			if rErr != nil {
 				closeErr = rErr
 				return
 			}
 			targetAddr = rAddr
+		default:
+			// Let the upstream proxy resolve the real domain instead of sending a Fake-IP.
+			targetAddr = &domainUDPAddr{host: domain, port: port}
 		}
 
 		done := make(chan struct{})
@@ -588,6 +697,15 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 		<-done
 	}()
 }
+
+// domainUDPAddr carries a hostname destination through proxy UDP encoders.
+type domainUDPAddr struct {
+	host string
+	port int
+}
+
+func (a *domainUDPAddr) Network() string { return "udp" }
+func (a *domainUDPAddr) String() string  { return net.JoinHostPort(a.host, strconv.Itoa(a.port)) }
 
 func relayTCP(client, remote net.Conn) {
 	var wg sync.WaitGroup

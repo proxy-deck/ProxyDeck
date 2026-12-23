@@ -1,5 +1,7 @@
 package model
 
+import "strings"
+
 // ProxyExtra holds extended protocol-specific options (Clash YAML / URI params).
 type ProxyExtra struct {
 	TLS            bool              `json:"tls,omitempty"`
@@ -71,6 +73,7 @@ type ProxyGroup struct {
 // RoutingRule represents a top-to-bottom priority routing rule.
 type RoutingRule struct {
 	ID        string   `json:"id"`
+	Name      string   `json:"name,omitempty"`
 	Processes []string `json:"processes"`
 	Dests     []string `json:"dests"`
 	Target    string   `json:"target"` // DIRECT | REJECT | nodeId | groupId | sub-group:<subId>
@@ -242,6 +245,31 @@ type Config struct {
 	StaticDNS       []StaticDNSRule `json:"staticDns"`
 	ExcludedDomains []string        `json:"excludedDomains"`
 	Settings        AppSettings     `json:"settings"`
+}
+
+// DefaultRuleName is the display name of the built-in catch-all rule.
+const DefaultRuleName = "默认规则"
+
+// RuleDisplayName returns the explicit rule name, or a readable derived name
+// based on its matchers. The catch-all rule always defaults to 默认规则.
+func RuleDisplayName(r RoutingRule) string {
+	if name := strings.TrimSpace(r.Name); name != "" {
+		return name
+	}
+	if IsCatchAllRule(r) {
+		return DefaultRuleName
+	}
+	for _, proc := range r.Processes {
+		if v := strings.TrimSpace(proc); v != "" {
+			return v
+		}
+	}
+	for _, dest := range r.Dests {
+		if v := strings.TrimSpace(dest); v != "" && v != "*" {
+			return v
+		}
+	}
+	return "未命名规则"
 }
 
 // IsCatchAllRule returns true when a rule matches all processes and "*".

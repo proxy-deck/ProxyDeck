@@ -18,6 +18,7 @@ import (
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 	"proxydeck/internal/router"
+	"proxydeck/internal/subscription"
 	"proxydeck/internal/sys"
 	"proxydeck/internal/tracker"
 	"proxydeck/internal/tun"
@@ -33,6 +34,7 @@ type Server struct {
 	cfg        model.Config
 
 	registry *proxy.Registry
+	subs     *subscription.Manager
 	router   *router.Engine
 	dns      *dns.Engine
 	tracker  *tracker.Tracker
@@ -56,6 +58,7 @@ func NewServer(socketPath string) (*Server, error) {
 		socketPath: socketPath,
 		cfg:        cfg,
 		registry:   reg,
+		subs:       subscription.NewManagerWithDialer(hooks.DialContext),
 	}
 	s.router = router.NewEngine(cfg.Rules, s.resolveTargetLabel)
 	dnsEng, err := dns.NewEngine(cfg.DNS, cfg.StaticDNS, cfg.ExcludedDomains, cfg.Settings.LogRetention, reg)
@@ -77,6 +80,8 @@ func NewServer(socketPath string) (*Server, error) {
 	mux.HandleFunc("POST /v1/tun/start", s.handleTUNStart)
 	mux.HandleFunc("POST /v1/tun/stop", s.handleTUNStop)
 	mux.HandleFunc("POST /v1/config/sync", s.handleConfigSync)
+	mux.HandleFunc("POST /v1/proxy/latency", s.handleProxyLatency)
+	mux.HandleFunc("POST /v1/subscription/fetch", s.handleSubscriptionFetch)
 	mux.HandleFunc("GET /v1/telemetry", s.handleTelemetry)
 	mux.HandleFunc("GET /v1/traffic", s.handleTraffic)
 	mux.HandleFunc("GET /v1/logs/conn", s.handleConnLogs)
@@ -92,9 +97,10 @@ func NewServer(socketPath string) (*Server, error) {
 	mux.HandleFunc("POST /v1/dns/cache/clear", s.handleDNSCacheClear)
 
 	s.httpSrv = &http.Server{
-		Handler:      mux,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		Handler: mux,
+		// No fixed Read/WriteTimeout: the GUI passes per-request timeouts for
+		// long-running operations (latency tests/subscription fetches), and
+		// r.Context() is canceled when the client disconnects.
 	}
 	return s, nil
 }
@@ -275,6 +281,59 @@ func (s *Server) handleConfigSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleProxyLatency(w http.ResponseWriter, r *http.Request) {
+	var req LatencyTestRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusOK, []model.LatencyResult{})
+		return
+	}
+	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = model.DefaultHTTPTimeout
+	}
+	results := proxy.TestBatchWithTimeout(r.Context(), s.registry, req.IDs, req.Concurrency, "", timeout)
+	if results == nil {
+		results = []model.LatencyResult{}
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
+func (s *Server) handleSubscriptionFetch(w http.ResponseWriter, r *http.Request) {
+	var req FetchSubscriptionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.URL) == "" {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "subscription url is required"})
+		return
+	}
+	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = model.DefaultHTTPTimeout
+	}
+	res, err := s.subs.FetchWithTimeout(r.Context(), req.URL, req.ID, req.Name, timeout)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: err.Error()})
+		return
+	}
+	nodes := res.Nodes
+	if nodes == nil {
+		nodes = []model.ProxyNode{}
+	}
+	writeJSON(w, http.StatusOK, FetchSubscriptionResponse{
+		Nodes:      nodes,
+		UsedGB:     res.UserInfo.UsedGB,
+		TotalGB:    res.UserInfo.TotalGB,
+		ExpireDate: res.UserInfo.ExpireDate,
+		FetchedAt:  res.Fetched.Unix(),
+	})
 }
 
 func (s *Server) handleTelemetry(w http.ResponseWriter, _ *http.Request) {

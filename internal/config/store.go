@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	"proxydeck/internal/model"
@@ -41,6 +42,7 @@ func DefaultConfig() model.Config {
 		Rules: []model.RoutingRule{
 			{
 				ID:        "rule-catchall",
+				Name:      model.DefaultRuleName,
 				Processes: []string{},
 				Dests:     []string{"*"},
 				Target:    "DIRECT",
@@ -191,6 +193,9 @@ func (s *Store) normalizeLocked() {
 		}
 		if len(r.Dests) == 0 {
 			r.Dests = []string{"*"}
+		}
+		if strings.TrimSpace(r.Name) == "" {
+			r.Name = model.RuleDisplayName(r)
 		}
 		if model.IsCatchAllRule(r) {
 			catchAll = append(catchAll, r)

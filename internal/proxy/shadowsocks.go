@@ -79,7 +79,7 @@ func (d *ShadowsocksDialer) ListenPacket(ctx context.Context, _ string) (net.Pac
 	if err != nil {
 		return nil, err
 	}
-	udpAddr, err := net.ResolveUDPAddr("udp", d.serverAddr())
+	udpAddr, err := d.hooks.ResolveUDPAddr(ctx, "udp", d.serverAddr())
 	if err != nil {
 		_ = rawConn.Close()
 		return nil, err

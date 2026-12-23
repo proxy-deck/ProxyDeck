@@ -168,15 +168,53 @@ const ProxyDeckShell: React.FC<{
     return unsub;
   }, [livePaused, trafficRange]);
 
-  // Refresh log/cache tabs when user navigates to them.
+  // Update each proxy's latency as soon as an individual test completes.
   useEffect(() => {
     if (!isWailsRuntime()) return;
-    if (activeNav === 'logs') {
-      api.conn.listLogs().then(setConnLogs).catch(() => {});
-    } else if (activeNav === 'dns') {
-      api.dns.listLogs().then(setDnsLogs).catch(() => {});
-      api.dns.listCache().then(setDnsCache).catch(() => {});
-    }
+    const unsub = api.subscribeProxyLatency((res) => {
+      setProxies((prev) =>
+        prev.map((p) =>
+          p.id === res.id ? { ...p, latency: res.latency, status: res.status } : p
+        )
+      );
+    });
+    return unsub;
+  }, []);
+
+  // Keep connection/DNS logs and the DNS fake-IP mapping table live while their pages are visible.
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    if (activeNav !== 'logs' && activeNav !== 'dns') return;
+    let cancelled = false;
+    const refresh = () => {
+      if (activeNav === 'logs') {
+        api.conn
+          .listLogs()
+          .then((items) => {
+            if (!cancelled) setConnLogs(items);
+          })
+          .catch(() => {});
+      } else {
+        api.dns
+          .listLogs()
+          .then((items) => {
+            if (!cancelled) setDnsLogs(items);
+          })
+          .catch(() => {});
+        api.dns
+          .listCache()
+          .then((items) => {
+            if (!cancelled) setDnsCache(items);
+          })
+          .catch(() => {});
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [activeNav]);
 
   const effectivePlatform: 'mac' | 'win' = useMemo(() => {
@@ -322,7 +360,11 @@ const ProxyDeckShell: React.FC<{
         onClose={() => (isWailsRuntime() ? api.app.close() : message.info('关闭窗口'))}
       />
 
-      <main className="flex-1 min-w-0 min-h-0 p-4 lg:p-5 overflow-y-auto">
+      <main
+        className={`flex-1 min-w-0 min-h-0 p-4 lg:p-5 ${
+          activeNav === 'settings' ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'
+        }`}
+      >
         {activeNav === 'proxies' && (
           <ProxyPoolView
             proxies={proxies}
@@ -383,6 +425,19 @@ const ProxyDeckShell: React.FC<{
                 }
               } catch (err) {
                 message.error(`更新订阅失败：${String(err)}`);
+              }
+            }}
+            onSyncSubs={async (subs) => {
+              if (!isWailsRuntime() || subs.length === 0) return;
+              const results = await Promise.allSettled(subs.map((sub) => api.proxy.syncSub(sub.id)));
+              setSubscriptions(await api.proxy.listSubs());
+              setProxies(await api.proxy.list());
+              const ok = results.filter((r) => r.status === 'fulfilled').length;
+              const failed = results.length - ok;
+              if (failed > 0) {
+                message.warning(`已完成 ${ok} 个订阅更新，${failed} 个失败`);
+              } else {
+                message.success(`已完成全部 ${ok} 个订阅更新`);
               }
             }}
             onToggleSubAuto={async (sub, autoUpdate) => {
@@ -482,8 +537,6 @@ const ProxyDeckShell: React.FC<{
         {activeNav === 'connections' && (
           <ConnectionsView
             connections={connections}
-            proxies={proxies}
-            proxyGroups={proxyGroups}
             dnsMode={dnsConfig.mode}
             upRate={upRate}
             downRate={downRate}
@@ -527,6 +580,7 @@ const ProxyDeckShell: React.FC<{
             }}
             onQuickAddRule={(conn) => {
               setPresetRuleDraft({
+                name: `${conn.process || conn.domain} → ${conn.domain}`,
                 processes: conn.process ? [conn.process] : [],
                 dests: [conn.domain],
                 target: conn.target,
@@ -549,6 +603,10 @@ const ProxyDeckShell: React.FC<{
             }}
             onQuickAddRule={(log, mode) => {
               setPresetRuleDraft({
+                name:
+                  mode === 'DOMAIN'
+                    ? `${log.process} → ${log.domain}`
+                    : `${log.process} 放行`,
                 processes: [log.process],
                 dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
                 target: proxies[0]?.id || 'DIRECT',
@@ -593,12 +651,12 @@ const ProxyDeckShell: React.FC<{
                 await api.dns.deleteCache(domain);
                 setDnsCache(await api.dns.listCache());
               }
-              message.info(`已移除 ${domain} 缓存`);
+              message.info(dnsConfig.mode === 'fake-ip' ? `已移除 ${domain} 映射` : `已移除 ${domain} 缓存`);
             }}
             onClearCache={async () => {
               if (isWailsRuntime()) await api.dns.clearCache();
               setDnsCache([]);
-              message.info('已清空全部 DNS 缓存');
+              message.info(dnsConfig.mode === 'fake-ip' ? '已清空 Fake-IP 映射' : '已清空本地 DNS 缓存');
             }}
             onAddStatic={async (rule) => {
               if (isWailsRuntime()) {
@@ -690,6 +748,11 @@ export default function App() {
   }, []);
 
   const isDark = settings.themeMode === 'dark' || (settings.themeMode === 'system' && systemDark);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+  }, [isDark]);
 
   return (
     <ConfigProvider

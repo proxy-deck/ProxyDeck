@@ -141,4 +141,13 @@ export const api = {
       return () => {};
     }
   },
+  subscribeProxyLatency: (cb: (res: LatencyResultItem) => void): (() => void) => {
+    try {
+      return Events.On('proxy:latency', (evt: { data: LatencyResultItem }) => {
+        if (evt?.data) cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
+  },
 };

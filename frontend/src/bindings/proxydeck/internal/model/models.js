@@ -178,6 +178,7 @@
  * RoutingRule represents a top-to-bottom priority routing rule.
  * @typedef {Object} RoutingRule
  * @property {string} id
+ * @property {string} [name]
  * @property {string[] | null} processes
  * @property {string[] | null} dests
  * @property {string} target - DIRECT | REJECT | nodeId | groupId | sub-group:<subId>

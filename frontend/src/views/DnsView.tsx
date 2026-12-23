@@ -1,7 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, theme } from 'antd';
 import { Database, Edit3, Plus, Radio, Search, Settings, Trash2 } from 'lucide-react';
 import type { DNSCacheEntry, DNSConfig, DNSLogEntry, StaticDNSRule } from '../types';
+import { sortRows, useTableSort } from '../utils/sort';
+import { SortHeader } from '../components/SortHeader';
+
+type DNSLogSortKey = 'time' | 'process' | 'domain' | 'qtype' | 'mode' | 'replyIp' | 'detail' | 'latency';
+type CacheSortKey = 'domain' | 'recordType' | 'ip' | 'ttl' | 'source';
+type StaticSortKey = 'domain' | 'ip' | 'remark' | 'enabled';
 
 interface DnsViewProps {
   dnsConfig: DNSConfig;
@@ -46,8 +52,14 @@ export const DnsView: React.FC<DnsViewProps> = ({
   const [logModeFilter, setLogModeFilter] = useState('ALL');
   const [cacheSearch, setCacheSearch] = useState('');
   const [newExcluded, setNewExcluded] = useState('');
+  const logSort = useTableSort<DNSLogSortKey>('time', 'desc');
+  const cacheSort = useTableSort<CacheSortKey>('domain', 'asc');
+  const staticSort = useTableSort<StaticSortKey>('domain', 'asc');
 
   const [cacheEdit, setCacheEdit] = useState<{ domain: string; ip: string; ttl: number } | null>(null);
+  useEffect(() => {
+    setCacheEdit(null);
+  }, [dnsConfig.mode]);
   const [staticOpen, setStaticOpen] = useState(false);
   const [staticDomain, setStaticDomain] = useState('');
   const [staticIp, setStaticIp] = useState('');
@@ -88,9 +100,70 @@ export const DnsView: React.FC<DnsViewProps> = ({
     return map[mode] || { color: 'default', label: mode };
   };
 
+  const sortedLogs = useMemo(
+    () =>
+      sortRows<DNSLogEntry, DNSLogSortKey>(filteredLogs, logSort.sort, (l, key) => {
+        switch (key) {
+          case 'time':
+            return l.time;
+          case 'process':
+            return `${l.process}:${String(l.pid).padStart(8, '0')}`;
+          case 'domain':
+            return l.domain;
+          case 'qtype':
+            return l.qtype;
+          case 'mode':
+            return modeBadge(l.mode).label;
+          case 'replyIp':
+            return l.replyIp;
+          case 'detail':
+            return l.detail;
+          case 'latency':
+            return l.latencyMs;
+        }
+      }),
+    [filteredLogs, logSort.sort]
+  );
+
+  const sortedCache = useMemo(
+    () =>
+      sortRows<DNSCacheEntry, CacheSortKey>(filteredCache, cacheSort.sort, (c, key) => {
+        switch (key) {
+          case 'domain':
+            return c.domain;
+          case 'recordType':
+            return c.recordType;
+          case 'ip':
+            return c.ip;
+          case 'ttl':
+            return c.ttl;
+          case 'source':
+            return c.source;
+        }
+      }),
+    [filteredCache, cacheSort.sort]
+  );
+
+  const sortedStatic = useMemo(
+    () =>
+      sortRows<StaticDNSRule, StaticSortKey>(staticDns, staticSort.sort, (r, key) => {
+        switch (key) {
+          case 'domain':
+            return r.domain;
+          case 'ip':
+            return r.ip;
+          case 'remark':
+            return r.remark || '';
+          case 'enabled':
+            return r.enabled ? 1 : 0;
+        }
+      }),
+    [staticDns, staticSort.sort]
+  );
+
   return (
-    <div className="space-y-4 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-4 h-full min-h-0 w-full">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
             DNS 拦截与解析引擎
@@ -105,7 +178,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
       </div>
 
       {/* Mode Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
         <div
           onClick={() => onSetMode('fake-ip')}
           className="rounded-[8px] border-2 p-4 cursor-pointer transition-all"
@@ -171,25 +244,22 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
       {/* Sub-Tabs */}
       <div
-        className="rounded-[8px] border overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
         style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
       >
         {/* Single-row tab header matching prototype */}
         <div
-          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px]"
+          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
           style={{ borderColor: token.colorBorderSecondary }}
         >
           <div className="flex items-center gap-6 shrink-0">
             {(
               [
                 { key: 'logs', label: `DNS 请求日志 (${dnsLogs.length})` },
-                {
-                  key: 'cache',
-                  label: `${dnsConfig.mode === 'fake-ip' ? 'Fake-IP 映射 / 缓存表' : '本地 DNS 缓存'} (${dnsCache.length})`,
-                },
+                { key: 'cache', label: `本地 DNS 缓存 (${dnsCache.length})` },
                 { key: 'static', label: `固定 DNS 解析 (${staticDns.length})` },
                 { key: 'exclude', label: `排除域名 (${excludedDomains.length})` },
-              ] as const
+              ] as { key: 'logs' | 'cache' | 'static' | 'exclude'; label: string }[]
             ).map((tab) => {
               const active = subTab === tab.key;
               return (
@@ -266,34 +336,46 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
         {/* Sub-Tab 0: DNS Request Logs */}
         {subTab === 'logs' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[13px]">
-              <thead>
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+            <table className="w-full table-fixed text-left border-collapse text-[13px]">
+              <colgroup>
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '19%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '6%' }} />
+              </colgroup>
+              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
                 <tr
                   className="border-b text-xs font-medium"
                   style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
                 >
-                  <th className="py-3 px-4 w-24">时间</th>
-                  <th className="py-3 px-3 w-44">请求进程 / PID</th>
-                  <th className="py-3 px-3">查询域名</th>
-                  <th className="py-3 px-3 w-20">类型</th>
-                  <th className="py-3 px-3 w-36">解析方式</th>
-                  <th className="py-3 px-3 w-40">返回 IP / Fake-IP</th>
-                  <th className="py-3 px-3">说明 / 上游</th>
-                  <th className="py-3 px-4 w-20 text-right">耗时</th>
+                  <SortHeader column="time" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-4">时间</SortHeader>
+                  <SortHeader column="process" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">请求进程 / PID</SortHeader>
+                  <SortHeader column="domain" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">查询域名</SortHeader>
+                  <SortHeader column="qtype" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">类型</SortHeader>
+                  <SortHeader column="mode" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">解析方式</SortHeader>
+                  <SortHeader column="replyIp" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">返回 IP / Fake-IP</SortHeader>
+                  <SortHeader column="detail" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">说明 / 上游</SortHeader>
+                  <SortHeader column="latency" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-4 text-right">耗时</SortHeader>
                 </tr>
               </thead>
               <tbody>
-                {filteredLogs.map((log) => {
+                {sortedLogs.map((log) => {
                   const badge = modeBadge(log.mode);
                   return (
                     <tr key={log.id} className="border-b" style={{ borderColor: token.colorBorderSecondary }}>
-                      <td className="py-2.5 px-4 font-mono text-xs opacity-60 tabular-nums">{log.time}</td>
+                      <td className="py-2.5 px-4 font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{log.time}</td>
                       <td className="py-2.5 px-3">
-                        <div className="font-mono text-xs font-medium">{log.process}</div>
-                        <div className="text-[11px] opacity-60 tabular-nums">PID {log.pid}</div>
+                        <div className="font-mono text-xs font-medium truncate" title={log.process}>{log.process}</div>
+                        <div className="text-[11px] opacity-60 tabular-nums whitespace-nowrap">PID {log.pid}</div>
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-xs">{log.domain}</td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-mono text-xs truncate" title={log.domain}>{log.domain}</div>
+                      </td>
                       <td className="py-2.5 px-3">
                         <Tag style={{ margin: 0 }}>{log.qtype}</Tag>
                       </td>
@@ -303,19 +385,22 @@ export const DnsView: React.FC<DnsViewProps> = ({
                         </Tag>
                       </td>
                       <td
-                        className="py-2.5 px-3 font-mono text-xs font-medium"
+                        className="py-2.5 px-3 font-mono text-xs font-medium truncate"
                         style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
+                        title={log.replyIp}
                       >
                         {log.replyIp || '—'}
                       </td>
-                      <td className="py-2.5 px-3 text-xs opacity-70">{log.detail}</td>
-                      <td className="py-2.5 px-4 text-right font-mono text-xs tabular-nums opacity-75">
+                      <td className="py-2.5 px-3 text-xs opacity-70">
+                        <div className="truncate" title={log.detail}>{log.detail}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-xs tabular-nums opacity-75 whitespace-nowrap">
                         {log.latencyMs} ms
                       </td>
                     </tr>
                   );
                 })}
-                {filteredLogs.length === 0 && (
+                {sortedLogs.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-10">
                       <Empty description="暂无 DNS 请求日志" />
@@ -327,40 +412,46 @@ export const DnsView: React.FC<DnsViewProps> = ({
           </div>
         )}
 
-        {/* Sub-Tab 1: Cache Table */}
+        {/* Sub-Tab 1: Local DNS Cache Table (local-doh mode only) */}
         {subTab === 'cache' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[13px]">
-              <thead>
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+            <table className="w-full table-fixed text-left border-collapse text-[13px]">
+              <colgroup>
+                <col style={{ width: '28%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '22%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '12%' }} />
+              </colgroup>
+              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
                 <tr
                   className="border-b text-xs font-medium"
                   style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
                 >
-                  <th className="py-3 px-4">域名</th>
-                  <th className="py-3 px-3">类型</th>
-                  <th className="py-3 px-3">{dnsConfig.mode === 'fake-ip' ? '分配 Fake-IP' : '缓存解析 IP'}</th>
-                  <th className="py-3 px-3">剩余 TTL</th>
-                  <th className="py-3 px-3">来源</th>
+                  <SortHeader column="domain" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-4">域名</SortHeader>
+                  <SortHeader column="recordType" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">类型</SortHeader>
+                  <SortHeader column="ip" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">缓存解析 IP</SortHeader>
+                  <SortHeader column="ttl" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">剩余 TTL</SortHeader>
+                  <SortHeader column="source" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">来源</SortHeader>
                   <th className="py-3 px-4 text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredCache.map((item) => (
+                {sortedCache.map((item) => (
                   <tr key={item.id} className="border-b" style={{ borderColor: token.colorBorderSecondary }}>
-                    <td className="py-2.5 px-4 font-mono text-xs">{item.domain}</td>
+                    <td className="py-2.5 px-4 font-mono text-xs truncate" title={item.domain}>{item.domain}</td>
                     <td className="py-2.5 px-3">
                       <Tag color="blue" style={{ margin: 0 }}>
                         {item.recordType}
                       </Tag>
                     </td>
-                    <td className="py-2.5 px-3 font-mono text-xs" style={{ color: token.colorPrimary }}>
-                      {dnsConfig.mode === 'fake-ip' ? item.fakeIp : item.ip}
+                    <td className="py-2.5 px-3 font-mono text-xs truncate" style={{ color: token.colorPrimary }} title={item.ip}>
+                      {item.ip}
                     </td>
-                    <td className="py-2.5 px-3 font-mono text-xs tabular-nums opacity-75">{item.ttl}s</td>
-                    <td className="py-2.5 px-3 text-xs opacity-65">
-                      {dnsConfig.mode === 'fake-ip' ? 'Fake-IP 映射表' : item.source}
-                    </td>
-                    <td className="py-2.5 px-4 text-right">
+                    <td className="py-2.5 px-3 font-mono text-xs tabular-nums opacity-75 whitespace-nowrap">{item.ttl}s</td>
+                    <td className="py-2.5 px-3 text-xs opacity-65 truncate" title={item.source}>{item.source}</td>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
                         <Button
                           type="text"
@@ -381,7 +472,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
                     </td>
                   </tr>
                 ))}
-                {filteredCache.length === 0 && (
+                {sortedCache.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-10">
                       <Empty description="当前缓存为空" />
@@ -395,30 +486,37 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
         {/* Sub-Tab 2: Static DNS */}
         {subTab === 'static' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[13px]">
-              <thead>
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+            <table className="w-full table-fixed text-left border-collapse text-[13px]">
+              <colgroup>
+                <col style={{ width: '28%' }} />
+                <col style={{ width: '22%' }} />
+                <col style={{ width: '28%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '12%' }} />
+              </colgroup>
+              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
                 <tr
                   className="border-b text-xs font-medium"
                   style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
                 >
-                  <th className="py-3 px-4">特定域名</th>
-                  <th className="py-3 px-3">固定解析 IP</th>
-                  <th className="py-3 px-3">备注</th>
-                  <th className="py-3 px-3 text-center">启用</th>
+                  <SortHeader column="domain" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-4">特定域名</SortHeader>
+                  <SortHeader column="ip" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-3">固定解析 IP</SortHeader>
+                  <SortHeader column="remark" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-3">备注</SortHeader>
+                  <SortHeader column="enabled" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-3 text-center">启用</SortHeader>
                   <th className="py-3 px-4 text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {staticDns.map((row) => (
+                {sortedStatic.map((row) => (
                   <tr key={row.id} className="border-b" style={{ borderColor: token.colorBorderSecondary }}>
-                    <td className="py-2.5 px-4 font-mono text-xs font-medium">{row.domain}</td>
-                    <td className="py-2.5 px-3 font-mono text-xs text-[#389e0d]">{row.ip}</td>
-                    <td className="py-2.5 px-3 text-xs opacity-65">{row.remark || '—'}</td>
+                    <td className="py-2.5 px-4 font-mono text-xs font-medium truncate" title={row.domain}>{row.domain}</td>
+                    <td className="py-2.5 px-3 font-mono text-xs text-[#389e0d] truncate" title={row.ip}>{row.ip}</td>
+                    <td className="py-2.5 px-3 text-xs opacity-65 truncate" title={row.remark}>{row.remark || '—'}</td>
                     <td className="py-2.5 px-3 text-center">
                       <Switch size="small" checked={row.enabled} onChange={(c) => onToggleStatic(row.id, c)} />
                     </td>
-                    <td className="py-2.5 px-4 text-right">
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       <Button
                         type="text"
                         danger
@@ -429,7 +527,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
                     </td>
                   </tr>
                 ))}
-                {staticDns.length === 0 && (
+                {sortedStatic.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-10">
                       <Empty description="暂无固定 DNS 解析规则" />
@@ -443,7 +541,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
         {/* Sub-Tab 3: Excluded Domains */}
         {subTab === 'exclude' && (
-          <div className="p-4 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             <p className="text-xs mb-0" style={{ color: token.colorTextSecondary }}>
               匹配以下模式的域名将绕过 Fake-IP 分配与 DoH 代理拦截，直接交由操作系统本地 DNS 解析（如{' '}
               <code className="font-mono">*.lan</code>、<code className="font-mono">*.local</code>）。

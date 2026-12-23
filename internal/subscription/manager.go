@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -26,16 +27,39 @@ type Manager struct {
 }
 
 func NewManager() *Manager {
-	return &Manager{
-		client: &http.Client{
-			Timeout: 20 * time.Second,
-		},
-	}
+	return NewManagerWithDialer(nil)
 }
 
-// Fetch downloads and parses a Clash YAML or URI subscription URL.
+// NewManagerWithDialer creates a manager whose HTTP requests dial through dial.
+// Passing nil uses the default system dialer.
+func NewManagerWithDialer(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *Manager {
+	// Per-request deadlines are applied by FetchWithTimeout so callers (GUI -> helper) control timeout.
+	client := &http.Client{}
+	if dial != nil {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := base.Clone()
+			tr.DialContext = dial
+			client.Transport = tr
+		} else {
+			client.Transport = &http.Transport{DialContext: dial}
+		}
+	}
+	return &Manager{client: client}
+}
+
+// Fetch downloads and parses a Clash YAML or URI subscription URL using the default timeout.
 func (m *Manager) Fetch(ctx context.Context, subURL, subID, subName string) (*FetchResult, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
+	return m.FetchWithTimeout(ctx, subURL, subID, subName, model.DefaultHTTPTimeout)
+}
+
+// FetchWithTimeout downloads and parses a subscription with an explicit request timeout.
+func (m *Manager) FetchWithTimeout(ctx context.Context, subURL, subID, subName string, timeout time.Duration) (*FetchResult, error) {
+	if timeout <= 0 {
+		timeout = model.DefaultHTTPTimeout
+	}
+	fctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(fctx, http.MethodGet, subURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("invalid subscription url: %w", err)
 	}

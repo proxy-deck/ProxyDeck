@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as daemon$0 from "../daemon/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
 /**
@@ -97,6 +100,25 @@ export function SaveGroup(grp) {
  */
 export function SaveProxy(node) {
     return $Call.ByID(3858904234, node);
+}
+
+/**
+ * SetEventEmitter wires the frontend event emitter used for live latency progress.
+ * @param {any} emit
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetEventEmitter(emit) {
+    return $Call.ByID(2143323483, emit);
+}
+
+/**
+ * SetHelper wires the privileged helper client so latency tests can run through
+ * its TUN-safe outbound path when TUN is managed by the helper.
+ * @param {daemon$0.Client | null} helper
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetHelper(helper) {
+    return $Call.ByID(3725957249, helper);
 }
 
 /**

@@ -3,6 +3,7 @@
 package sys
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,18 @@ func PlatformName() string { return "mac" }
 // IsElevated reports whether the current process has root privileges.
 func IsElevated() bool {
 	return os.Geteuid() == 0
+}
+
+// IsProcessAlive reports whether a process with pid currently exists.
+func IsProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if pid == os.Getpid() {
+		return true
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // KillProcess terminates a user process safely (refuses PID <= 1 or self).

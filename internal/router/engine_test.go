@@ -43,4 +43,11 @@ func TestRouterMatchingAndOrder(t *testing.T) {
 	if !model.IsCatchAllRule(got[len(got)-1]) {
 		t.Fatalf("catch-all rule must stay at bottom: %+v", got)
 	}
+	if label := FormatRuleLabel(6, rules[3]); label != "#6 "+model.DefaultRuleName {
+		t.Fatalf("catch-all rule label should be %q, got %q", "#6 "+model.DefaultRuleName, label)
+	}
+	named := model.RoutingRule{Name: "公司内网直连", Dests: []string{"*"}}
+	if label := FormatRuleLabel(1, named); label != "#1 公司内网直连" {
+		t.Fatalf("named rule label should include index and name, got %q", label)
+	}
 }

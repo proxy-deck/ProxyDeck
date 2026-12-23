@@ -1,0 +1,412 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Button, Empty, Input, Modal, Select, Tag, theme } from 'antd';
+import { ArrowDown, ArrowUp, Check, Search } from 'lucide-react';
+import type { ProxyGroup, ProxyNode, Subscription } from '../types';
+import { latencyColorClass, protocolColor } from '../utils/format';
+
+interface TargetPickerModalProps {
+  open: boolean;
+  value: string;
+  proxies: ProxyNode[];
+  proxyGroups: ProxyGroup[];
+  subscriptions: Subscription[];
+  onSelect: (value: string) => void;
+  onCancel: () => void;
+}
+
+type EntryKind = 'strategy' | 'group' | 'sub' | 'node';
+type SortKey = 'default' | 'name' | 'latency' | 'protocol';
+type SortDir = 'asc' | 'desc';
+
+interface PickerEntry {
+  value: string;
+  label: string;
+  kind: EntryKind;
+  subtitle: string;
+  group?: string;
+  protocol?: string;
+  latency?: number;
+  searchText: string;
+  sectionKey: string;
+  sectionLabel: string;
+}
+
+const KIND_LABELS: Record<EntryKind, string> = {
+  strategy: '基础策略',
+  group: '代理组',
+  sub: '订阅规则组',
+  node: '节点',
+};
+
+const KIND_COLORS: Record<EntryKind, string> = {
+  strategy: 'default',
+  group: 'purple',
+  sub: 'geekblue',
+  node: 'blue',
+};
+
+const latencyText = (latency?: number) => {
+  if (latency === undefined) return '';
+  if (latency > 0) return `${latency} ms`;
+  if (latency < 0) return '超时';
+  return '未测速';
+};
+
+const latencySortValue = (latency?: number) => {
+  if (latency === undefined) return Number.MAX_SAFE_INTEGER;
+  if (latency > 0) return latency;
+  if (latency === 0) return 1_000_000_000;
+  return 1_100_000_000;
+};
+
+export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
+  open,
+  value,
+  proxies,
+  proxyGroups,
+  subscriptions,
+  onSelect,
+  onCancel,
+}) => {
+  const { token } = theme.useToken();
+  const [query, setQuery] = useState('');
+  const [kindFilter, setKindFilter] = useState<'all' | EntryKind>('all');
+  const [sectionFilter, setSectionFilter] = useState('all');
+  const [sortKey, setSortKey] = useState<SortKey>('default');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setKindFilter('all');
+      setSectionFilter('all');
+      setSortKey('default');
+      setSortDir('asc');
+    }
+  }, [open]);
+
+  const entries = useMemo<PickerEntry[]>(() => {
+    const list: PickerEntry[] = [
+      {
+        value: 'DIRECT',
+        label: 'DIRECT · 直连',
+        kind: 'strategy',
+        subtitle: '不经过代理直接连接',
+        searchText: 'DIRECT 直连 direct',
+        sectionKey: 'strategy',
+        sectionLabel: '基础策略',
+      },
+      {
+        value: 'REJECT',
+        label: 'REJECT · 阻断',
+        kind: 'strategy',
+        subtitle: '直接拒绝连接',
+        searchText: 'REJECT 阻断 reject',
+        sectionKey: 'strategy',
+        sectionLabel: '基础策略',
+      },
+    ];
+
+    proxyGroups.forEach((g) => {
+      const modeLabel = g.mode === 'chain' ? 'Chain 链式' : '负载均衡';
+      list.push({
+        value: g.id,
+        label: g.name,
+        kind: 'group',
+        subtitle: `${modeLabel} · ${g.members.length} 个成员`,
+        searchText: `${g.name} ${modeLabel} 代理组 group ${g.remark || ''}`.toLowerCase(),
+        sectionKey: 'proxy-group',
+        sectionLabel: '代理组',
+      });
+    });
+
+    subscriptions.forEach((sub) => {
+      list.push({
+        value: `sub-group:${sub.id}`,
+        label: `订阅 · ${sub.name}`,
+        kind: 'sub',
+        subtitle: `${sub.nodeCount} 个节点`,
+        searchText: `订阅 ${sub.name} sub-group ${sub.id}`.toLowerCase(),
+        sectionKey: 'sub-group',
+        sectionLabel: '订阅规则组',
+      });
+    });
+
+    const manual: ProxyNode[] = [];
+    const bySubId = new Map<string, ProxyNode[]>();
+    const bySource = new Map<string, ProxyNode[]>();
+    subscriptions.forEach((sub) => bySubId.set(sub.id, []));
+    const subByName = new Map(subscriptions.map((sub) => [sub.name, sub]));
+
+    proxies.forEach((p) => {
+      if (p.subscriptionId && bySubId.has(p.subscriptionId)) {
+        bySubId.get(p.subscriptionId)!.push(p);
+        return;
+      }
+      const matchedSub = p.source ? subByName.get(p.source) : undefined;
+      if (matchedSub) {
+        bySubId.get(matchedSub.id)!.push(p);
+        return;
+      }
+      if (p.source && p.source !== '手动添加') {
+        let arr = bySource.get(p.source);
+        if (!arr) {
+          arr = [];
+          bySource.set(p.source, arr);
+        }
+        arr.push(p);
+        return;
+      }
+      manual.push(p);
+    });
+
+    const nodeEntry = (
+      p: ProxyNode,
+      sectionKey: string,
+      sectionLabel: string
+    ): PickerEntry => {
+      const protocol = p.protocol || '';
+      const source = p.source || '';
+      return {
+        value: p.id,
+        label: p.name,
+        kind: 'node',
+        subtitle: `${p.host}:${p.port}`,
+        group: source,
+        protocol,
+        latency: p.latency,
+        searchText: `${p.name} ${protocol} ${p.host} ${p.port} ${source} ${p.remark || ''}`.toLowerCase(),
+        sectionKey,
+        sectionLabel,
+      };
+    };
+
+    subscriptions.forEach((sub) => {
+      const subNodes = bySubId.get(sub.id) || [];
+      if (subNodes.length === 0) return;
+      const sectionKey = `sub-nodes:${sub.id}`;
+      const sectionLabel = `订阅 · ${sub.name} (${subNodes.length} 节点)`;
+      subNodes.forEach((node) => list.push(nodeEntry(node, sectionKey, sectionLabel)));
+    });
+
+    bySource.forEach((srcNodes, source) => {
+      const sectionKey = `source-nodes:${source}`;
+      const sectionLabel = `${source} (${srcNodes.length} 节点)`;
+      srcNodes.forEach((node) => list.push(nodeEntry(node, sectionKey, sectionLabel)));
+    });
+
+    if (manual.length > 0) {
+      const sectionLabel = `手动添加 (${manual.length} 节点)`;
+      manual.forEach((node) => list.push(nodeEntry(node, 'manual-nodes', sectionLabel)));
+    }
+
+    return list;
+  }, [proxies, proxyGroups, subscriptions]);
+
+  const sectionOptions = useMemo(() => {
+    const sections: { value: string; label: string; count: number }[] = [];
+    const byKey = new Map<string, { value: string; label: string; count: number }>();
+    entries.forEach((entry) => {
+      let section = byKey.get(entry.sectionKey);
+      if (!section) {
+        section = { value: entry.sectionKey, label: entry.sectionLabel, count: 0 };
+        byKey.set(entry.sectionKey, section);
+        sections.push(section);
+      }
+      section.count++;
+    });
+    return [
+      { value: 'all', label: '全部分组' },
+      ...sections.map((section) => ({
+        value: section.value,
+        label: `${section.label} (${section.count})`,
+      })),
+    ];
+  }, [entries]);
+
+  const visibleEntries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = entries.filter((entry) => {
+      if (kindFilter !== 'all' && entry.kind !== kindFilter) return false;
+      if (sectionFilter !== 'all' && entry.sectionKey !== sectionFilter) return false;
+      if (!q) return true;
+      return entry.searchText.includes(q);
+    });
+    if (sortKey === 'default') return filtered;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case 'name':
+          cmp = a.label.localeCompare(b.label, 'zh-CN', { numeric: true, sensitivity: 'base' });
+          break;
+        case 'protocol':
+          cmp = (a.protocol || '').localeCompare(b.protocol || '', 'zh-CN', { numeric: true, sensitivity: 'base' });
+          break;
+        case 'latency': {
+          const av = latencySortValue(a.latency);
+          const bv = latencySortValue(b.latency);
+          // Keep items without latency / timed-out items after online nodes regardless of direction.
+          const aOnline = a.latency !== undefined && a.latency > 0;
+          const bOnline = b.latency !== undefined && b.latency > 0;
+          if (aOnline !== bOnline) return aOnline ? -1 : 1;
+          if (aOnline && bOnline) {
+            cmp = (a.latency! - b.latency!) * dir;
+            return cmp !== 0 ? cmp : a.label.localeCompare(b.label, 'zh-CN', { numeric: true });
+          }
+          if (av !== bv) return av - bv;
+          cmp = a.label.localeCompare(b.label, 'zh-CN', { numeric: true });
+          break;
+        }
+      }
+      if (cmp === 0) cmp = a.label.localeCompare(b.label, 'zh-CN', { numeric: true });
+      return cmp * (sortKey === 'latency' ? 1 : dir);
+    });
+  }, [entries, query, kindFilter, sectionFilter, sortKey, sortDir]);
+
+  const groupedSections = useMemo(() => {
+    const sections: { key: string; label: string; items: PickerEntry[] }[] = [];
+    const byKey = new Map<string, { key: string; label: string; items: PickerEntry[] }>();
+    visibleEntries.forEach((entry) => {
+      let section = byKey.get(entry.sectionKey);
+      if (!section) {
+        section = { key: entry.sectionKey, label: entry.sectionLabel, items: [] };
+        byKey.set(entry.sectionKey, section);
+        sections.push(section);
+      }
+      section.items.push(entry);
+    });
+    return sections;
+  }, [visibleEntries]);
+
+  const renderEntry = (entry: PickerEntry) => {
+    const selected = entry.value === value;
+    return (
+      <button
+        key={entry.value}
+        type="button"
+        onClick={() => onSelect(entry.value)}
+        className="w-full text-left px-3 py-2.5 flex items-center gap-3 border-b last:border-b-0 cursor-pointer transition-colors hover:opacity-95"
+        style={{
+          borderColor: token.colorBorderSecondary,
+          backgroundColor: selected ? `${token.colorPrimary}12` : 'transparent',
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[13px] font-medium truncate">{entry.label}</span>
+            {selected && <Check className="w-3.5 h-3.5 shrink-0" style={{ color: token.colorPrimary }} />}
+          </div>
+          <div className="flex items-center gap-1.5 text-[11px] mt-1 min-w-0" style={{ color: token.colorTextSecondary }}>
+            <Tag color={KIND_COLORS[entry.kind]} style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
+              {KIND_LABELS[entry.kind]}
+            </Tag>
+            {entry.protocol && (
+              <Tag color={protocolColor(entry.protocol)} style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
+                {entry.protocol}
+              </Tag>
+            )}
+            <span className="truncate font-mono">{entry.subtitle}</span>
+            {entry.group && entry.kind === 'node' && (
+              <span className="truncate opacity-75">· {entry.group}</span>
+            )}
+          </div>
+        </div>
+        {entry.kind === 'node' && (
+          <span className={`text-xs font-mono tabular-nums shrink-0 ${latencyColorClass(entry.latency || 0)}`}>
+            {latencyText(entry.latency)}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="选择代理方式"
+      width={840}
+      footer={
+        <Button onClick={onCancel}>取消</Button>
+      }
+      onCancel={onCancel}
+      destroyOnHidden
+    >
+      <div className="space-y-3 mt-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            autoFocus
+            allowClear
+            prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索节点名称、协议、服务器地址或订阅来源..."
+            className="flex-1 min-w-[220px]"
+          />
+          <Select
+            value={kindFilter}
+            onChange={setKindFilter}
+            style={{ width: 112 }}
+            options={[
+              { value: 'all', label: '全部类型' },
+              { value: 'strategy', label: '基础策略' },
+              { value: 'group', label: '代理组' },
+              { value: 'sub', label: '订阅规则组' },
+              { value: 'node', label: '代理节点' },
+            ]}
+          />
+          <Select
+            value={sectionFilter}
+            onChange={setSectionFilter}
+            style={{ width: 200 }}
+            options={sectionOptions}
+          />
+          <Select
+            value={sortKey}
+            onChange={setSortKey}
+            style={{ width: 124 }}
+            options={[
+              { value: 'default', label: '默认排序' },
+              { value: 'name', label: '按名称' },
+              { value: 'latency', label: '按延迟' },
+              { value: 'protocol', label: '按协议' },
+            ]}
+          />
+          <Button
+            disabled={sortKey === 'default'}
+            icon={sortDir === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+            onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+          >
+            {sortDir === 'asc' ? '升序' : '降序'}
+          </Button>
+        </div>
+
+        <div
+          className="max-h-[440px] overflow-y-auto rounded-[8px] border"
+          style={{ borderColor: token.colorBorderSecondary }}
+        >
+          {visibleEntries.length === 0 ? (
+            <div className="py-10">
+              <Empty description="没有匹配的代理" />
+            </div>
+          ) : sortKey === 'default' ? (
+            groupedSections.map((section) => (
+              <div key={section.key}>
+                <div
+                  className="px-3 py-1.5 text-[11px] font-medium flex items-center justify-between"
+                  style={{ backgroundColor: token.colorFillAlter, color: token.colorTextSecondary }}
+                >
+                  <span>{section.label}</span>
+                  <span className="tabular-nums opacity-60">{section.items.length}</span>
+                </div>
+                {section.items.map(renderEntry)}
+              </div>
+            ))
+          ) : (
+            visibleEntries.map(renderEntry)
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+};

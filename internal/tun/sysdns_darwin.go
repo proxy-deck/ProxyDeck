@@ -37,6 +37,17 @@ func (b *systemDNSBackup) discoverFirstDNS() string {
 	return "223.5.5.5:53"
 }
 
+// systemServer returns the physical DNS server captured before TUN changed system DNS.
+func (b *systemDNSBackup) systemServer() string {
+	b.mu.Lock()
+	primary := b.primary
+	b.mu.Unlock()
+	if primary != "" && !strings.HasPrefix(primary, "198.18.") {
+		return primary
+	}
+	return b.discoverFirstDNS()
+}
+
 func (b *systemDNSBackup) applyTUN(dnsServer string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
