@@ -242,10 +242,15 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	if mtu < 1280 {
 		mtu = 9000
 	}
+	var defaultIfaceName string
+	if di := ifaceMon.DefaultInterface(); di != nil {
+		defaultIfaceName = di.Name
+	}
 	tunName := strings.TrimSpace(settings.TunName)
 	tunOpts := singtun.Options{
 		Name:                    tunName,
 		Inet4Address:            []netip.Prefix{inet4Prefix},
+		Inet4RouteAddress:       buildFullIPv4RouteAddresses(defaultIfaceName),
 		MTU:                     mtu,
 		AutoRoute:               true,
 		StrictRoute:             false,
@@ -325,6 +330,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		e.lastErr = err.Error()
 		return fmt.Errorf("start TUN device: %w", err)
 	}
+	flushInterfaceARP(defaultIfaceName)
 	if err := stack.Start(); err != nil {
 		_ = stack.Close()
 		_ = tunDev.Close()
