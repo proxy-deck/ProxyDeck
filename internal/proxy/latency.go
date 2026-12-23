@@ -7,28 +7,77 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	"proxydeck/internal/model"
 )
 
-const defaultTestURL = "http://cp.cloudflare.com/generate_204"
+// DefaultTestURL is the default HTTP 204 endpoint used for proxy latency probes.
+const DefaultTestURL = "http://cp.cloudflare.com/generate_204"
+
+const defaultTCPTestAddr = "1.1.1.1:443"
 
 // TestLatency measures HTTP 204 round-trip latency through the given dialer.
 func TestLatency(ctx context.Context, d Dialer, testURL string) model.LatencyResult {
-	return testLatency(ctx, d, testURL, model.DefaultHTTPTimeout)
+	return testLatencyWithMethod(ctx, d, "http", testURL, model.DefaultHTTPTimeout)
+}
+
+func resolveTCPTarget(testURL string) string {
+	raw := strings.TrimSpace(testURL)
+	if raw == "" {
+		return defaultTCPTestAddr
+	}
+	if !strings.Contains(raw, "://") {
+		if _, _, err := net.SplitHostPort(raw); err == nil {
+			return raw
+		}
+		return net.JoinHostPort(raw, "80")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return defaultTCPTestAddr
+	}
+	if _, _, err := net.SplitHostPort(u.Host); err == nil {
+		return u.Host
+	}
+	port := "80"
+	if strings.EqualFold(u.Scheme, "https") {
+		port = "443"
+	}
+	return net.JoinHostPort(u.Hostname(), port)
 }
 
 func testLatency(ctx context.Context, d Dialer, testURL string, timeout time.Duration) model.LatencyResult {
+	return testLatencyWithMethod(ctx, d, "http", testURL, timeout)
+}
+
+func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL string, timeout time.Duration) model.LatencyResult {
 	if testURL == "" {
-		testURL = defaultTestURL
+		testURL = DefaultTestURL
 	}
 	if timeout <= 0 {
 		timeout = model.DefaultHTTPTimeout
 	}
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if strings.EqualFold(strings.TrimSpace(method), "tcp") {
+		target := resolveTCPTarget(testURL)
+		start := time.Now()
+		conn, err := d.DialContext(tctx, "tcp", target)
+		if err != nil {
+			return model.LatencyResult{ID: d.ID(), Latency: -1, Status: "timeout", Error: err.Error()}
+		}
+		_ = conn.Close()
+		ms := int(time.Since(start).Milliseconds())
+		if ms < 1 {
+			ms = 1
+		}
+		return model.LatencyResult{ID: d.ID(), Latency: ms, Status: "online"}
+	}
 
 	client := &http.Client{
 		Timeout: timeout,
@@ -83,6 +132,11 @@ func TestBatch(ctx context.Context, reg *Registry, ids []string, concurrency int
 
 // TestBatchWithTimeout measures latencies concurrently with an explicit per-node timeout.
 func TestBatchWithTimeout(ctx context.Context, reg *Registry, ids []string, concurrency int, testURL string, timeout time.Duration) []model.LatencyResult {
+	return TestBatchWithMethod(ctx, reg, ids, concurrency, "http", testURL, timeout)
+}
+
+// TestBatchWithMethod measures latencies concurrently using either "http" or "tcp" probing.
+func TestBatchWithMethod(ctx context.Context, reg *Registry, ids []string, concurrency int, method string, testURL string, timeout time.Duration) []model.LatencyResult {
 	if timeout <= 0 {
 		timeout = model.DefaultHTTPTimeout
 	}
@@ -112,7 +166,7 @@ func TestBatchWithTimeout(ctx context.Context, reg *Registry, ids []string, conc
 					results[idx] = model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: "node not found"}
 					continue
 				}
-				res := testLatency(ctx, d, testURL, timeout)
+				res := testLatencyWithMethod(ctx, d, method, testURL, timeout)
 				if res.Latency > 0 {
 					reg.SetLatency(id, res.Latency)
 				}

@@ -64,10 +64,11 @@ func main() {
 	ruleSvc.SetOnChange(appSvc.SyncHelperConfig)
 	dnsSvc.SetOnChange(appSvc.SyncHelperConfig)
 
-	// Start background subscription auto-sync.
+	// Start background subscription auto-sync and proxy group health probing.
 	subMgr.StartAutoSync(proxySvc.ListSubscriptions, func(id string) {
 		_, _ = proxySvc.SyncSubscription(id)
 	})
+	proxySvc.StartGroupProber()
 
 	// Auto-start TUN without root when the helper daemon is running (or when elevated directly).
 	if cfg.Settings.AutoStartTun && (helperClient.IsRunning() || sys.IsElevated()) {
@@ -96,6 +97,7 @@ func main() {
 		OnShutdown: func() {
 			trk.Stop()
 			subMgr.Stop()
+			proxySvc.StopGroupProber()
 			_ = tunEng.Stop()
 			_ = registry.Close()
 		},
@@ -185,6 +187,7 @@ func main() {
 		<-sigCh
 		trk.Stop()
 		subMgr.Stop()
+		proxySvc.StopGroupProber()
 		_ = tunEng.Stop()
 		app.Quit()
 	}()

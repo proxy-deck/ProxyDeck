@@ -130,6 +130,22 @@ export function SetOnChange(fn) {
 }
 
 /**
+ * StartGroupProber runs background health checks for lowest-latency proxy groups.
+ * @returns {$CancellablePromise<void>}
+ */
+export function StartGroupProber() {
+    return $Call.ByID(317238320);
+}
+
+/**
+ * StopGroupProber stops the background proxy group health-check loop.
+ * @returns {$CancellablePromise<void>}
+ */
+export function StopGroupProber() {
+    return $Call.ByID(3218153514);
+}
+
+/**
  * @param {string} id
  * @returns {$CancellablePromise<model$0.Subscription>}
  */

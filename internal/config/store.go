@@ -87,6 +87,12 @@ func DefaultConfig() model.Config {
 			TunName:        tunName,
 			TunMTU:         9000,
 			LogRetention:   1000,
+			LatencyTestURL: "http://cp.cloudflare.com/generate_204",
+			LatencyTestURLs: []string{
+				"http://cp.cloudflare.com/generate_204",
+				"http://www.gstatic.com/generate_204",
+				"http://connect.rom.miui.com/generate_204",
+			},
 		},
 	}
 }
@@ -256,6 +262,12 @@ func (s *Store) normalizeLocked() {
 	}
 	if s.cfg.Settings.LogRetention <= 0 {
 		s.cfg.Settings.LogRetention = def.Settings.LogRetention
+	}
+	if len(s.cfg.Settings.LatencyTestURLs) == 0 {
+		s.cfg.Settings.LatencyTestURLs = def.Settings.LatencyTestURLs
+	}
+	if strings.TrimSpace(s.cfg.Settings.LatencyTestURL) == "" {
+		s.cfg.Settings.LatencyTestURL = s.cfg.Settings.LatencyTestURLs[0]
 	}
 }
 

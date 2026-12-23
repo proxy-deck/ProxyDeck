@@ -65,6 +65,8 @@ type LatencyTestRequest struct {
 	IDs         []string `json:"ids"`
 	Concurrency int      `json:"concurrency,omitempty"`
 	TimeoutMs   int64    `json:"timeoutMs,omitempty"`
+	Method      string   `json:"method,omitempty"`
+	TestURL     string   `json:"testUrl,omitempty"`
 }
 
 // FetchSubscriptionRequest asks the helper to download and parse a subscription URL.

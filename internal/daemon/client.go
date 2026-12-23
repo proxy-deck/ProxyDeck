@@ -120,8 +120,17 @@ func (c *Client) clientForTimeout(timeout time.Duration) *http.Client {
 }
 
 func (c *Client) TestProxyLatency(ctx context.Context, ids []string, concurrency int, timeout time.Duration) ([]model.LatencyResult, error) {
+	return c.TestProxyLatencyWithOptions(ctx, ids, concurrency, "http", "", timeout)
+}
+
+func (c *Client) TestProxyLatencyWithOptions(ctx context.Context, ids []string, concurrency int, method string, testURL string, timeout time.Duration) ([]model.LatencyResult, error) {
 	var out []model.LatencyResult
-	req := LatencyTestRequest{IDs: ids, Concurrency: concurrency}
+	req := LatencyTestRequest{
+		IDs:         ids,
+		Concurrency: concurrency,
+		Method:      method,
+		TestURL:     testURL,
+	}
 	if timeout > 0 {
 		req.TimeoutMs = timeout.Milliseconds()
 	}

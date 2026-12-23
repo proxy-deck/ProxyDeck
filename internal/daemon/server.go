@@ -297,7 +297,7 @@ func (s *Server) handleProxyLatency(w http.ResponseWriter, r *http.Request) {
 	if timeout <= 0 {
 		timeout = model.DefaultHTTPTimeout
 	}
-	results := proxy.TestBatchWithTimeout(r.Context(), s.registry, req.IDs, req.Concurrency, "", timeout)
+	results := proxy.TestBatchWithMethod(r.Context(), s.registry, req.IDs, req.Concurrency, req.Method, req.TestURL, timeout)
 	if results == nil {
 		results = []model.LatencyResult{}
 	}

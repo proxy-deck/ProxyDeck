@@ -3,6 +3,7 @@ import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, theme 
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   Edit3,
   Layers,
   Link2,
@@ -27,6 +28,8 @@ interface ProxyPoolViewProps {
   proxies: ProxyNode[];
   subscriptions: Subscription[];
   proxyGroups: ProxyGroup[];
+  defaultTestUrl: string;
+  testUrls: string[];
   onSaveProxy: (node: ProxyNode) => Promise<void>;
   onDeleteProxy: (id: string, name: string) => Promise<void>;
   onTestOne: (id: string) => Promise<void>;
@@ -45,6 +48,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   proxies,
   subscriptions,
   proxyGroups,
+  defaultTestUrl,
+  testUrls,
   onSaveProxy,
   onDeleteProxy,
   onTestOne,
@@ -63,6 +68,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    if (subTab !== 'groups') return;
+    setNowSec(Math.floor(Date.now() / 1000));
+    const timer = window.setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [subTab]);
   type TestJob = { kind: 'all' } | { kind: 'group'; source: string } | { kind: 'node'; id: string };
   const [testJob, setTestJob] = useState<TestJob | null>(null);
   const testJobRef = useRef<TestJob | null>(null);
@@ -608,104 +624,393 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
             {proxyGroups.length === 0 ? (
               <Empty description="暂无代理组，点击右上角「新建代理组」创建负载均衡或链式代理组" className="py-8" />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 items-start">
                 {proxyGroups.map((grp) => {
                   const isChain = grp.mode === 'chain';
+                  const isExpanded = Boolean(expandedGroups[grp.id]);
+                  const toggleExpanded = () =>
+                    setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }));
                   const members = grp.members
                     .map((id) => proxies.find((p) => p.id === id))
                     .filter((x): x is ProxyNode => Boolean(x));
+                  const activeMember =
+                    !isChain && grp.strategy === 'lowest-latency'
+                      ? members.reduce<ProxyNode | null>((best, cur) => {
+                          if (!cur.latency || cur.latency <= 0) return best;
+                          if (!best || cur.latency < best.latency) return cur;
+                          return best;
+                        }, null)
+                      : null;
+                  const lastTestedAt = members.reduce<number>(
+                    (latest, cur) => (cur.lastTestedAt && cur.lastTestedAt > latest ? cur.lastTestedAt : latest),
+                    0
+                  );
+                  const elapsedLabel = (() => {
+                    if (lastTestedAt <= 0) return '尚未测试';
+                    const diff = Math.max(0, nowSec - lastTestedAt);
+                    if (diff < 3600) return `${diff}s 前`;
+                    if (diff < 86400) return `${Math.floor(diff / 60)}m 前`;
+                    return `${Math.floor(diff / 3600)}h 前`;
+                  })();
+                  const shortStrategy =
+                    grp.strategy === 'lowest-latency'
+                      ? '最低延迟'
+                      : grp.strategy === 'least-conn'
+                      ? '最少连接'
+                      : grp.strategy === 'random'
+                      ? '随机'
+                      : '轮询';
+
                   return (
                     <div
                       key={grp.id}
-                      className="rounded-[8px] border p-4 space-y-3"
+                      className="rounded-[10px] border p-4 flex flex-col gap-3 transition-shadow hover:shadow-sm"
                       style={{
-                        backgroundColor: token.colorFillAlter,
+                        backgroundColor: token.colorBgContainer,
                         borderColor: token.colorBorderSecondary,
                       }}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[14px] flex items-center gap-2 flex-wrap">
-                            <span>{grp.name}</span>
-                            <Tag color={isChain ? 'purple' : 'cyan'} style={{ margin: 0 }}>
-                              {isChain ? 'Chain 链式' : '负载均衡'}
-                            </Tag>
-                            {!isChain && (
-                              <Tag style={{ margin: 0 }}>
-                                {LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}
-                              </Tag>
-                            )}
+                      {/* Header */}
+                      <div
+                        className="flex items-start justify-between gap-2 cursor-pointer select-none"
+                        onClick={toggleExpanded}
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleExpanded();
+                          }
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="font-semibold text-[15px] leading-snug truncate"
+                            style={{ color: token.colorText }}
+                            title={grp.name}
+                          >
+                            {grp.name}
                           </div>
-                          {grp.remark && <div className="text-[11px] opacity-65 mt-1">{grp.remark}</div>}
+                          {grp.remark ? (
+                            <div
+                              className="text-[11px] truncate mt-0.5"
+                              style={{ color: token.colorTextSecondary }}
+                              title={grp.remark}
+                            >
+                              {grp.remark}
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                              <Tag color={isChain ? 'purple' : 'cyan'} style={{ margin: 0 }}>
+                                {isChain ? 'Chain 链式' : '负载均衡'}
+                              </Tag>
+                              {!isChain && (
+                                <Tag
+                                  title={LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}
+                                  style={{ margin: 0 }}
+                                >
+                                  {shortStrategy}
+                                </Tag>
+                              )}
+                              {!isChain && grp.strategy === 'lowest-latency' && (
+                                <Tag
+                                  color="blue"
+                                  title={
+                                    grp.probeIntervalSec && grp.probeIntervalSec > 0
+                                      ? `每 ${grp.probeIntervalSec}s 自动检测`
+                                      : '仅手动检测'
+                                  }
+                                  style={{ margin: 0 }}
+                                >
+                                  {grp.probeIntervalSec && grp.probeIntervalSec > 0
+                                    ? `每 ${grp.probeIntervalSec}s`
+                                    : '手动检测'}
+                                </Tag>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
                           <Button
                             type="text"
                             size="small"
+                            title="编辑"
                             icon={<Edit3 className="w-3.5 h-3.5" />}
                             onClick={() => {
                               setEditingGroup(grp);
                               setGroupModalOpen(true);
                             }}
-                          >
-                            编辑
-                          </Button>
+                          />
                           <Popconfirm
                             title={`确认删除代理组「${grp.name}」？`}
                             onConfirm={() => onDeleteGroup(grp)}
                           >
-                            <Button type="text" danger size="small" icon={<Trash2 className="w-3.5 h-3.5" />} />
+                            <Button
+                              type="text"
+                              danger
+                              size="small"
+                              title="删除"
+                              icon={<Trash2 className="w-3.5 h-3.5" />}
+                            />
                           </Popconfirm>
                         </div>
                       </div>
 
-                      {isChain ? (
-                        <div
-                          className="flex items-center flex-wrap gap-1.5 p-2.5 rounded-[6px] border text-xs font-mono"
-                          style={{
-                            backgroundColor: token.colorBgContainer,
-                            borderColor: token.colorBorderSecondary,
-                          }}
-                        >
-                          <Tag style={{ margin: 0 }}>本机</Tag>
-                          {members.map((m, i) => (
-                            <React.Fragment key={`${grp.id}-${m.id}-${i}`}>
-                              <ChevronRight className="w-3.5 h-3.5 text-[#722ed1]" />
-                              <Tag color="purple" style={{ margin: 0 }}>
-                                {m.name} ({m.protocol})
-                              </Tag>
-                            </React.Fragment>
-                          ))}
-                          <ChevronRight className="w-3.5 h-3.5 text-[#722ed1]" />
-                          <Tag color="green" style={{ margin: 0 }}>
-                            目标
+                      {grp.remark && (
+                        <div className="flex items-center gap-1.5 flex-wrap -mt-1">
+                          <Tag color={isChain ? 'purple' : 'cyan'} style={{ margin: 0 }}>
+                            {isChain ? 'Chain 链式' : '负载均衡'}
                           </Tag>
-                        </div>
-                      ) : (
-                        <div
-                          className="flex flex-wrap gap-1.5 p-2.5 rounded-[6px] border"
-                          style={{
-                            backgroundColor: token.colorBgContainer,
-                            borderColor: token.colorBorderSecondary,
-                          }}
-                        >
-                          {members.map((m) => (
-                            <Tag key={m.id} color="cyan" style={{ margin: 0 }}>
-                              {m.name}{' '}
-                              <span className={`font-mono text-[10px] ml-1 ${latencyColorClass(m.latency)}`}>
-                                {m.latency > 0 ? `${m.latency}ms` : '—'}
-                              </span>
+                          {!isChain && (
+                            <Tag
+                              title={LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}
+                              style={{ margin: 0 }}
+                            >
+                              {shortStrategy}
                             </Tag>
-                          ))}
+                          )}
+                          {!isChain && grp.strategy === 'lowest-latency' && (
+                            <Tag
+                              color="blue"
+                              title={
+                                grp.probeIntervalSec && grp.probeIntervalSec > 0
+                                  ? `每 ${grp.probeIntervalSec}s 自动检测`
+                                  : '仅手动检测'
+                              }
+                              style={{ margin: 0 }}
+                            >
+                              {grp.probeIntervalSec && grp.probeIntervalSec > 0
+                                ? `每 ${grp.probeIntervalSec}s`
+                                : '手动检测'}
+                            </Tag>
+                          )}
                         </div>
                       )}
 
+                      {/* Active node / summary box (keeps all collapsed cards uniform & well-proportioned) */}
                       <div
-                        className="text-[11px] opacity-65 flex items-center justify-between pt-2 border-t"
-                        style={{ borderColor: token.colorBorderSecondary }}
+                        className="rounded-[8px] border px-3 py-2.5 cursor-pointer select-none min-h-[58px] flex flex-col justify-center gap-1"
+                        onClick={toggleExpanded}
+                        style={
+                          activeMember
+                            ? {
+                                backgroundColor: token.colorSuccessBg,
+                                borderColor: token.colorSuccessBorder,
+                              }
+                            : {
+                                backgroundColor: token.colorFillAlter,
+                                borderColor: token.colorBorderSecondary,
+                              }
+                        }
                       >
-                        <span>共 {members.length} 个成员节点</span>
-                        <span>可在「分流规则」和「DoH 出口」中直接选用</span>
+                        {isChain ? (
+                          <>
+                            <div className="text-[11px] flex items-center justify-between" style={{ color: token.colorTextSecondary }}>
+                              <span>多跳链路</span>
+                              <span className="font-mono tabular-nums">{members.length} 跳</span>
+                            </div>
+                            <div className="text-[13px] font-medium truncate" style={{ color: token.colorText }}>
+                              本机 → {members.map((m) => m.name).join(' → ') || '无节点'} → 目标
+                            </div>
+                          </>
+                        ) : activeMember ? (
+                          <>
+                            <div className="text-[11px] flex items-center justify-between gap-2">
+                              <span
+                                className="inline-flex items-center gap-1.5 font-medium"
+                                style={{ color: token.colorSuccessText }}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: token.colorSuccess }}
+                                />
+                                当前生效
+                              </span>
+                              <span
+                                className={`font-mono text-[12px] font-semibold tabular-nums ${latencyColorClass(activeMember.latency)}`}
+                              >
+                                {activeMember.latency} ms
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="text-[13px] font-medium truncate"
+                                style={{ color: token.colorText }}
+                                title={activeMember.name}
+                              >
+                                {activeMember.name}
+                              </span>
+                              {activeMember.source && (
+                                <span
+                                  className="text-[10px] px-1.5 py-0.5 rounded shrink-0 max-w-[96px] truncate leading-tight"
+                                  title={`所属订阅：${activeMember.source}`}
+                                  style={{
+                                    backgroundColor: token.colorBgContainer,
+                                    color: token.colorTextSecondary,
+                                    border: `1px solid ${token.colorSuccessBorder}`,
+                                  }}
+                                >
+                                  {activeMember.source}
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-[11px]" style={{ color: token.colorTextSecondary }}>
+                              {grp.strategy === 'lowest-latency' ? '当前生效' : '分发模式'}
+                            </div>
+                            <div className="text-[13px] truncate" style={{ color: token.colorTextSecondary }}>
+                              {grp.strategy === 'lowest-latency'
+                                ? '暂无有效测速结果'
+                                : `按「${shortStrategy}」动态分发`}
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Expandable member list */}
+                      {isExpanded && (
+                        isChain ? (
+                          <div
+                            className="flex flex-col gap-1.5 p-2.5 rounded-[8px] border text-xs font-mono max-h-[240px] overflow-y-auto"
+                            style={{
+                              backgroundColor: token.colorFillAlter,
+                              borderColor: token.colorBorderSecondary,
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 opacity-70">
+                              <Tag style={{ margin: 0 }}>本机</Tag>
+                              <span>→ 起点</span>
+                            </div>
+                            {members.map((m, i) => (
+                              <div key={`${grp.id}-${m.id}-${i}`} className="flex items-center justify-between gap-2 pl-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate" style={{ color: token.colorText }}>
+                                    {i + 1}. {m.name}
+                                  </span>
+                                  {m.source && (
+                                    <span
+                                      className="text-[10px] font-sans px-1.5 py-0.5 rounded shrink-0 max-w-[84px] truncate leading-tight"
+                                      title={`所属订阅：${m.source}`}
+                                      style={{
+                                        backgroundColor: token.colorFillSecondary,
+                                        color: token.colorTextSecondary,
+                                      }}
+                                    >
+                                      {m.source}
+                                    </span>
+                                  )}
+                                </div>
+                                <Tag color="purple" style={{ margin: 0 }}>
+                                  {m.protocol}
+                                </Tag>
+                              </div>
+                            ))}
+                            <div className="flex items-center gap-1.5 opacity-70">
+                              <Tag color="green" style={{ margin: 0 }}>目标</Tag>
+                              <span>→ 出口</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            className="flex flex-col gap-1 p-1.5 rounded-[8px] border max-h-[240px] overflow-y-auto"
+                            style={{
+                              backgroundColor: token.colorFillAlter,
+                              borderColor: token.colorBorderSecondary,
+                            }}
+                          >
+                            {members.map((m) => {
+                              const isActive = activeMember?.id === m.id;
+                              return (
+                                <div
+                                  key={m.id}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] text-[12px]"
+                                  title={isActive ? '当前生效节点（最低延迟）' : undefined}
+                                  style={
+                                    isActive
+                                      ? {
+                                          backgroundColor: token.colorSuccessBg,
+                                          color: token.colorSuccessText,
+                                          fontWeight: 500,
+                                        }
+                                      : {
+                                          color: token.colorText,
+                                        }
+                                  }
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor: isActive ? token.colorSuccess : 'transparent',
+                                      }}
+                                    />
+                                    <span className="truncate" title={m.name}>{m.name}</span>
+                                    {m.source && (
+                                      <span
+                                        className="text-[10px] px-1.5 py-0.5 rounded shrink-0 max-w-[88px] truncate leading-tight font-normal"
+                                        title={`所属订阅：${m.source}`}
+                                        style={
+                                          isActive
+                                            ? {
+                                                backgroundColor: token.colorBgContainer,
+                                                color: token.colorTextSecondary,
+                                                border: `1px solid ${token.colorSuccessBorder}`,
+                                              }
+                                            : {
+                                                backgroundColor: token.colorFillSecondary,
+                                                color: token.colorTextSecondary,
+                                              }
+                                        }
+                                      >
+                                        {m.source}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`font-mono text-[11px] shrink-0 tabular-nums ${latencyColorClass(m.latency)}`}
+                                  >
+                                    {m.latency > 0 ? `${m.latency} ms` : '—'}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )
+                      )}
+
+                      {/* Footer */}
+                      <div
+                        className="text-[11px] flex items-center justify-between gap-2 pt-2.5 border-t cursor-pointer select-none"
+                        style={{ borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}
+                        onClick={toggleExpanded}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 tabular-nums">
+                          <span className="shrink-0">共 {members.length} 个节点</span>
+                          {!isChain && (
+                            <span
+                              className="inline-flex items-center gap-1 shrink-0 opacity-80"
+                              title={
+                                lastTestedAt > 0
+                                  ? `最后测速时间：${new Date(lastTestedAt * 1000).toLocaleString()}`
+                                  : undefined
+                              }
+                            >
+                              <Clock className="w-3 h-3" />
+                              {elapsedLabel}
+                            </span>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center gap-0.5 shrink-0 font-medium hover:opacity-80">
+                          {isExpanded ? '收起' : '展开'}
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                        </span>
                       </div>
                     </div>
                   );
@@ -740,6 +1045,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
         editing={editingGroup}
         proxies={proxies}
         sourceOptions={sourceOptions}
+        defaultTestUrl={defaultTestUrl}
+        testUrls={testUrls}
         onCancel={() => setGroupModalOpen(false)}
         onSave={async (grp) => {
           await onSaveGroup(grp);

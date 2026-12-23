@@ -28,6 +28,7 @@ export interface LatencyResultItem {
   latency: number;
   status: string;
   error?: string;
+  lastTestedAt?: number;
 }
 
 export const isWailsRuntime = (): boolean => {

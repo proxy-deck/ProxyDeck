@@ -32,7 +32,8 @@ type ProxyNode struct {
 	UDP            bool        `json:"udp"`
 	Source         string      `json:"source"`
 	SubscriptionID string      `json:"subscriptionId,omitempty"`
-	Latency        int         `json:"latency"` // ms; 0 = untested, -1 = timeout/error
+	Latency        int         `json:"latency"`                  // ms; 0 = untested, -1 = timeout/error
+	LastTestedAt   int64       `json:"lastTestedAt,omitempty"` // unix seconds of last latency test
 	Status         string      `json:"status"`  // online | timeout | unknown
 	Remark         string      `json:"remark,omitempty"`
 	Extra          *ProxyExtra `json:"extra,omitempty"`
@@ -62,12 +63,16 @@ type AddSubscriptionRequest struct {
 
 // ProxyGroup represents a load-balance or multi-hop chain proxy group.
 type ProxyGroup struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Mode     string   `json:"mode"`     // load-balance | chain
-	Strategy string   `json:"strategy"` // round-robin | least-conn | lowest-latency | random
-	Members  []string `json:"members"`
-	Remark   string   `json:"remark,omitempty"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Mode             string   `json:"mode"`                       // load-balance | chain
+	Strategy         string   `json:"strategy"`                   // round-robin | least-conn | lowest-latency | random
+	Members          []string `json:"members"`
+	Remark           string   `json:"remark,omitempty"`
+	ProbeIntervalSec int      `json:"probeIntervalSec,omitempty"` // health-check interval in seconds for lowest-latency (0 = manual only)
+	ProbeMethod      string   `json:"probeMethod,omitempty"`      // http | tcp
+	ProbeURL         string   `json:"probeUrl,omitempty"`         // optional override for settings.LatencyTestURL
+	ToleranceMs      int      `json:"toleranceMs,omitempty"`      // switch threshold in ms to avoid flapping
 }
 
 // RoutingRule represents a top-to-bottom priority routing rule.
@@ -192,9 +197,11 @@ type AppSettings struct {
 	AutoStartTun   bool   `json:"autoStartTun"`
 	StartMinimized bool   `json:"startMinimized"`
 	CloseAction    string `json:"closeAction"` // tray | quit
-	TunName        string `json:"tunName"`
-	TunMTU         int    `json:"tunMtu"`
-	LogRetention   int    `json:"logRetention"`
+	TunName         string   `json:"tunName"`
+	TunMTU          int      `json:"tunMtu"`
+	LogRetention    int      `json:"logRetention"`
+	LatencyTestURL  string   `json:"latencyTestUrl"`
+	LatencyTestURLs []string `json:"latencyTestUrls"`
 }
 
 // RuntimeInfo describes the current OS runtime, helper daemon, and TUN status.
@@ -229,10 +236,11 @@ type TelemetrySnapshot struct {
 
 // LatencyResult reports the outcome of testing a single proxy node.
 type LatencyResult struct {
-	ID      string `json:"id"`
-	Latency int    `json:"latency"`
-	Status  string `json:"status"`
-	Error   string `json:"error,omitempty"`
+	ID           string `json:"id"`
+	Latency      int    `json:"latency"`
+	Status       string `json:"status"`
+	Error        string `json:"error,omitempty"`
+	LastTestedAt int64  `json:"lastTestedAt,omitempty"`
 }
 
 // Config is the persisted root configuration document.

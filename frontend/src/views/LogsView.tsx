@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Button, Card, Empty, Input, Select, Tag, theme } from 'antd';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { EyeOff, Plus, Search, Trash2 } from 'lucide-react';
 import type { ConnectionLog } from '../types';
 import { sortRows, useTableSort } from '../utils/sort';
 import { SortHeader } from '../components/SortHeader';
@@ -17,6 +17,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ logs, onClearLogs, onQuickAd
   const { token } = theme.useToken();
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('ALL');
+  const [hiddenProcesses, setHiddenProcesses] = useState<Set<string>>(() => new Set());
   const { sort, onSort } = useTableSort<LogSortKey>('time', 'desc');
 
   const blockedCount = useMemo(() => logs.filter((l) => l.action === 'REJECT').length, [logs]);
@@ -24,6 +25,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ logs, onClearLogs, onQuickAd
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return logs.filter((l) => {
+      if (hiddenProcesses.has(l.process)) return false;
       const okAction =
         actionFilter === 'ALL' ||
         (actionFilter === 'REJECT' && l.action === 'REJECT') ||
@@ -35,7 +37,20 @@ export const LogsView: React.FC<LogsViewProps> = ({ logs, onClearLogs, onQuickAd
         l.reason.toLowerCase().includes(q);
       return okAction && okQ;
     });
-  }, [logs, actionFilter, search]);
+  }, [logs, actionFilter, search, hiddenProcesses]);
+
+  const hideProcess = (processName: string) => {
+    setHiddenProcesses((prev) => {
+      if (prev.has(processName)) return prev;
+      const next = new Set(prev);
+      next.add(processName);
+      return next;
+    });
+  };
+
+  const clearHiddenProcesses = () => {
+    setHiddenProcesses(new Set());
+  };
 
   const sorted = useMemo(
     () =>
@@ -82,6 +97,17 @@ export const LogsView: React.FC<LogsViewProps> = ({ logs, onClearLogs, onQuickAd
         title={`历史连接记录 (${filtered.length})`}
         extra={
           <div className="flex items-center gap-2 flex-nowrap shrink-0">
+            {hiddenProcesses.size > 0 && (
+              <Button
+                type="link"
+                size="small"
+                onClick={clearHiddenProcesses}
+                style={{ paddingInline: 2 }}
+                title={`取消隐藏 ${hiddenProcesses.size} 个进程`}
+              >
+                取消隐藏 ({hiddenProcesses.size})
+              </Button>
+            )}
             <Input
               prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
               value={search}
@@ -146,7 +172,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ logs, onClearLogs, onQuickAd
                 return (
                   <tr
                     key={log.id}
-                    className="border-b transition-colors"
+                    className="border-b transition-colors group"
                     style={{
                       borderColor: token.colorBorderSecondary,
                       backgroundColor: isRejected ? 'rgba(255,77,79,0.06)' : 'transparent',
@@ -154,7 +180,21 @@ export const LogsView: React.FC<LogsViewProps> = ({ logs, onClearLogs, onQuickAd
                   >
                     <td className="py-3 px-4 font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{log.time}</td>
                     <td className="py-3 px-3">
-                      <div className="font-mono text-xs font-medium truncate" title={log.process}>{log.process}</div>
+                      <div className="flex items-center gap-1.5 min-w-0 font-mono text-xs font-medium">
+                        <span className="min-w-0 flex-1 truncate" title={log.process}>
+                          {log.process}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => hideProcess(log.process)}
+                          title={`隐藏进程「${log.process}」`}
+                          aria-label={`隐藏进程 ${log.process}`}
+                          className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
+                          style={{ color: 'inherit', background: 'none', border: 0 }}
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span className="text-[11px] opacity-60 tabular-nums">PID {log.pid}</span>
                         <Tag

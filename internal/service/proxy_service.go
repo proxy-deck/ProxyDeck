@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -17,12 +18,15 @@ import (
 
 // ProxyService manages manual proxy nodes, Clash subscriptions, proxy groups, and latency tests.
 type ProxyService struct {
-	store    *config.Store
-	registry *proxy.Registry
-	subs     *subscription.Manager
-	helper   *daemon.Client
-	onChange func()
-	emit     func(name string, data any)
+	store       *config.Store
+	registry    *proxy.Registry
+	subs        *subscription.Manager
+	helper      *daemon.Client
+	onChange    func()
+	emit        func(name string, data any)
+	probeMu     sync.Mutex
+	probeCancel context.CancelFunc
+	lastProbed  map[string]time.Time
 }
 
 func NewProxyService(store *config.Store, reg *proxy.Registry, subMgr *subscription.Manager) *ProxyService {
@@ -62,12 +66,12 @@ func timeoutLatencyResult(id string, err error) model.LatencyResult {
 	return model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: errText}
 }
 
-func (s *ProxyService) testOneLatency(id string, useHelper bool) model.LatencyResult {
+func (s *ProxyService) testOneLatency(id string, useHelper bool, method string, testURL string) model.LatencyResult {
 	timeout := model.DefaultHTTPTimeout
 	if useHelper {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 		defer cancel()
-		results, err := s.helper.TestProxyLatency(ctx, []string{id}, 1, timeout)
+		results, err := s.helper.TestProxyLatencyWithOptions(ctx, []string{id}, 1, method, testURL, timeout)
 		if err != nil || len(results) != 1 {
 			return timeoutLatencyResult(id, err)
 		}
@@ -76,7 +80,7 @@ func (s *ProxyService) testOneLatency(id string, useHelper bool) model.LatencyRe
 		}
 		return results[0]
 	}
-	results := proxy.TestBatchWithTimeout(context.Background(), s.registry, []string{id}, 1, "", timeout)
+	results := proxy.TestBatchWithMethod(context.Background(), s.registry, []string{id}, 1, method, testURL, timeout)
 	if len(results) != 1 {
 		return timeoutLatencyResult(id, nil)
 	}
@@ -86,8 +90,22 @@ func (s *ProxyService) testOneLatency(id string, useHelper bool) model.LatencyRe
 // runLatencyBatch tests each node independently so completed nodes can be
 // pushed to the UI immediately instead of waiting for the whole batch.
 func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) []model.LatencyResult {
+	testURL := strings.TrimSpace(s.store.Get().Settings.LatencyTestURL)
+	return s.runLatencyBatchWithOptions(ids, concurrency, "http", testURL)
+}
+
+func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int, method string, testURL string) []model.LatencyResult {
 	if len(ids) == 0 {
 		return []model.LatencyResult{}
+	}
+	if strings.TrimSpace(testURL) == "" {
+		testURL = strings.TrimSpace(s.store.Get().Settings.LatencyTestURL)
+	}
+	if testURL == "" {
+		testURL = proxy.DefaultTestURL
+	}
+	if method != "tcp" {
+		method = "http"
 	}
 	useHelper := s.helper != nil && s.helper.IsRunning()
 	if useHelper && s.onChange != nil {
@@ -114,14 +132,72 @@ func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) []model.La
 			defer wg.Done()
 			for idx := range jobs {
 				id := ids[idx]
-				res := s.testOneLatency(id, useHelper)
+				res := s.testOneLatency(id, useHelper, method, testURL)
+				res.LastTestedAt = time.Now().Unix()
 				results[idx] = res
+				s.persistLatencies([]model.LatencyResult{res})
 				s.emitLatencyResult(res)
 			}
 		}()
 	}
 	wg.Wait()
 	return results
+}
+
+// StartGroupProber runs background health checks for lowest-latency proxy groups.
+func (s *ProxyService) StartGroupProber() {
+	s.StopGroupProber()
+	ctx, cancel := context.WithCancel(context.Background())
+	s.probeMu.Lock()
+	s.probeCancel = cancel
+	if s.lastProbed == nil {
+		s.lastProbed = make(map[string]time.Time)
+	}
+	s.probeMu.Unlock()
+
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				groups := s.store.Get().ProxyGroups
+				for _, g := range groups {
+					if g.Mode != "load-balance" || g.Strategy != "lowest-latency" || g.ProbeIntervalSec <= 0 || len(g.Members) == 0 {
+						continue
+					}
+					interval := time.Duration(g.ProbeIntervalSec) * time.Second
+					s.probeMu.Lock()
+					last := s.lastProbed[g.ID]
+					due := last.IsZero() || now.Sub(last) >= interval
+					if due {
+						s.lastProbed[g.ID] = now
+					}
+					s.probeMu.Unlock()
+					if !due {
+						continue
+					}
+					method := g.ProbeMethod
+					if method != "tcp" {
+						method = "http"
+					}
+					s.runLatencyBatchWithOptions(g.Members, 8, method, g.ProbeURL)
+				}
+			}
+		}
+	}()
+}
+
+// StopGroupProber stops the background proxy group health-check loop.
+func (s *ProxyService) StopGroupProber() {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if s.probeCancel != nil {
+		s.probeCancel()
+		s.probeCancel = nil
+	}
 }
 
 func (s *ProxyService) RebuildRegistry() error {
@@ -201,8 +277,14 @@ func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) 
 				if node.SubscriptionID == "" {
 					node.SubscriptionID = p.SubscriptionID
 				}
-				if node.Latency == 0 {
+				if node.Latency == 0 && p.Latency != 0 {
 					node.Latency = p.Latency
+					if p.Status != "" {
+						node.Status = p.Status
+					}
+				}
+				if node.LastTestedAt == 0 && p.LastTestedAt != 0 {
+					node.LastTestedAt = p.LastTestedAt
 				}
 				cfg.Proxies[i] = node
 				return nil
@@ -251,7 +333,6 @@ func (s *ProxyService) TestLatency(id string) (model.LatencyResult, error) {
 	if len(results) == 0 {
 		return model.LatencyResult{ID: id, Latency: -1, Status: "timeout"}, errors.New("测速无结果")
 	}
-	s.persistLatencies(results)
 	return results[0], nil
 }
 
@@ -262,9 +343,7 @@ func (s *ProxyService) TestGroupLatency(source string) []model.LatencyResult {
 			ids = append(ids, p.ID)
 		}
 	}
-	results := s.runLatencyBatch(ids, 16)
-	s.persistLatencies(results)
-	return results
+	return s.runLatencyBatch(ids, 16)
 }
 
 func (s *ProxyService) TestAllLatency() []model.LatencyResult {
@@ -273,25 +352,84 @@ func (s *ProxyService) TestAllLatency() []model.LatencyResult {
 	for i, p := range proxies {
 		ids[i] = p.ID
 	}
-	results := s.runLatencyBatch(ids, 16)
-	s.persistLatencies(results)
-	return results
+	return s.runLatencyBatch(ids, 16)
 }
 
 func (s *ProxyService) persistLatencies(results []model.LatencyResult) {
+	if len(results) == 0 {
+		return
+	}
 	byID := make(map[string]model.LatencyResult, len(results))
 	for _, r := range results {
 		byID[r.ID] = r
 	}
-	_ = s.store.Update(func(cfg *model.Config) error {
+	if err := s.store.Update(func(cfg *model.Config) error {
 		for i := range cfg.Proxies {
 			if r, ok := byID[cfg.Proxies[i].ID]; ok {
 				cfg.Proxies[i].Latency = r.Latency
 				cfg.Proxies[i].Status = r.Status
+				if r.LastTestedAt > 0 {
+					cfg.Proxies[i].LastTestedAt = r.LastTestedAt
+				} else {
+					cfg.Proxies[i].LastTestedAt = time.Now().Unix()
+				}
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		log.Printf("persist proxy latencies: %v", err)
+	}
+}
+
+func proxyMatchKey(p model.ProxyNode) string {
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%d", strings.ToUpper(p.Protocol), p.Name, p.Host, p.Port)
+}
+
+func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyNode) []model.ProxyNode {
+	type cachedState struct {
+		latency      int
+		status       string
+		lastTestedAt int64
+	}
+	byID := make(map[string]cachedState, len(existing))
+	byKey := make(map[string]cachedState, len(existing))
+	for _, p := range existing {
+		if p.Latency == 0 {
+			continue
+		}
+		st := cachedState{latency: p.Latency, status: p.Status, lastTestedAt: p.LastTestedAt}
+		if p.ID != "" {
+			byID[p.ID] = st
+		}
+		byKey[proxyMatchKey(p)] = st
+	}
+	merged := make([]model.ProxyNode, len(incoming))
+	copy(merged, incoming)
+	for i := range merged {
+		if merged[i].Latency != 0 {
+			continue
+		}
+		if st, ok := byID[merged[i].ID]; ok {
+			merged[i].Latency = st.latency
+			if st.status != "" {
+				merged[i].Status = st.status
+			}
+			if st.lastTestedAt > 0 {
+				merged[i].LastTestedAt = st.lastTestedAt
+			}
+			continue
+		}
+		if st, ok := byKey[proxyMatchKey(merged[i])]; ok {
+			merged[i].Latency = st.latency
+			if st.status != "" {
+				merged[i].Status = st.status
+			}
+			if st.lastTestedAt > 0 {
+				merged[i].LastTestedAt = st.lastTestedAt
+			}
+		}
+	}
+	return merged
 }
 
 func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, subName string) (*subscription.FetchResult, error) {
@@ -401,12 +539,15 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 			}
 		}
 		kept := make([]model.ProxyNode, 0, len(cfg.Proxies))
+		prevSub := make([]model.ProxyNode, 0)
 		for _, p := range cfg.Proxies {
 			if p.SubscriptionID != id && p.Source != target.Name {
 				kept = append(kept, p)
+			} else {
+				prevSub = append(prevSub, p)
 			}
 		}
-		cfg.Proxies = append(kept, fetched.Nodes...)
+		cfg.Proxies = append(kept, mergePreservedLatencies(prevSub, fetched.Nodes)...)
 		return nil
 	})
 	if err != nil {
@@ -475,6 +616,16 @@ func (s *ProxyService) SaveGroup(grp model.ProxyGroup) (model.ProxyGroup, error)
 	}
 	if grp.Strategy == "" {
 		grp.Strategy = "round-robin"
+	}
+	if grp.ProbeMethod != "tcp" {
+		grp.ProbeMethod = "http"
+	}
+	grp.ProbeURL = strings.TrimSpace(grp.ProbeURL)
+	if grp.ProbeIntervalSec < 0 {
+		grp.ProbeIntervalSec = 0
+	}
+	if grp.ToleranceMs < 0 {
+		grp.ToleranceMs = 0
 	}
 	isNew := grp.ID == ""
 	if isNew {

@@ -46,6 +46,8 @@
  * @property {string} tunName
  * @property {number} tunMtu
  * @property {number} logRetention
+ * @property {string} latencyTestUrl
+ * @property {string[] | null} latencyTestUrls
  */
 
 /**
@@ -123,6 +125,7 @@
  * @property {number} latency
  * @property {string} status
  * @property {string} [error]
+ * @property {number} [lastTestedAt]
  */
 
 /**
@@ -151,6 +154,10 @@
  * @property {string} strategy - round-robin | least-conn | lowest-latency | random
  * @property {string[] | null} members
  * @property {string} [remark]
+ * @property {number} [probeIntervalSec] - health-check interval in seconds for lowest-latency (0 = manual only)
+ * @property {string} [probeMethod] - http | tcp
+ * @property {string} [probeUrl] - optional override for settings.LatencyTestURL
+ * @property {number} [toleranceMs] - switch threshold in ms to avoid flapping
  */
 
 /**
@@ -169,6 +176,7 @@
  * @property {string} source
  * @property {string} [subscriptionId]
  * @property {number} latency - ms; 0 = untested, -1 = timeout/error
+ * @property {number} [lastTestedAt] - unix seconds of last latency test
  * @property {string} status - online | timeout | unknown
  * @property {string} [remark]
  * @property {ProxyExtra | null} [extra]

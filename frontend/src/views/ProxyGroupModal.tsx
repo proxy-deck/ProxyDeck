@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Input, Modal, Select, Tag, theme } from 'antd';
-import { ArrowDown, ArrowUp, Search, X } from 'lucide-react';
+import { Button, Checkbox, Input, InputNumber, Modal, Select, Tag, theme } from 'antd';
+import { ArrowDown, ArrowUp, ArrowUpDown, Search, X } from 'lucide-react';
 import type { ProxyGroup, ProxyNode } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
+
+type CandidateSortKey = 'latency-asc' | 'name-asc' | 'name-desc' | 'protocol' | 'source';
 
 interface ProxyGroupModalProps {
   open: boolean;
   editing: ProxyGroup | null;
   proxies: ProxyNode[];
   sourceOptions: { name: string; count: number }[];
+  defaultTestUrl: string;
+  testUrls: string[];
   onCancel: () => void;
   onSave: (grp: ProxyGroup) => Promise<void>;
 }
@@ -18,6 +22,8 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
   editing,
   proxies,
   sourceOptions,
+  defaultTestUrl,
+  testUrls,
   onCancel,
   onSave,
 }) => {
@@ -26,34 +32,54 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
   const [remark, setRemark] = useState('');
   const [mode, setMode] = useState<'load-balance' | 'chain'>('load-balance');
   const [strategy, setStrategy] = useState('lowest-latency');
+  const [probeIntervalSec, setProbeIntervalSec] = useState(300);
+  const [probeUrl, setProbeUrl] = useState('');
   const [members, setMembers] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState<CandidateSortKey>('latency-asc');
   const [saving, setSaving] = useState(false);
+
+  const urlOptions = useMemo(() => {
+    const list = Array.from(
+      new Set([defaultTestUrl, ...testUrls, editing?.probeUrl || ''].filter(Boolean))
+    );
+    return list.map((url) => ({
+      value: url,
+      label: url,
+    }));
+  }, [defaultTestUrl, testUrls, editing?.probeUrl]);
 
   useEffect(() => {
     if (open) {
       setSearch('');
       setSourceFilter('ALL');
+      setSortBy('latency-asc');
       if (editing) {
         setName(editing.name);
         setRemark(editing.remark || '');
         setMode(editing.mode === 'chain' ? 'chain' : 'load-balance');
         setStrategy(editing.strategy || 'round-robin');
+        setProbeIntervalSec(
+          editing.probeIntervalSec !== undefined ? editing.probeIntervalSec : 300
+        );
+        setProbeUrl(editing.probeUrl || defaultTestUrl);
         setMembers([...editing.members]);
       } else {
         setName('');
         setRemark('');
         setMode('load-balance');
         setStrategy('lowest-latency');
-        setMembers(proxies.slice(0, 2).map((p) => p.id));
+        setProbeIntervalSec(300);
+        setProbeUrl(defaultTestUrl);
+        setMembers([]);
       }
     }
-  }, [open, editing, proxies]);
+  }, [open, editing, defaultTestUrl]);
 
   const candidates = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return proxies.filter((p) => {
+    const filtered = proxies.filter((p) => {
       const okSrc = sourceFilter === 'ALL' || p.source === sourceFilter;
       const okQ =
         !q ||
@@ -63,7 +89,34 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
         p.source.toLowerCase().includes(q);
       return okSrc && okQ;
     });
-  }, [proxies, search, sourceFilter]);
+
+    const latencyRank = (ms: number) => {
+      if (ms > 0) return ms;
+      if (ms === 0) return 999_999;
+      return 1_000_000;
+    };
+
+    return [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case 'latency-asc': {
+          const diff = latencyRank(a.latency) - latencyRank(b.latency);
+          return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-CN');
+        }
+        case 'name-asc':
+          return a.name.localeCompare(b.name, 'zh-CN');
+        case 'name-desc':
+          return b.name.localeCompare(a.name, 'zh-CN');
+        case 'protocol': {
+          const diff = a.protocol.localeCompare(b.protocol);
+          return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-CN');
+        }
+        case 'source': {
+          const diff = a.source.localeCompare(b.source, 'zh-CN');
+          return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-CN');
+        }
+      }
+    });
+  }, [proxies, search, sourceFilter, sortBy]);
 
   const toggleMember = (id: string) => {
     setMembers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -83,6 +136,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
   const handleOk = async () => {
     setSaving(true);
     try {
+      const isLowestLatency = mode === 'load-balance' && strategy === 'lowest-latency';
       await onSave({
         id: editing?.id || '',
         name: name.trim(),
@@ -90,11 +144,25 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
         strategy,
         members,
         remark: remark.trim(),
+        probeIntervalSec: isLowestLatency ? Math.max(0, Number(probeIntervalSec) || 0) : 0,
+        probeMethod: 'http',
+        probeUrl: isLowestLatency ? probeUrl.trim() : '',
+        toleranceMs: 0,
       });
     } finally {
       setSaving(false);
     }
   };
+
+  const showHealthCheck = mode === 'load-balance' && strategy === 'lowest-latency';
+  const proxyMap = useMemo(() => {
+    const m = new Map<string, ProxyNode>();
+    proxies.forEach((p) => m.set(p.id, p));
+    return m;
+  }, [proxies]);
+
+  const allCandidatesSelected =
+    candidates.length > 0 && candidates.every((c) => members.includes(c.id));
 
   return (
     <Modal
@@ -102,24 +170,35 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
       title={editing ? '编辑代理组' : '新建代理组'}
       okText="保存代理组"
       cancelText="取消"
+      okButtonProps={{ disabled: !name.trim() || members.length < 2 }}
       confirmLoading={saving}
       onCancel={onCancel}
       onOk={handleOk}
-      width={620}
+      width={720}
       destroyOnHidden
     >
       <div className="space-y-4 mt-3 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* Basic Info */}
+        <div className="grid grid-cols-2 gap-3">
           <div>
             <div className="mb-1 opacity-75">代理组名称 *</div>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：北美负载均衡组" />
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：香港自动优选"
+            />
           </div>
           <div>
             <div className="mb-1 opacity-75">备注说明</div>
-            <Input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="可选用途说明" />
+            <Input
+              value={remark}
+              onChange={(e) => setRemark(e.target.value)}
+              placeholder="可选"
+            />
           </div>
         </div>
 
+        {/* Mode */}
         <div>
           <div className="mb-1.5 opacity-75">组内工作模式 *</div>
           <div className="grid grid-cols-2 gap-2.5">
@@ -154,6 +233,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
           </div>
         </div>
 
+        {/* Strategy */}
         {mode === 'load-balance' && (
           <div>
             <div className="mb-1 opacity-75">负载均衡策略</div>
@@ -162,97 +242,165 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
               value={strategy}
               onChange={setStrategy}
               options={[
+                { value: 'lowest-latency', label: '最低延迟 (Lowest-Latency)' },
                 { value: 'round-robin', label: '轮询 (Round-Robin)' },
                 { value: 'least-conn', label: '最少连接 (Least-Conn)' },
-                { value: 'lowest-latency', label: '最低延迟 (Lowest-Latency)' },
                 { value: 'random', label: '随机 (Random)' },
               ]}
             />
           </div>
         )}
 
-        {members.length > 0 && (
-          <div>
-            <div className="mb-1.5 opacity-75">
-              {mode === 'chain'
-                ? `链式转发顺序（已选 ${members.length} 个，可上下调整）`
-                : `已选成员节点（${members.length} 个）`}
+        {/* Simple Health Check Row */}
+        {showHealthCheck && (
+          <div className="grid grid-cols-12 gap-3">
+            <div className="col-span-8">
+              <div className="mb-1 opacity-75">检测 URL（在「设置」中管理列表）</div>
+              <Select
+                className="w-full font-mono"
+                value={probeUrl || defaultTestUrl}
+                onChange={setProbeUrl}
+                options={urlOptions}
+              />
             </div>
-            <div
-              className="space-y-1.5 max-h-36 overflow-y-auto p-2 rounded-[6px] border"
-              style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
-            >
-              {members.map((id, idx) => {
-                const p = proxies.find((item) => item.id === id);
-                if (!p) return null;
-                return (
-                  <div
-                    key={id}
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded border"
-                    style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[11px] font-mono opacity-60 w-6">
-                        {mode === 'chain' ? `#${idx + 1}` : '•'}
-                      </span>
-                      <span className="truncate font-medium">{p.name}</span>
-                      <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
-                        {p.protocol}
-                      </Tag>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {mode === 'chain' && (
-                        <>
-                          <Button
-                            type="text"
-                            size="small"
-                            disabled={idx === 0}
-                            icon={<ArrowUp className="w-3 h-3" />}
-                            onClick={() => moveMember(idx, -1)}
-                          />
-                          <Button
-                            type="text"
-                            size="small"
-                            disabled={idx === members.length - 1}
-                            icon={<ArrowDown className="w-3 h-3" />}
-                            onClick={() => moveMember(idx, 1)}
-                          />
-                        </>
-                      )}
-                      <Button
-                        type="text"
-                        danger
-                        size="small"
-                        icon={<X className="w-3 h-3" />}
-                        onClick={() => toggleMember(id)}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="col-span-4">
+              <div className="mb-1 opacity-75">检测间隔（秒，0 为手动）</div>
+              <InputNumber
+                min={0}
+                max={86400}
+                value={probeIntervalSec}
+                onChange={(v) => setProbeIntervalSec(Number(v) || 0)}
+                className="w-full font-mono"
+              />
             </div>
           </div>
         )}
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="opacity-75">从代理池勾选成员节点（至少选 2 个）</span>
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="opacity-60 tabular-nums">
-                显示 {candidates.length} / {proxies.length}
+        {/* Selected Members (compact) */}
+        {members.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="opacity-75">
+                {mode === 'chain'
+                  ? `链式顺序（已选 ${members.length} 个）`
+                  : `已选节点（${members.length} 个）`}
               </span>
               <button
                 type="button"
-                onClick={() => setMembers((prev) => Array.from(new Set([...prev, ...candidates.map((p) => p.id)])))}
-                className="text-[#1677ff] cursor-pointer"
+                onClick={() => setMembers([])}
+                className="text-[11px] text-[#ff4d4f] cursor-pointer hover:underline"
               >
-                全选当前
+                清空已选
               </button>
-              {members.length > 0 && (
-                <button type="button" onClick={() => setMembers([])} className="text-[#ff4d4f] cursor-pointer">
-                  清空已选
-                </button>
-              )}
+            </div>
+            {mode === 'chain' ? (
+              <div
+                className="space-y-1 max-h-32 overflow-y-auto p-1.5 rounded-[6px] border"
+                style={{
+                  backgroundColor: token.colorFillAlter,
+                  borderColor: token.colorBorderSecondary,
+                }}
+              >
+                {members.map((id, idx) => {
+                  const p = proxyMap.get(id);
+                  if (!p) return null;
+                  return (
+                    <div
+                      key={id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1 rounded border"
+                      style={{
+                        backgroundColor: token.colorBgContainer,
+                        borderColor: token.colorBorderSecondary,
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-mono opacity-55 w-5">#{idx + 1}</span>
+                        <span className="truncate font-medium">{p.name}</span>
+                        <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
+                          {p.protocol}
+                        </Tag>
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <Button
+                          type="text"
+                          size="small"
+                          disabled={idx === 0}
+                          icon={<ArrowUp className="w-3 h-3" />}
+                          onClick={() => moveMember(idx, -1)}
+                        />
+                        <Button
+                          type="text"
+                          size="small"
+                          disabled={idx === members.length - 1}
+                          icon={<ArrowDown className="w-3 h-3" />}
+                          onClick={() => moveMember(idx, 1)}
+                        />
+                        <Button
+                          type="text"
+                          danger
+                          size="small"
+                          icon={<X className="w-3 h-3" />}
+                          onClick={() => toggleMember(id)}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 rounded-[6px] border"
+                style={{
+                  backgroundColor: token.colorFillAlter,
+                  borderColor: token.colorBorderSecondary,
+                }}
+              >
+                {members.map((id) => {
+                  const p = proxyMap.get(id);
+                  if (!p) return null;
+                  return (
+                    <Tag
+                      key={id}
+                      closable
+                      onClose={(e) => {
+                        e.preventDefault();
+                        toggleMember(id);
+                      }}
+                      style={{ margin: 0 }}
+                    >
+                      {p.name}
+                    </Tag>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Candidate Node List */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="opacity-75">选择成员节点（至少选 2 个）</span>
+            <div className="flex items-center gap-3 text-[11px]">
+              <span className="opacity-60 tabular-nums">
+                {candidates.length} / {proxies.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (allCandidatesSelected) {
+                    const removeSet = new Set(candidates.map((c) => c.id));
+                    setMembers((prev) => prev.filter((id) => !removeSet.has(id)));
+                  } else {
+                    setMembers((prev) =>
+                      Array.from(new Set([...prev, ...candidates.map((p) => p.id)]))
+                    );
+                  }
+                }}
+                className="text-[#1677ff] cursor-pointer hover:underline"
+              >
+                {allCandidatesSelected ? '取消当前全选' : '全选当前'}
+              </button>
             </div>
           </div>
 
@@ -263,9 +411,10 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="搜索节点名、主机、协议..."
               allowClear
+              className="flex-1"
             />
             <Select
-              className="w-48 shrink-0"
+              className="w-40 shrink-0"
               value={sourceFilter}
               onChange={setSourceFilter}
               options={[
@@ -273,10 +422,23 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
                 ...sourceOptions.map((o) => ({ value: o.name, label: `${o.name} (${o.count})` })),
               ]}
             />
+            <Select
+              className="w-36 shrink-0"
+              value={sortBy}
+              onChange={setSortBy}
+              suffixIcon={<ArrowUpDown className="w-3 h-3 opacity-55" />}
+              options={[
+                { value: 'latency-asc', label: '延迟从低到高' },
+                { value: 'name-asc', label: '名称 A → Z' },
+                { value: 'name-desc', label: '名称 Z → A' },
+                { value: 'protocol', label: '按协议排序' },
+                { value: 'source', label: '按来源排序' },
+              ]}
+            />
           </div>
 
           <div
-            className="max-h-48 overflow-y-auto divide-y rounded-[6px] border"
+            className="max-h-60 overflow-y-auto divide-y rounded-[6px] border"
             style={{ borderColor: token.colorBorder, backgroundColor: token.colorBgContainer }}
           >
             {candidates.map((p) => {
@@ -285,7 +447,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
                 <div
                   key={p.id}
                   onClick={() => toggleMember(p.id)}
-                  className="flex items-center justify-between px-3 py-2 cursor-pointer transition-colors"
+                  className="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-colors"
                   style={{
                     backgroundColor: checked ? `${token.colorPrimary}12` : 'transparent',
                     borderColor: token.colorBorderSecondary,
@@ -295,24 +457,26 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
                     <Checkbox checked={checked} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate">{p.name}</span>
+                        <span className="truncate font-medium">{p.name}</span>
                         <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
                           {p.protocol}
                         </Tag>
                       </div>
-                      <div className="text-[10px] opacity-60 font-mono truncate">
+                      <div className="text-[11px] opacity-55 font-mono truncate">
                         {p.source} · {p.host}:{p.port}
                       </div>
                     </div>
                   </div>
-                  <span className={`font-mono text-[11px] shrink-0 ml-2 ${latencyColorClass(p.latency)}`}>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums shrink-0 ${latencyColorClass(p.latency)}`}
+                  >
                     {p.latency > 0 ? `${p.latency} ms` : p.latency < 0 ? '超时' : '—'}
                   </span>
                 </div>
               );
             })}
             {candidates.length === 0 && (
-              <div className="py-6 text-center text-xs opacity-50">未找到匹配的节点</div>
+              <div className="py-8 text-center text-xs opacity-50">未找到匹配的节点</div>
             )}
           </div>
         </div>

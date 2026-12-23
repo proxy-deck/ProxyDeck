@@ -29,6 +29,7 @@ export interface ProxyNode {
   source: string;
   subscriptionId?: string;
   latency: number;
+  lastTestedAt?: number;
   status: string;
   remark?: string;
   extra?: ProxyExtra;
@@ -61,6 +62,10 @@ export interface ProxyGroup {
   strategy: 'round-robin' | 'least-conn' | 'lowest-latency' | 'random' | string;
   members: string[];
   remark?: string;
+  probeIntervalSec?: number;
+  probeMethod?: 'http' | 'tcp' | string;
+  probeUrl?: string;
+  toleranceMs?: number;
 }
 
 export interface RoutingRule {
@@ -178,6 +183,8 @@ export interface AppSettings {
   tunName: string;
   tunMtu: number;
   logRetention: number;
+  latencyTestUrl: string;
+  latencyTestUrls: string[];
 }
 
 export interface RuntimeInfo {

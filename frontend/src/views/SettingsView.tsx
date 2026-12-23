@@ -35,6 +35,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [dnsDraft, setDnsDraft] = useState<DNSConfig>(dnsConfig);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(settings);
   const [newDohUrl, setNewDohUrl] = useState('');
+  const [newTestUrl, setNewTestUrl] = useState('');
 
   useEffect(() => {
     setDnsDraft(dnsConfig);
@@ -405,6 +406,103 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 { value: 5000, label: '5000 条' },
               ]}
             />
+          </div>
+          <div className="sm:col-span-3">
+            <div className="mb-1.5 opacity-75">
+              测速 / 健康检测 URL 列表 <span className="opacity-60">（新建代理组时可从中下拉选择）</span>
+            </div>
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <Input
+                  value={newTestUrl}
+                  onChange={(e) => setNewTestUrl(e.target.value)}
+                  onPressEnter={() => {
+                    const url = newTestUrl.trim();
+                    if (!url) return;
+                    const cur = settingsDraft.latencyTestUrls || [];
+                    if (!cur.includes(url)) {
+                      patchSettings({
+                        latencyTestUrls: [...cur, url],
+                        latencyTestUrl: settingsDraft.latencyTestUrl || url,
+                      });
+                    }
+                    setNewTestUrl('');
+                  }}
+                  placeholder="http://cp.cloudflare.com/generate_204"
+                  className="font-mono flex-1"
+                />
+                <Button
+                  onClick={() => {
+                    const url = newTestUrl.trim();
+                    if (!url) return;
+                    const cur = settingsDraft.latencyTestUrls || [];
+                    if (!cur.includes(url)) {
+                      patchSettings({
+                        latencyTestUrls: [...cur, url],
+                        latencyTestUrl: settingsDraft.latencyTestUrl || url,
+                      });
+                    }
+                    setNewTestUrl('');
+                  }}
+                >
+                  添加
+                </Button>
+              </div>
+              <div
+                className="rounded-[6px] border divide-y"
+                style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillAlter }}
+              >
+                {(settingsDraft.latencyTestUrls && settingsDraft.latencyTestUrls.length > 0
+                  ? settingsDraft.latencyTestUrls
+                  : ['http://cp.cloudflare.com/generate_204']
+                ).map((url) => {
+                  const isDefault = (settingsDraft.latencyTestUrl || '') === url;
+                  const list = settingsDraft.latencyTestUrls || [url];
+                  return (
+                    <div
+                      key={url}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5"
+                      style={{ borderColor: token.colorBorderSecondary }}
+                    >
+                      <span className="font-mono text-xs truncate" title={url}>
+                        {url}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isDefault ? (
+                          <Tag color="blue" style={{ margin: 0 }}>
+                            默认
+                          </Tag>
+                        ) : (
+                          <Button
+                            type="link"
+                            size="small"
+                            style={{ padding: 0, height: 'auto' }}
+                            onClick={() => patchSettings({ latencyTestUrl: url })}
+                          >
+                            设为默认
+                          </Button>
+                        )}
+                        <Button
+                          type="text"
+                          danger
+                          size="small"
+                          disabled={list.length <= 1}
+                          onClick={() => {
+                            const next = list.filter((u) => u !== url);
+                            patchSettings({
+                              latencyTestUrls: next,
+                              latencyTestUrl: isDefault ? next[0] || '' : settingsDraft.latencyTestUrl,
+                            });
+                          }}
+                        >
+                          删除
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
         <div className="flex justify-end mt-4">

@@ -37,6 +37,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   tunName: 'utun',
   tunMtu: 9000,
   logRetention: 1000,
+  latencyTestUrl: 'http://cp.cloudflare.com/generate_204',
+  latencyTestUrls: [
+    'http://cp.cloudflare.com/generate_204',
+    'http://www.gstatic.com/generate_204',
+    'http://connect.rom.miui.com/generate_204',
+  ],
 };
 
 const DEFAULT_DNS: DNSConfig = {
@@ -172,9 +178,12 @@ const ProxyDeckShell: React.FC<{
   useEffect(() => {
     if (!isWailsRuntime()) return;
     const unsub = api.subscribeProxyLatency((res) => {
+      const testedAt = res.lastTestedAt && res.lastTestedAt > 0 ? res.lastTestedAt : Math.floor(Date.now() / 1000);
       setProxies((prev) =>
         prev.map((p) =>
-          p.id === res.id ? { ...p, latency: res.latency, status: res.status } : p
+          p.id === res.id
+            ? { ...p, latency: res.latency, status: res.status, lastTestedAt: testedAt }
+            : p
         )
       );
     });
@@ -370,6 +379,12 @@ const ProxyDeckShell: React.FC<{
             proxies={proxies}
             subscriptions={subscriptions}
             proxyGroups={proxyGroups}
+            defaultTestUrl={settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204'}
+            testUrls={
+              settings.latencyTestUrls && settings.latencyTestUrls.length > 0
+                ? settings.latencyTestUrls
+                : [settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204']
+            }
             onSaveProxy={handleSaveProxy}
             onDeleteProxy={async (id, name) => {
               if (isWailsRuntime()) {
