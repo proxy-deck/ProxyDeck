@@ -288,6 +288,7 @@ export interface AppSettings {
   autoStart: boolean;
   autoStartTun: boolean;
   startMinimized: boolean;
+  showTaskbarSpeed: boolean;
   closeAction: 'tray' | 'quit' | string;
   tunName: string;
   tunMtu: number;

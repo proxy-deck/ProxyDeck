@@ -30,8 +30,9 @@ type AppService struct {
 	tracker *tracker.Tracker
 	helper  *daemon.Client
 	app     *application.App
-	window  *application.WebviewWindow
-	lastErr string
+	window        *application.WebviewWindow
+	taskbarWidget *sys.TaskbarWidget
+	lastErr       string
 }
 
 func NewAppService(store *config.Store, tunEng *tun.Engine, dnsEng *dns.Engine, trk *tracker.Tracker, helper *daemon.Client) *AppService {
@@ -50,6 +51,13 @@ func (s *AppService) AttachWails(app *application.App, win *application.WebviewW
 	defer s.mu.Unlock()
 	s.app = app
 	s.window = win
+}
+
+// SetTaskbarWidget attaches the Windows taskbar speed indicator so settings changes apply immediately.
+func (s *AppService) SetTaskbarWidget(w *sys.TaskbarWidget) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskbarWidget = w
 }
 
 func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
@@ -184,6 +192,13 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	slog.Info("settings saved", "tun_name", settings.TunName, "tun_mtu", settings.TunMTU, "auto_start", settings.AutoStart, "auto_start_tun", settings.AutoStartTun, "log_retention", settings.LogRetention)
 	s.dns.SetLogRetention(settings.LogRetention)
 	s.tracker.SetLogRetention(settings.LogRetention)
+	s.mu.Lock()
+	tw := s.taskbarWidget
+	s.mu.Unlock()
+	if tw != nil {
+		tw.SetPrimaryColor(settings.PrimaryColor)
+		tw.SetVisible(settings.ShowTaskbarSpeed)
+	}
 	s.SyncHelperConfig()
 	return settings, nil
 }

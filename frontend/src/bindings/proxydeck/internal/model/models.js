@@ -45,6 +45,7 @@
  * @property {boolean} autoStart
  * @property {boolean} autoStartTun
  * @property {boolean} startMinimized
+ * @property {boolean} showTaskbarSpeed
  * @property {string} closeAction - tray | quit
  * @property {string} tunName
  * @property {number} tunMtu

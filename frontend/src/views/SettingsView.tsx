@@ -348,6 +348,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Divider style={{ margin: '8px 0' }} />
           <div className="flex items-center justify-between gap-3">
             <div>
+              <div className="font-medium">任务栏显示实时网速</div>
+              <div className="opacity-60 mt-0.5">在 Windows 任务栏系统托盘左侧显示上下行速率</div>
+            </div>
+            <Switch
+              checked={settingsDraft.showTaskbarSpeed ?? true}
+              onChange={(v) => patchSettings({ showTaskbarSpeed: v })}
+            />
+          </div>
+          <Divider style={{ margin: '8px 0' }} />
+          <div className="flex items-center justify-between gap-3">
+            <div>
               <div className="font-medium">点击关闭按钮时</div>
               <div className="opacity-60 mt-0.5">控制无边框窗口关闭按钮的默认行为</div>
             </div>

@@ -18,6 +18,7 @@ const (
 	settingAutoStart             = "auto_start"
 	settingAutoStartTun          = "auto_start_tun"
 	settingStartMinimized        = "start_minimized"
+	settingShowTaskbarSpeed      = "show_taskbar_speed"
 	settingCloseAction           = "close_action"
 	settingTunName               = "tun_name"
 	settingTunMTU                = "tun_mtu"
@@ -280,6 +281,7 @@ func saveSettingsTx(tx *sql.Tx, cfg model.Config) error {
 		{settingAutoStart, strconv.FormatBool(cfg.Settings.AutoStart)},
 		{settingAutoStartTun, strconv.FormatBool(cfg.Settings.AutoStartTun)},
 		{settingStartMinimized, strconv.FormatBool(cfg.Settings.StartMinimized)},
+		{settingShowTaskbarSpeed, strconv.FormatBool(cfg.Settings.ShowTaskbarSpeed)},
 		{settingCloseAction, cfg.Settings.CloseAction},
 		{settingTunName, cfg.Settings.TunName},
 		{settingTunMTU, strconv.Itoa(cfg.Settings.TunMTU)},
@@ -585,6 +587,11 @@ func (d *DB) loadSettingsLocked(cfg *model.Config) error {
 	cfg.Settings.AutoStart, _ = strconv.ParseBool(kv[settingAutoStart])
 	cfg.Settings.AutoStartTun, _ = strconv.ParseBool(kv[settingAutoStartTun])
 	cfg.Settings.StartMinimized, _ = strconv.ParseBool(kv[settingStartMinimized])
+	if raw, ok := kv[settingShowTaskbarSpeed]; ok && raw != "" {
+		cfg.Settings.ShowTaskbarSpeed, _ = strconv.ParseBool(raw)
+	} else {
+		cfg.Settings.ShowTaskbarSpeed = true
+	}
 	cfg.Settings.CloseAction = kv[settingCloseAction]
 	cfg.Settings.TunName = kv[settingTunName]
 	cfg.Settings.TunMTU, _ = strconv.Atoi(kv[settingTunMTU])

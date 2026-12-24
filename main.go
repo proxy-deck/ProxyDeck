@@ -40,13 +40,14 @@ func main() {
 	slog.Info("ProxyDeck starting")
 
 	var (
-		mainWin  *application.WebviewWindow
-		db       *storage.DB
-		registry *proxy.Registry
-		subMgr   *subscription.Manager
-		proxySvc *service.ProxyService
-		appSvc   *service.AppService
-		trk      *tracker.Tracker
+		mainWin       *application.WebviewWindow
+		db            *storage.DB
+		registry      *proxy.Registry
+		subMgr        *subscription.Manager
+		proxySvc      *service.ProxyService
+		appSvc        *service.AppService
+		trk           *tracker.Tracker
+		taskbarWidget *sys.TaskbarWidget
 	)
 
 	// Acquire single-instance lock before opening SQLite, starting background
@@ -73,6 +74,9 @@ func main() {
 		},
 		OnShutdown: func() {
 			slog.Info("ProxyDeck shutting down")
+			if taskbarWidget != nil {
+				taskbarWidget.Stop()
+			}
 			if trk != nil {
 				trk.Stop()
 			}
@@ -210,6 +214,16 @@ func main() {
 		appSvc.StopTUNOnExit()
 	})
 
+	// Taskbar traffic speed indicator (Windows taskbar next to system tray).
+	taskbarWidget = sys.NewTaskbarWidget(func() {
+		win.Show()
+		win.Focus()
+	})
+	taskbarWidget.SetPrimaryColor(cfg.Settings.PrimaryColor)
+	taskbarWidget.SetVisible(cfg.Settings.ShowTaskbarSpeed)
+	taskbarWidget.Start()
+	appSvc.SetTaskbarWidget(taskbarWidget)
+
 	// System tray menu.
 	tray := app.SystemTray.New()
 	tray.SetIcon(appIcon)
@@ -221,6 +235,14 @@ func main() {
 	})
 	menu.Add("开启 / 停止 TUN").OnClick(func(_ *application.Context) {
 		_, _ = appSvc.ToggleTUN(!tunEng.IsRunning())
+	})
+	menu.Add("显示 / 隐藏任务栏网速").OnClick(func(_ *application.Context) {
+		next := !taskbarWidget.IsVisible()
+		taskbarWidget.SetVisible(next)
+		_ = store.Update(func(c *model.Config) error {
+			c.Settings.ShowTaskbarSpeed = next
+			return nil
+		})
 	})
 	menu.AddSeparator()
 	menu.Add("退出 ProxyDeck").OnClick(func(_ *application.Context) {
@@ -238,11 +260,13 @@ func main() {
 			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 			if hSnap, err := helperClient.GetTelemetry(ctx); err == nil {
 				cancel()
+				taskbarWidget.Update(hSnap.UpRate, hSnap.DownRate)
 				app.Event.Emit("telemetry:snapshot", hSnap)
 				return
 			}
 			cancel()
 		}
+		taskbarWidget.Update(snap.UpRate, snap.DownRate)
 		app.Event.Emit("telemetry:snapshot", snap)
 	})
 
@@ -251,6 +275,7 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
+		taskbarWidget.Stop()
 		trk.Stop()
 		subMgr.Stop()
 		proxySvc.StopGroupProber()

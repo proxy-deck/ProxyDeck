@@ -17,6 +17,9 @@ import * as application$0 from "../../../github.com/wailsapp/wails/v3/pkg/applic
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as sys$0 from "../sys/models.js";
 
 /**
  * AttachWails connects the Wails v3 App and main window references after initialization.
@@ -63,6 +66,15 @@ export function Quit() {
  */
 export function SaveSettings(settings) {
     return $Call.ByID(1613920572, settings);
+}
+
+/**
+ * SetTaskbarWidget attaches the Windows taskbar speed indicator so settings changes apply immediately.
+ * @param {sys$0.TaskbarWidget | null} w
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetTaskbarWidget(w) {
+    return $Call.ByID(2190564538, w);
 }
 
 /**

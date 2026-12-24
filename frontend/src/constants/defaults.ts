@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoStart: false,
   autoStartTun: false,
   startMinimized: false,
+  showTaskbarSpeed: true,
   closeAction: 'tray',
   tunName: 'utun',
   tunMtu: 9000,

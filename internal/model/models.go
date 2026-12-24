@@ -409,6 +409,7 @@ type AppSettings struct {
 	AutoStart             bool     `json:"autoStart"`
 	AutoStartTun          bool     `json:"autoStartTun"`
 	StartMinimized        bool     `json:"startMinimized"`
+	ShowTaskbarSpeed      bool     `json:"showTaskbarSpeed"`
 	CloseAction           string   `json:"closeAction"` // tray | quit
 	TunName               string   `json:"tunName"`
 	TunMTU                int      `json:"tunMtu"`
