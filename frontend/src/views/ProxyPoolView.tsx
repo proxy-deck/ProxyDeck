@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { App, Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   AlertCircle,
@@ -99,6 +99,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   onDeleteGroup,
 }) => {
   const { token } = theme.useToken();
+  const { modal } = App.useApp();
   const [subTab, setSubTab] = useState<'nodes' | 'subs' | 'groups'>('nodes');
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
@@ -571,19 +572,28 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
               >
                 编辑
               </Button>
-              <Popconfirm
-                title={`确认删除节点「${p.name}」？`}
-                onConfirm={() => onDeleteProxy(p.id, p.name)}
-              >
-                <Button type="text" danger size="small" icon={<Trash2 className="w-3.5 h-3.5" />} />
-              </Popconfirm>
+              <Button
+                type="text"
+                danger
+                size="small"
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  modal.confirm({
+                    title: `确认删除节点「${p.name}」？`,
+                    okText: '删除',
+                    okButtonProps: { danger: true },
+                    cancelText: '取消',
+                    onOk: () => onDeleteProxy(p.id, p.name),
+                  });
+                }}
+              />
             </div>
           );
         },
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [completedTestIds, isTesting, onDeleteProxy, testJob, token.colorText, token.colorTextSecondary]
+    [completedTestIds, isTesting, modal, onDeleteProxy, testJob, token.colorText, token.colorTextSecondary]
   );
 
   const estimateNodeRowHeight = useCallback(

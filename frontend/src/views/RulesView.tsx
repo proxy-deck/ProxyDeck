@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Empty, Input, Modal, Popconfirm, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { App, Button, Card, Empty, Input, Modal, Select, Switch, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   ArrowDown,
@@ -19,6 +19,7 @@ import type { ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription 
 import { isCatchAllRule, latencyColorClass } from '../utils/format';
 import { TargetPickerModal } from '../components/TargetPickerModal';
 import { VirtualDataTable } from '../components/VirtualDataTable';
+import { RuleModal, setLastRuleTarget } from './RuleModal';
 
 const getRuleName = (rule: RoutingRule): string => {
   const explicit = (rule.name || '').trim();
@@ -31,16 +32,6 @@ const getRuleName = (rule: RoutingRule): string => {
   return '未命名规则';
 };
 
-const parseRuleList = (text: string): string[] =>
-  Array.from(
-    new Set(
-      text
-        .split(/[\n,，;；]+/)
-        .map((item) => item.trim())
-        .filter(Boolean)
-    )
-  );
-
 interface RulesViewProps {
   rules: RoutingRule[];
   proxies: ProxyNode[];
@@ -49,8 +40,8 @@ interface RulesViewProps {
   activeConnCountByRule: Record<string, number>;
   resolveTargetLabel: (id: string) => string;
   resolveTargetColor: (id: string) => string;
-  presetRuleDraft: Partial<RoutingRule> | null;
-  onClearPresetDraft: () => void;
+  highlightedRuleId?: string | null;
+  onClearHighlightedRule?: () => void;
   onSaveRule: (rule: RoutingRule) => Promise<void>;
   onDeleteRule: (id: string) => Promise<void>;
   onReorderRules: (orderedIds: string[]) => Promise<void>;
@@ -68,8 +59,8 @@ export const RulesView: React.FC<RulesViewProps> = ({
   activeConnCountByRule,
   resolveTargetLabel,
   resolveTargetColor,
-  presetRuleDraft,
-  onClearPresetDraft,
+  highlightedRuleId = null,
+  onClearHighlightedRule,
   onSaveRule,
   onDeleteRule,
   onReorderRules,
@@ -79,6 +70,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
   onJumpConnections,
 }) => {
   const { token } = theme.useToken();
+  const { modal } = App.useApp();
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
   const [simOpen, setSimOpen] = useState(false);
@@ -89,31 +81,18 @@ export const RulesView: React.FC<RulesViewProps> = ({
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!highlightedRuleId || !onClearHighlightedRule) return;
+    const timer = window.setTimeout(() => {
+      onClearHighlightedRule();
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedRuleId, onClearHighlightedRule]);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<RoutingRule | null>(null);
-  const [formName, setFormName] = useState('');
-  const [formProcessesText, setFormProcessesText] = useState('');
-  const [formDestsText, setFormDestsText] = useState('*');
-  const [formTarget, setFormTarget] = useState('DIRECT');
-  const [formNote, setFormNote] = useState('');
-  const [saving, setSaving] = useState(false);
   const [targetPickerOpen, setTargetPickerOpen] = useState(false);
-  const [targetPickerMode, setTargetPickerMode] = useState<'form' | 'table'>('form');
   const [targetPickerRuleId, setTargetPickerRuleId] = useState<string | null>(null);
-
-  // Open modal when redirected from Connections or Logs with a preset draft.
-  useEffect(() => {
-    if (presetRuleDraft) {
-      setEditing(null);
-      setFormName(presetRuleDraft.name || '');
-      setFormProcessesText((presetRuleDraft.processes || []).join('\n'));
-      setFormDestsText((presetRuleDraft.dests?.length ? presetRuleDraft.dests : ['*']).join('\n'));
-      setFormTarget(presetRuleDraft.target || proxies[0]?.id || 'DIRECT');
-      setFormNote(presetRuleDraft.note || '');
-      setModalOpen(true);
-      onClearPresetDraft();
-    }
-  }, [presetRuleDraft, proxies, onClearPresetDraft]);
 
   useEffect(() => {
     if (!simOpen) return;
@@ -154,30 +133,21 @@ export const RulesView: React.FC<RulesViewProps> = ({
   const canDrag = search.trim() === '' && modeFilter === 'ALL';
 
   const openTableTargetPicker = (rule: RoutingRule) => {
-    setTargetPickerMode('table');
     setTargetPickerRuleId(rule.id);
     setTargetPickerOpen(true);
   };
 
-  const openFormTargetPicker = () => {
-    setTargetPickerMode('form');
-    setTargetPickerRuleId(null);
-    setTargetPickerOpen(true);
-  };
-
   const handleTargetPickerSelect = (value: string) => {
-    if (targetPickerMode === 'table' && targetPickerRuleId) {
+    if (targetPickerRuleId) {
+      setLastRuleTarget(value);
       void onUpdateTarget(targetPickerRuleId, value);
-    } else {
-      setFormTarget(value);
     }
     setTargetPickerOpen(false);
   };
 
-  const pickerCurrentValue =
-    targetPickerMode === 'table' && targetPickerRuleId
-      ? rules.find((r) => r.id === targetPickerRuleId)?.target || 'DIRECT'
-      : formTarget;
+  const pickerCurrentValue = targetPickerRuleId
+    ? rules.find((r) => r.id === targetPickerRuleId)?.target || 'DIRECT'
+    : 'DIRECT';
 
   const moveRule = async (idx: number, dir: number) => {
     const targetIdx = idx + dir;
@@ -206,43 +176,17 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   const openNew = () => {
     setEditing(null);
-    setFormName('');
-    setFormProcessesText('');
-    setFormDestsText('*');
-    setFormTarget(proxies[0]?.id || 'DIRECT');
-    setFormNote('');
     setModalOpen(true);
   };
 
   const openEdit = (r: RoutingRule) => {
     setEditing(r);
-    setFormName(r.name || '');
-    setFormProcessesText((r.processes || []).join('\n'));
-    setFormDestsText((r.dests?.length ? r.dests : ['*']).join('\n'));
-    setFormTarget(r.target);
-    setFormNote(r.note || '');
     setModalOpen(true);
   };
 
-  const handleSaveModal = async () => {
-    setSaving(true);
-    try {
-      const processes = parseRuleList(formProcessesText);
-      const dests = parseRuleList(formDestsText);
-      await onSaveRule({
-        id: editing?.id || '',
-        name: formName.trim(),
-        processes,
-        dests: dests.length ? dests : ['*'],
-        target: formTarget,
-        enabled: editing ? editing.enabled : true,
-        hits: editing?.hits || 0,
-        note: formNote.trim(),
-      });
-      setModalOpen(false);
-    } finally {
-      setSaving(false);
-    }
+  const handleSaveModal = async (rule: RoutingRule) => {
+    await onSaveRule(rule);
+    setModalOpen(false);
   };
 
   const tableColumns = useMemo<ColumnDef<RoutingRule, unknown>[]>(
@@ -460,13 +404,24 @@ export const RulesView: React.FC<RulesViewProps> = ({
               <Switch size="small" checked={rule.enabled} onChange={(c) => onToggleRule(rule.id, c)} />
               <div className="inline-flex items-center gap-0.5">
                 <Button type="text" size="small" icon={<Edit3 className="w-3.5 h-3.5" />} onClick={() => openEdit(rule)} />
-                <Popconfirm
-                  title="确认删除此分流规则？"
+                <Button
+                  type="text"
+                  danger
+                  size="small"
                   disabled={isCatchAll}
-                  onConfirm={() => onDeleteRule(rule.id)}
-                >
-                  <Button type="text" danger size="small" disabled={isCatchAll} icon={<Trash2 className="w-3.5 h-3.5" />} />
-                </Popconfirm>
+                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                  onClick={() => {
+                    if (isCatchAll) return;
+                    modal.confirm({
+                      title: '确认删除此分流规则？',
+                      content: getRuleName(rule),
+                      okText: '删除',
+                      okButtonProps: { danger: true },
+                      cancelText: '取消',
+                      onOk: () => onDeleteRule(rule.id),
+                    });
+                  }}
+                />
               </div>
             </div>
           );
@@ -477,6 +432,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
     [
       activeConnCountByRule,
       canDrag,
+      modal,
       onDeleteRule,
       onJumpConnections,
       onToggleRule,
@@ -492,6 +448,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
   const getRuleRowProps = useCallback(
     (rule: RoutingRule): React.HTMLAttributes<HTMLDivElement> => {
       const isCatchAll = isCatchAllRule(rule);
+      const isHighlighted = Boolean(highlightedRuleId && rule.id === highlightedRuleId);
       const isSimHit = simOpen && simResult?.rule?.id === rule.id;
       const isDragging = dragId === rule.id;
       const isDragOver = dragOverId === rule.id && !isCatchAll;
@@ -506,17 +463,21 @@ export const RulesView: React.FC<RulesViewProps> = ({
         },
         style: {
           borderTop: isDragOver ? `2px solid ${token.colorPrimary}` : undefined,
-          backgroundColor: isSimHit
+          boxShadow: isHighlighted ? `inset 3px 0 0 ${token.colorPrimary}` : undefined,
+          backgroundColor: isHighlighted
+            ? `${token.colorPrimary}22`
+            : isSimHit
             ? `${token.colorPrimary}16`
             : isCatchAll
             ? token.colorFillQuaternary
             : undefined,
+          transition: 'background-color 0.6s ease, box-shadow 0.6s ease',
           opacity: isDragging ? 0.45 : rule.enabled ? 1 : 0.6,
         },
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dragId, dragOverId, simOpen, simResult, token.colorFillQuaternary, token.colorPrimary]
+    [dragId, dragOverId, highlightedRuleId, simOpen, simResult, token.colorFillQuaternary, token.colorPrimary]
   );
 
   return (
@@ -706,92 +667,24 @@ export const RulesView: React.FC<RulesViewProps> = ({
             estimateRowHeight={(rule) => (rule.note ? 56 : 48)}
             flexColumnId="dests"
             stickyRightColumnId="enabled"
+            scrollToKey={highlightedRuleId}
             getRowProps={getRuleRowProps}
             emptyContent={<Empty description="没有匹配的分流规则" />}
           />
         </div>
       </Card>
 
-      <Modal
+      <RuleModal
         open={modalOpen}
-        title={editing ? '编辑分流规则' : '新建分流规则'}
-        okText="保存规则"
-        cancelText="取消"
-        confirmLoading={saving}
+        editing={editing}
+        proxies={proxies}
+        proxyGroups={proxyGroups}
+        subscriptions={subscriptions}
+        resolveTargetLabel={resolveTargetLabel}
+        resolveTargetColor={resolveTargetColor}
         onCancel={() => setModalOpen(false)}
-        onOk={handleSaveModal}
-        destroyOnHidden
-      >
-        <div className="space-y-4 mt-3 text-xs">
-          <div>
-            <div className="mb-1 opacity-75">
-              规则名称 <span className="opacity-60">（用于连接日志和详情展示，留空将自动生成）</span>
-            </div>
-            <Input
-              value={formName}
-              onChange={(e) => setFormName(e.target.value)}
-              placeholder="例如：Claude 走香港 / 公司内网直连"
-              maxLength={60}
-            />
-          </div>
-          <div>
-            <div className="mb-1 opacity-75">
-              进程名{' '}
-              <span className="opacity-60">（每行一个，也可用逗号/分号分隔；留空不限，支持 *）</span>
-            </div>
-            <Input.TextArea
-              autoSize={{ minRows: 2, maxRows: 6 }}
-              value={formProcessesText}
-              onChange={(e) => setFormProcessesText(e.target.value)}
-              placeholder={'每行一个，例如：\nchrome.exe\nmsedge*.exe\nClaude Helper'}
-              className="font-mono"
-            />
-          </div>
-          <div>
-            <div className="mb-1 opacity-75">
-              访问目标{' '}
-              <span className="opacity-60">（每行一个，也可用逗号/分号分隔；域名 / IP / CIDR，留空视为 *）</span>
-            </div>
-            <Input.TextArea
-              autoSize={{ minRows: 2, maxRows: 6 }}
-              value={formDestsText}
-              onChange={(e) => setFormDestsText(e.target.value)}
-              placeholder={'每行一个，例如：\n*.xxx.com\n*.cn\n192.168.0.0/16'}
-              className="font-mono"
-            />
-          </div>
-          <div>
-            <div className="mb-1 opacity-75">代理方式 *</div>
-            <button
-              type="button"
-              onClick={openFormTargetPicker}
-              title="点击选择代理方式"
-              className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-              style={{
-                borderColor: token.colorBorder,
-                backgroundColor: token.colorBgContainer,
-                color: token.colorText,
-                height: 36,
-              }}
-            >
-              <Tag
-                color={resolveTargetColor(formTarget)}
-                style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-              >
-                {resolveTargetLabel(formTarget)}
-              </Tag>
-              <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                <Edit3 className="w-3 h-3" />
-                点击选择
-              </span>
-            </button>
-          </div>
-          <div>
-            <div className="mb-1 opacity-75">备注说明</div>
-            <Input value={formNote} onChange={(e) => setFormNote(e.target.value)} placeholder="可选备注" />
-          </div>
-        </div>
-      </Modal>
+        onSave={handleSaveModal}
+      />
 
       <TargetPickerModal
         open={targetPickerOpen}

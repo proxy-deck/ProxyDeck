@@ -5,6 +5,7 @@ import { api, isWailsRuntime } from './api/client';
 import { TitleBar } from './components/TitleBar';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RulesView } from './views/RulesView';
+import { RuleModal } from './views/RuleModal';
 import { ConnectionsView } from './views/ConnectionsView';
 import { DnsView } from './views/DnsView';
 import { SettingsView } from './views/SettingsView';
@@ -111,6 +112,7 @@ const ProxyDeckShell: React.FC<{
   const [trafficHistory, setTrafficHistory] = useState<TrafficPoint[]>([]);
   const [livePaused, setLivePaused] = useState(false);
   const [presetRuleDraft, setPresetRuleDraft] = useState<Partial<RoutingRule> | null>(null);
+  const [highlightedRuleId, setHighlightedRuleId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!isWailsRuntime()) return;
@@ -561,8 +563,8 @@ const ProxyDeckShell: React.FC<{
             activeConnCountByRule={activeConnCountByRule}
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
-            presetRuleDraft={presetRuleDraft}
-            onClearPresetDraft={() => setPresetRuleDraft(null)}
+            highlightedRuleId={highlightedRuleId}
+            onClearHighlightedRule={() => setHighlightedRuleId(null)}
             onSaveRule={async (rule) => {
               if (isWailsRuntime()) {
                 setRules(await api.rule.save(rule));
@@ -653,7 +655,6 @@ const ProxyDeckShell: React.FC<{
                 target: conn.target,
                 note: `来自活跃连接快速创建 (${conn.process})`,
               });
-              setActiveNav('rules');
             }}
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
@@ -676,10 +677,8 @@ const ProxyDeckShell: React.FC<{
                     : `${log.process} 放行`,
                 processes: [log.process],
                 dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
-                target: proxies[0]?.id || 'DIRECT',
                 note: mode === 'DOMAIN' ? `放行 ${log.process} 访问 ${log.domain}` : `来自连接日志一键放行`,
               });
-              setActiveNav('rules');
             }}
           />
         )}
@@ -801,6 +800,29 @@ const ProxyDeckShell: React.FC<{
         )}
         </div>
       </main>
+
+      <RuleModal
+        open={presetRuleDraft !== null}
+        initialDraft={presetRuleDraft}
+        proxies={proxies}
+        proxyGroups={proxyGroups}
+        subscriptions={subscriptions}
+        resolveTargetLabel={resolveTargetLabel}
+        resolveTargetColor={resolveTargetColor}
+        onCancel={() => setPresetRuleDraft(null)}
+        onSave={async (rule) => {
+          if (isWailsRuntime()) {
+            const prevIds = new Set(rules.map((r) => r.id));
+            const nextRules = await api.rule.save(rule);
+            setRules(nextRules);
+            const added = nextRules.find((r) => !prevIds.has(r.id));
+            setHighlightedRuleId(added?.id || null);
+          }
+          message.success('规则已保存并实时热加载');
+          setPresetRuleDraft(null);
+          setActiveNav('rules');
+        }}
+      />
     </div>
   );
 };

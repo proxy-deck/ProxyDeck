@@ -68,6 +68,8 @@ export interface VirtualDataTableProps<T> {
   flexColumnId?: string;
   stickyRightColumnId?: string;
   headerHeight?: number;
+  /** Optional row key to scroll into view when set. */
+  scrollToKey?: string | null;
   /** Optional key to trigger a clean scroll-to-top or refresh when needed */
   className?: string;
 }
@@ -91,6 +93,7 @@ export function VirtualDataTable<T>({
   flexColumnId,
   stickyRightColumnId,
   headerHeight = 44,
+  scrollToKey,
   className = '',
 }: VirtualDataTableProps<T>) {
   const { token } = theme.useToken();
@@ -302,6 +305,22 @@ export function VirtualDataTable<T>({
     rangeExtractor,
   });
 
+  const lastScrolledKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!scrollToKey) {
+      lastScrolledKeyRef.current = null;
+      return;
+    }
+    if (lastScrolledKeyRef.current === scrollToKey) return;
+    const keyFn = getRowKeyRef.current;
+    const idx = displayData.findIndex((item) => keyFn(item) === scrollToKey);
+    if (idx !== -1) {
+      lastScrolledKeyRef.current = scrollToKey;
+      rowVirtualizer.scrollToIndex(idx, { align: 'center', behavior: 'smooth' });
+    }
+  }, [scrollToKey, displayData, rowVirtualizer]);
+
   // Update body class while resizing columns
   const resizingInfo = table.getState().columnSizingInfo;
   useEffect(() => {
@@ -324,7 +343,7 @@ export function VirtualDataTable<T>({
 
   const getCellStyle = useCallback(
     (colId: string, size: number, isHeader = false): React.CSSProperties => {
-      const isFlex = flexColumnId === colId && columnSizing[colId] === undefined;
+      const isFlex = flexColumnId === colId;
       const isStickyRight = stickyRightColumnId === colId;
       const base: React.CSSProperties = isFlex
         ? { flex: '1 1 0%', minWidth: size }
@@ -340,7 +359,7 @@ export function VirtualDataTable<T>({
       }
       return base;
     },
-    [columnSizing, flexColumnId, stickyRightColumnId, token.colorBgContainer, token.colorFillAlter]
+    [flexColumnId, stickyRightColumnId, token.colorBgContainer, token.colorFillAlter]
   );
 
   const sortById = useMemo(() => {

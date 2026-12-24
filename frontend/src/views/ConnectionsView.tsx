@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, theme } from 'antd';
+import { App, Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
@@ -134,6 +134,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   onQuickAddLogRule,
 }) => {
   const { token } = theme.useToken();
+  const { modal } = App.useApp();
   const [subTab, setSubTab] = useState<'active' | 'logs'>('active');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ActiveConnection | null>(null);
@@ -390,16 +391,30 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               <Tooltip title="断开此连接">
                 <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConn(c.id)} />
               </Tooltip>
-              <Popconfirm title={`结束进程 ${c.process} (PID ${c.pid})？`} onConfirm={() => onKillProcess(c)}>
-                <Button type="text" danger size="small" icon={<Power className="w-4 h-4" />} />
-              </Popconfirm>
+              <Tooltip title="结束进程">
+                <Button
+                  type="text"
+                  danger
+                  size="small"
+                  icon={<Power className="w-4 h-4" />}
+                  onClick={() => {
+                    modal.confirm({
+                      title: `结束进程 ${c.process} (PID ${c.pid})？`,
+                      okText: '结束进程',
+                      okButtonProps: { danger: true },
+                      cancelText: '取消',
+                      onOk: () => onKillProcess(c),
+                    });
+                  }}
+                />
+              </Tooltip>
             </div>
           );
         },
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dnsMode, onCloseConn, onKillProcess, primaryColor, resolveTargetColor, resolveTargetLabel]
+    [dnsMode, modal, onCloseConn, onKillProcess, primaryColor, resolveTargetColor, resolveTargetLabel]
   );
 
   const getConnRowStyle = useCallback(
