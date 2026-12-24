@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Empty, Input, Modal, Popconfirm, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import type { ColumnDef } from '@tanstack/react-table';
 import {
   ArrowDown,
   ArrowUp,
@@ -16,11 +17,8 @@ import {
 } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
 import { isCatchAllRule, latencyColorClass } from '../utils/format';
-import { sortRows, useTableSort } from '../utils/sort';
-import { SortHeader } from '../components/SortHeader';
 import { TargetPickerModal } from '../components/TargetPickerModal';
-
-type RuleSortKey = 'priority' | 'name' | 'processes' | 'dests' | 'target' | 'hits' | 'enabled';
+import { VirtualDataTable } from '../components/VirtualDataTable';
 
 const getRuleName = (rule: RoutingRule): string => {
   const explicit = (rule.name || '').trim();
@@ -90,7 +88,6 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-  const { sort: ruleSort, onSort: onRuleSort } = useTableSort<RuleSortKey>('priority', 'asc');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<RoutingRule | null>(null);
@@ -154,45 +151,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
     });
   }, [rules, modeFilter, search, proxyGroups, resolveTargetLabel]);
 
-  const rulePriority = useMemo(() => {
-    const map = new Map<string, number>();
-    rules.forEach((r, idx) => map.set(r.id, idx));
-    return map;
-  }, [rules]);
-
-  const sortedRules = useMemo(
-    () =>
-      sortRows<RoutingRule, RuleSortKey>(
-        filteredRules,
-        ruleSort,
-        (r, key) => {
-          switch (key) {
-            case 'priority':
-              return rulePriority.get(r.id) ?? 0;
-            case 'name':
-              return getRuleName(r);
-            case 'processes':
-              return r.processes.join(',');
-            case 'dests':
-              return `${r.dests.join(',')} ${r.note || ''}`;
-            case 'target':
-              return resolveTargetLabel(r.target);
-            case 'hits':
-              return r.hits || 0;
-            case 'enabled':
-              return r.enabled ? 1 : 0;
-          }
-        },
-        (a, b) => (rulePriority.get(a.id) ?? 0) - (rulePriority.get(b.id) ?? 0)
-      ),
-    [filteredRules, ruleSort, rulePriority, resolveTargetLabel]
-  );
-
-  const canDrag =
-    search.trim() === '' &&
-    modeFilter === 'ALL' &&
-    ruleSort.key === 'priority' &&
-    ruleSort.dir === 'asc';
+  const canDrag = search.trim() === '' && modeFilter === 'ALL';
 
   const openTableTargetPicker = (rule: RoutingRule) => {
     setTargetPickerMode('table');
@@ -286,6 +245,280 @@ export const RulesView: React.FC<RulesViewProps> = ({
     }
   };
 
+  const tableColumns = useMemo<ColumnDef<RoutingRule, unknown>[]>(
+    () => [
+      {
+        id: 'priority',
+        header: '优先级',
+        size: 120,
+        minSize: 108,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const rule = row.original;
+          const realIdx = rules.findIndex((r) => r.id === rule.id);
+          const isCatchAll = isCatchAllRule(rule);
+          const isNextCatchAll = realIdx >= 0 && realIdx + 1 < rules.length && isCatchAllRule(rules[realIdx + 1]);
+          return (
+            <div className="flex items-center gap-1 whitespace-nowrap">
+              {isCatchAll ? (
+                <Tooltip title="默认兜底规则固定在最底部">
+                  <span className="w-4 h-4 inline-flex items-center justify-center opacity-40">
+                    <Lock className="w-3 h-3" />
+                  </span>
+                </Tooltip>
+              ) : (
+                <span
+                  draggable={canDrag}
+                  title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选后可拖拽'}
+                  onDragStart={(e) => {
+                    if (!canDrag) {
+                      e.preventDefault();
+                      return;
+                    }
+                    setDragId(rule.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', rule.id);
+                  }}
+                  onDragEnd={() => {
+                    setDragId(null);
+                    setDragOverId(null);
+                  }}
+                  className={`w-4 h-4 inline-flex items-center justify-center ${
+                    canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
+                  }`}
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </span>
+              )}
+              <span className="w-6 text-xs font-mono opacity-60 tabular-nums">#{realIdx + 1}</span>
+              <button
+                type="button"
+                disabled={isCatchAll || realIdx === 0}
+                onClick={() => moveRule(realIdx, -1)}
+                title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}
+                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
+                onClick={() => moveRule(realIdx, 1)}
+                title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}
+                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'name',
+        header: '规则名称',
+        size: 130,
+        minSize: 80,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const rule = row.original;
+          return (
+            <div className="text-xs font-medium truncate w-full" title={getRuleName(rule)}>
+              {getRuleName(rule)}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'processes',
+        header: '进程名',
+        size: 160,
+        minSize: 80,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const rule = row.original;
+          return rule.processes?.length > 0 ? (
+            <div className="font-mono text-xs truncate select-text w-full" title={rule.processes.join('\n')}>
+              {rule.processes.join(', ')}
+            </div>
+          ) : (
+            <span className="text-xs opacity-40">不限进程</span>
+          );
+        },
+      },
+      {
+        id: 'dests',
+        header: '访问目标',
+        size: 220,
+        minSize: 120,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const rule = row.original;
+          const isSimHit = simOpen && simResult?.rule?.id === rule.id;
+          return (
+            <div className="min-w-0 w-full">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div
+                  className="font-mono text-xs truncate flex-1 min-w-0 select-text"
+                  title={(rule.dests?.length ? rule.dests : ['*']).join('\n')}
+                >
+                  {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
+                </div>
+                {isSimHit && (
+                  <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
+                    模拟命中
+                  </Tag>
+                )}
+              </div>
+              {rule.note && (
+                <div
+                  className="text-[11px] mt-0.5 truncate"
+                  style={{ color: token.colorTextSecondary }}
+                  title={rule.note}
+                >
+                  {rule.note}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'target',
+        header: '代理方式',
+        size: 150,
+        minSize: 90,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const rule = row.original;
+          return (
+            <button
+              type="button"
+              onClick={() => openTableTargetPicker(rule)}
+              title="点击选择代理方式"
+              className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
+            >
+              <Tag
+                color={resolveTargetColor(rule.target)}
+                style={{
+                  margin: 0,
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                }}
+              >
+                {resolveTargetLabel(rule.target)}
+              </Tag>
+              <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
+            </button>
+          );
+        },
+      },
+      {
+        id: 'hits',
+        header: '命中 / 活跃',
+        size: 100,
+        minSize: 80,
+        enableSorting: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const rule = row.original;
+          const activeCnt = activeConnCountByRule[rule.id] || 0;
+          return (
+            <div className="tabular-nums text-right">
+              <div className="font-mono text-xs">{(rule.hits || 0).toLocaleString()}</div>
+              {activeCnt > 0 ? (
+                <button
+                  type="button"
+                  onClick={onJumpConnections}
+                  className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#389e0d] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#52c41a]" />
+                  {activeCnt} 活跃
+                </button>
+              ) : (
+                <div className="mt-0.5 text-[11px] font-mono opacity-40">0 活跃</div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'enabled',
+        header: '启用 / 操作',
+        size: 132,
+        minSize: 112,
+        enableSorting: false,
+        enableResizing: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const rule = row.original;
+          const isCatchAll = isCatchAllRule(rule);
+          return (
+            <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+              <Switch size="small" checked={rule.enabled} onChange={(c) => onToggleRule(rule.id, c)} />
+              <div className="inline-flex items-center gap-0.5">
+                <Button type="text" size="small" icon={<Edit3 className="w-3.5 h-3.5" />} onClick={() => openEdit(rule)} />
+                <Popconfirm
+                  title="确认删除此分流规则？"
+                  disabled={isCatchAll}
+                  onConfirm={() => onDeleteRule(rule.id)}
+                >
+                  <Button type="text" danger size="small" disabled={isCatchAll} icon={<Trash2 className="w-3.5 h-3.5" />} />
+                </Popconfirm>
+              </div>
+            </div>
+          );
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      activeConnCountByRule,
+      canDrag,
+      onDeleteRule,
+      onJumpConnections,
+      onToggleRule,
+      resolveTargetColor,
+      resolveTargetLabel,
+      rules,
+      simOpen,
+      simResult,
+      token.colorTextSecondary,
+    ]
+  );
+
+  const getRuleRowProps = useCallback(
+    (rule: RoutingRule): React.HTMLAttributes<HTMLDivElement> => {
+      const isCatchAll = isCatchAllRule(rule);
+      const isSimHit = simOpen && simResult?.rule?.id === rule.id;
+      const isDragging = dragId === rule.id;
+      const isDragOver = dragOverId === rule.id && !isCatchAll;
+      return {
+        onDragOver: (e) => {
+          if (!dragId || isCatchAll || dragId === rule.id) return;
+          e.preventDefault();
+          if (dragOverId !== rule.id) setDragOverId(rule.id);
+        },
+        onDrop: () => {
+          void handleDrop(rule);
+        },
+        style: {
+          borderTop: isDragOver ? `2px solid ${token.colorPrimary}` : undefined,
+          backgroundColor: isSimHit
+            ? `${token.colorPrimary}16`
+            : isCatchAll
+            ? token.colorFillQuaternary
+            : undefined,
+          opacity: isDragging ? 0.45 : rule.enabled ? 1 : 0.6,
+        },
+      };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dragId, dragOverId, simOpen, simResult, token.colorFillQuaternary, token.colorPrimary]
+  );
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -316,58 +549,114 @@ export const RulesView: React.FC<RulesViewProps> = ({
         </div>
       </div>
 
-      {simOpen && (
-        <div
-          className="rounded-[8px] border px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0"
-          style={{
-            backgroundColor: token.colorFillAlter,
-            borderColor: token.colorBorder,
-          }}
-        >
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
-            <div className="flex items-center gap-2 flex-1">
-              <span className="text-xs opacity-70 shrink-0">进程</span>
-              <Input
-                size="small"
-                value={testProc}
-                onChange={(e) => setTestProc(e.target.value)}
-                placeholder="chrome.exe"
-                className="font-mono"
+      {simOpen && (() => {
+        const targetAccent = (color: string) => {
+          switch (color) {
+            case 'green': return token.colorSuccess;
+            case 'red': return token.colorError;
+            case 'cyan': return '#13c2c2';
+            case 'purple': return '#9254de';
+            case 'geekblue': return '#597ef7';
+            default: return token.colorPrimary;
+          }
+        };
+        const matchedAccent = simResult?.matched && simResult.rule
+          ? targetAccent(resolveTargetColor(simResult.rule.target))
+          : token.colorTextTertiary;
+        return (
+          <div
+            className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0 rounded-[8px] px-3 py-2 border"
+            style={{
+              backgroundColor: token.colorBgElevated,
+              borderColor: token.colorBorderSecondary,
+              boxShadow: token.boxShadowTertiary,
+            }}
+          >
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 sm:gap-0 flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 flex-1 min-w-0 px-1">
+                <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
+                  进程
+                </span>
+                <Input
+                  variant="borderless"
+                  size="small"
+                  value={testProc}
+                  onChange={(e) => setTestProc(e.target.value)}
+                  placeholder="chrome.exe"
+                  allowClear
+                  className="font-mono text-xs flex-1"
+                  style={{ paddingLeft: 2, paddingRight: 2 }}
+                />
+              </div>
+              <div
+                className="hidden sm:block w-px h-3.5 mx-2 shrink-0"
+                style={{ backgroundColor: token.colorBorderSecondary }}
               />
+              <div className="flex items-center gap-1.5 flex-1 min-w-0 px-1">
+                <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
+                  域名
+                </span>
+                <Input
+                  variant="borderless"
+                  size="small"
+                  value={testDomain}
+                  onChange={(e) => setTestDomain(e.target.value)}
+                  placeholder="example.com"
+                  allowClear
+                  className="font-mono text-xs flex-1"
+                  style={{ paddingLeft: 2, paddingRight: 2 }}
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-2 flex-1">
-              <span className="text-xs opacity-70 shrink-0">域名</span>
-              <Input
+
+            <div
+              className="hidden lg:block w-px h-3.5 shrink-0"
+              style={{ backgroundColor: token.colorBorderSecondary }}
+            />
+
+            <div className="flex items-center gap-2 text-xs shrink-0 min-w-0 pl-1 lg:pl-0">
+              {simResult?.matched && simResult.rule ? (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="tabular-nums shrink-0" style={{ color: token.colorTextSecondary }}>
+                    命中{' '}
+                    <span className="font-mono font-medium" style={{ color: token.colorPrimary }}>
+                      #{simResult.index}
+                    </span>
+                  </span>
+                  <span
+                    className="font-medium truncate max-w-[140px]"
+                    style={{ color: token.colorText }}
+                    title={`${getRuleName(simResult.rule)} (${simResult.rule.processes.length > 0 ? simResult.rule.processes.join(', ') : '不限进程'} · ${simResult.rule.dests.join(', ')})`}
+                  >
+                    {getRuleName(simResult.rule)}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
+                  <span
+                    className="inline-flex items-center gap-1.5 font-medium shrink-0"
+                    style={{ color: matchedAccent }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: matchedAccent }}
+                    />
+                    {resolveTargetLabel(simResult.rule.target)}
+                  </span>
+                </div>
+              ) : (
+                <span style={{ color: token.colorTextTertiary }}>未命中启用规则</span>
+              )}
+              <Button
+                type="text"
                 size="small"
-                value={testDomain}
-                onChange={(e) => setTestDomain(e.target.value)}
-                placeholder="example.com"
-                className="font-mono"
+                icon={<X className="w-3.5 h-3.5" />}
+                onClick={() => setSimOpen(false)}
+                title="关闭命中测试"
+                style={{ color: token.colorTextTertiary }}
               />
             </div>
           </div>
-          <div className="flex items-center gap-2 text-xs shrink-0 flex-wrap">
-            {simResult?.matched && simResult.rule ? (
-              <>
-                <span className="opacity-65">命中 #{simResult.index}：</span>
-                <Tag color="purple" style={{ margin: 0 }}>
-                  {simResult.rule.processes.length > 0 ? simResult.rule.processes.join(', ') : '不限进程'}
-                </Tag>
-                <Tag color="blue" style={{ margin: 0 }}>
-                  {simResult.rule.dests.join(', ')}
-                </Tag>
-                <ChevronRight className="w-3.5 h-3.5 opacity-50" />
-                <Tag color={resolveTargetColor(simResult.rule.target)} style={{ margin: 0 }}>
-                  {resolveTargetLabel(simResult.rule.target)}
-                </Tag>
-              </>
-            ) : (
-              <Tag style={{ margin: 0 }}>未命中启用规则</Tag>
-            )}
-            <Button type="text" size="small" icon={<X className="w-3.5 h-3.5" />} onClick={() => setSimOpen(false)} />
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       <Card
         className="flex-1 min-h-0 flex flex-col"
@@ -412,231 +701,18 @@ export const RulesView: React.FC<RulesViewProps> = ({
           },
         }}
       >
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-          <table className="w-full table-fixed text-left border-collapse text-[13px]">
-            <colgroup>
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '11.5%' }} />
-              <col style={{ width: '15%' }} />
-              <col style={{ width: '23.5%' }} />
-              <col style={{ width: '16.5%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '5.5%' }} />
-              <col style={{ width: '9%' }} />
-            </colgroup>
-            <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
-              <tr
-                className="border-b text-xs font-medium"
-                style={{
-                  backgroundColor: token.colorFillAlter,
-                  borderColor: token.colorBorderSecondary,
-                  color: token.colorText,
-                }}
-              >
-                <SortHeader column="priority" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">优先级</SortHeader>
-                <SortHeader column="name" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">规则名称</SortHeader>
-                <SortHeader column="processes" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">进程名</SortHeader>
-                <SortHeader column="dests" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">访问目标</SortHeader>
-                <SortHeader column="target" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3">代理方式</SortHeader>
-                <SortHeader column="hits" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3 text-right">命中 / 活跃</SortHeader>
-                <SortHeader column="enabled" sort={ruleSort} onSort={onRuleSort} className="py-3 px-3 text-center">启用</SortHeader>
-                <th className="py-3 px-3 text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedRules.map((rule) => {
-                const realIdx = rules.findIndex((r) => r.id === rule.id);
-                const isCatchAll = isCatchAllRule(rule);
-                const isNextCatchAll = realIdx + 1 < rules.length && isCatchAllRule(rules[realIdx + 1]);
-                const isSimHit = simOpen && simResult?.rule?.id === rule.id;
-                const isDragging = dragId === rule.id;
-                const isDragOver = dragOverId === rule.id && !isCatchAll;
-                const activeCnt = activeConnCountByRule[rule.id] || 0;
-
-                return (
-                  <tr
-                    key={rule.id}
-                    onDragOver={(e) => {
-                      if (!dragId || isCatchAll || dragId === rule.id) return;
-                      e.preventDefault();
-                      if (dragOverId !== rule.id) setDragOverId(rule.id);
-                    }}
-                    onDrop={() => handleDrop(rule)}
-                    style={{
-                      borderColor: token.colorBorderSecondary,
-                      borderTopColor: isDragOver ? token.colorPrimary : undefined,
-                      borderTopWidth: isDragOver ? 2 : undefined,
-                      backgroundColor: isSimHit
-                        ? `${token.colorPrimary}16`
-                        : isCatchAll
-                        ? token.colorFillQuaternary
-                        : 'transparent',
-                      opacity: isDragging ? 0.45 : rule.enabled ? 1 : 0.55,
-                    }}
-                    className="border-b transition-colors h-[56px]"
-                  >
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-1 whitespace-nowrap">
-                        {isCatchAll ? (
-                          <Tooltip title="默认兜底规则固定在最底部">
-                            <span className="w-4 h-4 inline-flex items-center justify-center opacity-40">
-                              <Lock className="w-3 h-3" />
-                            </span>
-                          </Tooltip>
-                        ) : (
-                          <span
-                            draggable={canDrag}
-                            title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选并恢复优先级排序后可拖拽'}
-                            onDragStart={(e) => {
-                              if (!canDrag) {
-                                e.preventDefault();
-                                return;
-                              }
-                              setDragId(rule.id);
-                              e.dataTransfer.effectAllowed = 'move';
-                              e.dataTransfer.setData('text/plain', rule.id);
-                            }}
-                            onDragEnd={() => {
-                              setDragId(null);
-                              setDragOverId(null);
-                            }}
-                            className={`w-4 h-4 inline-flex items-center justify-center ${
-                              canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
-                            }`}
-                          >
-                            <GripVertical className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                        <span className="w-6 text-xs font-mono opacity-60 tabular-nums">#{realIdx + 1}</span>
-                        <button
-                          type="button"
-                          disabled={isCatchAll || realIdx === 0}
-                          onClick={() => moveRule(realIdx, -1)}
-                          title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}
-                          className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
-                          onClick={() => moveRule(realIdx, 1)}
-                          title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}
-                          className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 align-middle">
-                      <div
-                        className="text-xs font-medium truncate w-full"
-                        title={getRuleName(rule)}
-                      >
-                        {getRuleName(rule)}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 align-middle">
-                      {rule.processes?.length > 0 ? (
-                        <div
-                          className="font-mono text-xs truncate w-full select-text"
-                          title={rule.processes.join('\n')}
-                        >
-                          {rule.processes.join(', ')}
-                        </div>
-                      ) : (
-                        <span className="text-xs opacity-40">不限进程</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 align-middle">
-                      <div className="flex items-center gap-1.5 min-w-0 w-full">
-                        <div
-                          className="font-mono text-xs truncate flex-1 min-w-0 select-text"
-                          title={(rule.dests?.length ? rule.dests : ['*']).join('\n')}
-                        >
-                          {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
-                        </div>
-                        {isSimHit && (
-                          <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
-                            模拟命中
-                          </Tag>
-                        )}
-                      </div>
-                      {rule.note && (
-                        <div
-                          className="text-[11px] mt-0.5 truncate w-full"
-                          style={{ color: token.colorTextSecondary }}
-                          title={rule.note}
-                        >
-                          {rule.note}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <button
-                        type="button"
-                        onClick={() => openTableTargetPicker(rule)}
-                        title="点击选择代理方式"
-                        className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
-                      >
-                        <Tag
-                          color={resolveTargetColor(rule.target)}
-                          style={{
-                            margin: 0,
-                            maxWidth: '100%',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {resolveTargetLabel(rule.target)}
-                        </Tag>
-                        <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
-                      </button>
-                    </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">
-                      <div className="font-mono text-xs">{(rule.hits || 0).toLocaleString()}</div>
-                      {activeCnt > 0 ? (
-                        <button
-                          type="button"
-                          onClick={onJumpConnections}
-                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#389e0d] hover:underline cursor-pointer"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#52c41a]" />
-                          {activeCnt} 活跃
-                        </button>
-                      ) : (
-                        <div className="mt-0.5 text-[11px] font-mono opacity-40">0 活跃</div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <Switch size="small" checked={rule.enabled} onChange={(c) => onToggleRule(rule.id, c)} />
-                    </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <Button type="text" size="small" icon={<Edit3 className="w-3.5 h-3.5" />} onClick={() => openEdit(rule)} />
-                        <Popconfirm
-                          title="确认删除此分流规则？"
-                          disabled={isCatchAll}
-                          onConfirm={() => onDeleteRule(rule.id)}
-                        >
-                          <Button type="text" danger size="small" disabled={isCatchAll} icon={<Trash2 className="w-3.5 h-3.5" />} />
-                        </Popconfirm>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-              {filteredRules.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="py-10">
-                    <Empty description="没有匹配的分流规则" />
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <VirtualDataTable<RoutingRule>
+            tableId="rules"
+            data={filteredRules}
+            columns={tableColumns}
+            getRowKey={(rule) => rule.id}
+            estimateRowHeight={(rule) => (rule.note ? 56 : 48)}
+            flexColumnId="dests"
+            stickyRightColumnId="enabled"
+            getRowProps={getRuleRowProps}
+            emptyContent={<Empty description="没有匹配的分流规则" />}
+          />
         </div>
       </Card>
 

@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, theme } from 'antd';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import { Database, Edit3, Plus, Radio, Search, Settings, Trash2 } from 'lucide-react';
-import type { DNSCacheEntry, DNSConfig, DNSLogEntry, StaticDNSRule } from '../types';
-import { sortRows, useTableSort } from '../utils/sort';
-import { SortHeader } from '../components/SortHeader';
+import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, StaticDNSRule } from '../types';
+import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
+import { VirtualDataTable } from '../components/VirtualDataTable';
+
+const MAX_VISIBLE_DNS_LOGS = 100;
 
 type DNSLogSortKey = 'time' | 'process' | 'domain' | 'qtype' | 'mode' | 'replyIp' | 'detail' | 'latency';
 type CacheSortKey = 'domain' | 'recordType' | 'ip' | 'ttl' | 'source';
@@ -12,6 +15,9 @@ type StaticSortKey = 'domain' | 'ip' | 'remark' | 'enabled';
 interface DnsViewProps {
   dnsConfig: DNSConfig;
   dnsLogs: DNSLogEntry[];
+  dnsLogTotal: number;
+  dnsLogAllTotal: number;
+  onLogQueryChange: (q: DNSLogQuery) => void;
   dnsCache: DNSCacheEntry[];
   staticDns: StaticDNSRule[];
   excludedDomains: string[];
@@ -31,6 +37,9 @@ interface DnsViewProps {
 export const DnsView: React.FC<DnsViewProps> = ({
   dnsConfig,
   dnsLogs,
+  dnsLogTotal,
+  dnsLogAllTotal,
+  onLogQueryChange,
   dnsCache,
   staticDns,
   excludedDomains,
@@ -65,24 +74,16 @@ export const DnsView: React.FC<DnsViewProps> = ({
   const [staticIp, setStaticIp] = useState('');
   const [staticRemark, setStaticRemark] = useState('');
 
-  const filteredLogs = useMemo(() => {
-    const q = logSearch.trim().toLowerCase();
-    return dnsLogs.filter((item) => {
-      const okMode =
-        logModeFilter === 'ALL' ||
-        (logModeFilter === 'FAKE-IP' && item.mode === 'FAKE-IP') ||
-        (logModeFilter === 'DOH' && (item.mode === 'DOH_CACHE' || item.mode === 'DOH_UPSTREAM')) ||
-        (logModeFilter === 'STATIC' && item.mode === 'STATIC') ||
-        (logModeFilter === 'EXCLUDED' && item.mode === 'EXCLUDED');
-      const okQ =
-        !q ||
-        item.process.toLowerCase().includes(q) ||
-        item.domain.toLowerCase().includes(q) ||
-        item.replyIp.toLowerCase().includes(q) ||
-        item.detail.toLowerCase().includes(q);
-      return okMode && okQ;
-    });
-  }, [dnsLogs, logSearch, logModeFilter]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      onLogQueryChange({
+        search: logSearch.trim(),
+        mode: logModeFilter,
+        limit: MAX_VISIBLE_DNS_LOGS,
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [logSearch, logModeFilter, onLogQueryChange]);
 
   const filteredCache = useMemo(() => {
     const q = cacheSearch.trim().toLowerCase();
@@ -102,63 +103,362 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
   const sortedLogs = useMemo(
     () =>
-      sortRows<DNSLogEntry, DNSLogSortKey>(filteredLogs, logSort.sort, (l, key) => {
-        switch (key) {
-          case 'time':
-            return l.time;
-          case 'process':
-            return `${l.process}:${String(l.pid).padStart(8, '0')}`;
-          case 'domain':
-            return l.domain;
-          case 'qtype':
-            return l.qtype;
-          case 'mode':
-            return modeBadge(l.mode).label;
-          case 'replyIp':
-            return l.replyIp;
-          case 'detail':
-            return l.detail;
-          case 'latency':
-            return l.latencyMs;
-        }
-      }),
-    [filteredLogs, logSort.sort]
+      sortRows<DNSLogEntry, DNSLogSortKey>(
+        dnsLogs,
+        logSort.sort,
+        (l, key) => {
+          switch (key) {
+            case 'time':
+              return l.time;
+            case 'process':
+              return `${l.process}:${String(l.pid).padStart(8, '0')}`;
+            case 'domain':
+              return l.domain;
+            case 'qtype':
+              return l.qtype;
+            case 'mode':
+              return modeBadge(l.mode).label;
+            case 'replyIp':
+              return l.replyIp;
+            case 'detail':
+              return l.detail;
+            case 'latency':
+              return l.latencyMs;
+          }
+        },
+        (a, b) => enNumericCollator.compare(b.id, a.id)
+      ),
+    [dnsLogs, logSort.sort]
   );
 
   const sortedCache = useMemo(
     () =>
-      sortRows<DNSCacheEntry, CacheSortKey>(filteredCache, cacheSort.sort, (c, key) => {
-        switch (key) {
-          case 'domain':
-            return c.domain;
-          case 'recordType':
-            return c.recordType;
-          case 'ip':
-            return c.ip;
-          case 'ttl':
-            return c.ttl;
-          case 'source':
-            return c.source;
-        }
-      }),
+      sortRows<DNSCacheEntry, CacheSortKey>(
+        filteredCache,
+        cacheSort.sort,
+        (c, key) => {
+          switch (key) {
+            case 'domain':
+              return c.domain;
+            case 'recordType':
+              return c.recordType;
+            case 'ip':
+              return c.ip;
+            case 'ttl':
+              return c.ttl;
+            case 'source':
+              return c.source;
+          }
+        },
+        (a, b) =>
+          enNumericCollator.compare(a.domain, b.domain) ||
+          enNumericCollator.compare(a.id, b.id)
+      ),
     [filteredCache, cacheSort.sort]
   );
 
   const sortedStatic = useMemo(
     () =>
-      sortRows<StaticDNSRule, StaticSortKey>(staticDns, staticSort.sort, (r, key) => {
-        switch (key) {
-          case 'domain':
-            return r.domain;
-          case 'ip':
-            return r.ip;
-          case 'remark':
-            return r.remark || '';
-          case 'enabled':
-            return r.enabled ? 1 : 0;
-        }
-      }),
+      sortRows<StaticDNSRule, StaticSortKey>(
+        staticDns,
+        staticSort.sort,
+        (r, key) => {
+          switch (key) {
+            case 'domain':
+              return r.domain;
+            case 'ip':
+              return r.ip;
+            case 'remark':
+              return r.remark || '';
+            case 'enabled':
+              return r.enabled ? 1 : 0;
+          }
+        },
+        (a, b) =>
+          enNumericCollator.compare(a.domain, b.domain) ||
+          enNumericCollator.compare(a.id, b.id)
+      ),
     [staticDns, staticSort.sort]
+  );
+
+  const logSorting = useMemo<SortingState>(
+    () => [{ id: logSort.sort.key, desc: logSort.sort.dir === 'desc' }],
+    [logSort.sort.key, logSort.sort.dir]
+  );
+  const cacheSorting = useMemo<SortingState>(
+    () => [{ id: cacheSort.sort.key, desc: cacheSort.sort.dir === 'desc' }],
+    [cacheSort.sort.key, cacheSort.sort.dir]
+  );
+  const staticSorting = useMemo<SortingState>(
+    () => [{ id: staticSort.sort.key, desc: staticSort.sort.dir === 'desc' }],
+    [staticSort.sort.key, staticSort.sort.dir]
+  );
+
+  const handleLogSortChange = useCallback(
+    (colId: string) => logSort.onSort(colId as DNSLogSortKey),
+    [logSort]
+  );
+  const handleCacheSortChange = useCallback(
+    (colId: string) => cacheSort.onSort(colId as CacheSortKey),
+    [cacheSort]
+  );
+  const handleStaticSortChange = useCallback(
+    (colId: string) => staticSort.onSort(colId as StaticSortKey),
+    [staticSort]
+  );
+
+  const logColumns = useMemo<ColumnDef<DNSLogEntry, unknown>[]>(
+    () => [
+      {
+        id: 'time',
+        header: '时间',
+        size: 96,
+        minSize: 72,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{row.original.time}</span>
+        ),
+      },
+      {
+        id: 'process',
+        header: '请求进程 / PID',
+        size: 150,
+        minSize: 96,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <div className="min-w-0 w-full">
+              <div className="font-mono text-xs font-medium truncate" title={log.process}>{log.process}</div>
+              <div className="text-[11px] opacity-60 tabular-nums whitespace-nowrap">PID {log.pid}</div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'domain',
+        header: '查询域名',
+        size: 190,
+        minSize: 120,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <div className="font-mono text-xs truncate w-full" title={row.original.domain}>{row.original.domain}</div>
+        ),
+      },
+      {
+        id: 'qtype',
+        header: '类型',
+        size: 72,
+        minSize: 56,
+        enableSorting: true,
+        cell: ({ row }) => <Tag style={{ margin: 0 }}>{row.original.qtype}</Tag>,
+      },
+      {
+        id: 'mode',
+        header: '解析方式',
+        size: 120,
+        minSize: 88,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const badge = modeBadge(row.original.mode);
+          return <Tag color={badge.color} style={{ margin: 0 }}>{badge.label}</Tag>;
+        },
+      },
+      {
+        id: 'replyIp',
+        header: '返回 IP / Fake-IP',
+        size: 140,
+        minSize: 100,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <span
+              className="font-mono text-xs font-medium truncate w-full"
+              style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
+              title={log.replyIp}
+            >
+              {log.replyIp || '—'}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'detail',
+        header: '说明 / 上游',
+        size: 180,
+        minSize: 100,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <div className="text-xs opacity-70 truncate w-full" title={row.original.detail}>{row.original.detail}</div>
+        ),
+      },
+      {
+        id: 'latency',
+        header: '耗时',
+        size: 80,
+        minSize: 64,
+        enableSorting: true,
+        meta: { align: 'right' },
+        cell: ({ row }) => (
+          <span className="font-mono text-xs tabular-nums opacity-75 whitespace-nowrap">{row.original.latencyMs} ms</span>
+        ),
+      },
+    ],
+    [token.colorPrimary]
+  );
+
+  const cacheColumns = useMemo<ColumnDef<DNSCacheEntry, unknown>[]>(
+    () => [
+      {
+        id: 'domain',
+        header: '域名',
+        size: 240,
+        minSize: 140,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs truncate w-full" title={row.original.domain}>{row.original.domain}</span>
+        ),
+      },
+      {
+        id: 'recordType',
+        header: '类型',
+        size: 90,
+        minSize: 64,
+        enableSorting: true,
+        cell: ({ row }) => <Tag color="blue" style={{ margin: 0 }}>{row.original.recordType}</Tag>,
+      },
+      {
+        id: 'ip',
+        header: '缓存解析 IP',
+        size: 190,
+        minSize: 110,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs truncate w-full" style={{ color: token.colorPrimary }} title={row.original.ip}>
+            {row.original.ip}
+          </span>
+        ),
+      },
+      {
+        id: 'ttl',
+        header: '剩余 TTL',
+        size: 100,
+        minSize: 72,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs tabular-nums opacity-75 whitespace-nowrap">{row.original.ttl}s</span>
+        ),
+      },
+      {
+        id: 'source',
+        header: '来源',
+        size: 140,
+        minSize: 80,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="text-xs opacity-65 truncate w-full" title={row.original.source}>{row.original.source}</span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        size: 112,
+        minSize: 100,
+        enableSorting: false,
+        enableResizing: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Button
+                type="text"
+                size="small"
+                icon={<Edit3 className="w-3.5 h-3.5" />}
+                onClick={() => setCacheEdit({ domain: item.domain, ip: item.ip, ttl: item.ttl })}
+              >
+                编辑
+              </Button>
+              <Button
+                type="text"
+                danger
+                size="small"
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                onClick={() => onDeleteCache(item.domain)}
+              />
+            </div>
+          );
+        },
+      },
+    ],
+    [onDeleteCache, token.colorPrimary]
+  );
+
+  const staticColumns = useMemo<ColumnDef<StaticDNSRule, unknown>[]>(
+    () => [
+      {
+        id: 'domain',
+        header: '特定域名',
+        size: 220,
+        minSize: 120,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium truncate w-full" title={row.original.domain}>
+            {row.original.domain}
+          </span>
+        ),
+      },
+      {
+        id: 'ip',
+        header: '固定解析 IP',
+        size: 180,
+        minSize: 110,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-[#389e0d] truncate w-full" title={row.original.ip}>
+            {row.original.ip}
+          </span>
+        ),
+      },
+      {
+        id: 'remark',
+        header: '备注',
+        size: 200,
+        minSize: 100,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="text-xs opacity-65 truncate w-full" title={row.original.remark}>
+            {row.original.remark || '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'enabled',
+        header: '启用 / 操作',
+        size: 112,
+        minSize: 96,
+        enableSorting: true,
+        enableResizing: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+              <Switch size="small" checked={item.enabled} onChange={(c) => onToggleStatic(item.id, c)} />
+              <Button
+                type="text"
+                danger
+                size="small"
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                onClick={() => onDeleteStatic(item.id)}
+              />
+            </div>
+          );
+        },
+      },
+    ],
+    [onDeleteStatic, onToggleStatic]
   );
 
   return (
@@ -255,7 +555,13 @@ export const DnsView: React.FC<DnsViewProps> = ({
           <div className="flex items-center gap-6 shrink-0">
             {(
               [
-                { key: 'logs', label: `DNS 请求日志 (${dnsLogs.length})` },
+                {
+                  key: 'logs',
+                  label:
+                    dnsLogTotal > MAX_VISIBLE_DNS_LOGS
+                      ? `DNS 请求日志 (显示 ${sortedLogs.length} / ${dnsLogTotal})`
+                      : `DNS 请求日志 (${dnsLogAllTotal})`,
+                },
                 { key: 'cache', label: `本地 DNS 缓存 (${dnsCache.length})` },
                 { key: 'static', label: `固定 DNS 解析 (${staticDns.length})` },
                 { key: 'exclude', label: `排除域名 (${excludedDomains.length})` },
@@ -303,7 +609,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
                   { value: 'EXCLUDED', label: '排除直连' },
                 ]}
               />
-              <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsLogs.length === 0} onClick={onClearLogs}>
+              <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsLogAllTotal === 0} onClick={onClearLogs}>
                 清空日志
               </Button>
             </div>
@@ -336,206 +642,59 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
         {/* Sub-Tab 0: DNS Request Logs */}
         {subTab === 'logs' && (
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-            <table className="w-full table-fixed text-left border-collapse text-[13px]">
-              <colgroup>
-                <col style={{ width: '9%' }} />
-                <col style={{ width: '15%' }} />
-                <col style={{ width: '19%' }} />
-                <col style={{ width: '7%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '14%' }} />
-                <col style={{ width: '18%' }} />
-                <col style={{ width: '6%' }} />
-              </colgroup>
-              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
-                <tr
-                  className="border-b text-xs font-medium"
-                  style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
-                >
-                  <SortHeader column="time" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-4">时间</SortHeader>
-                  <SortHeader column="process" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">请求进程 / PID</SortHeader>
-                  <SortHeader column="domain" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">查询域名</SortHeader>
-                  <SortHeader column="qtype" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">类型</SortHeader>
-                  <SortHeader column="mode" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">解析方式</SortHeader>
-                  <SortHeader column="replyIp" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">返回 IP / Fake-IP</SortHeader>
-                  <SortHeader column="detail" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-3">说明 / 上游</SortHeader>
-                  <SortHeader column="latency" sort={logSort.sort} onSort={logSort.onSort} className="py-3 px-4 text-right">耗时</SortHeader>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedLogs.map((log) => {
-                  const badge = modeBadge(log.mode);
-                  return (
-                    <tr key={log.id} className="border-b" style={{ borderColor: token.colorBorderSecondary }}>
-                      <td className="py-2.5 px-4 font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{log.time}</td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-mono text-xs font-medium truncate" title={log.process}>{log.process}</div>
-                        <div className="text-[11px] opacity-60 tabular-nums whitespace-nowrap">PID {log.pid}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-mono text-xs truncate" title={log.domain}>{log.domain}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <Tag style={{ margin: 0 }}>{log.qtype}</Tag>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <Tag color={badge.color} style={{ margin: 0 }}>
-                          {badge.label}
-                        </Tag>
-                      </td>
-                      <td
-                        className="py-2.5 px-3 font-mono text-xs font-medium truncate"
-                        style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
-                        title={log.replyIp}
-                      >
-                        {log.replyIp || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-xs opacity-70">
-                        <div className="truncate" title={log.detail}>{log.detail}</div>
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono text-xs tabular-nums opacity-75 whitespace-nowrap">
-                        {log.latencyMs} ms
-                      </td>
-                    </tr>
-                  );
-                })}
-                {sortedLogs.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="py-10">
-                      <Empty description="暂无 DNS 请求日志" />
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <VirtualDataTable<DNSLogEntry>
+              tableId="dns-logs"
+              data={sortedLogs}
+              columns={logColumns}
+              getRowKey={(l) => l.id}
+              estimateRowHeight={() => 50}
+              sorting={logSorting}
+              onSortChange={handleLogSortChange}
+              flexColumnId="detail"
+              emptyContent={<Empty description="暂无 DNS 请求日志" />}
+              footer={
+                dnsLogTotal > MAX_VISIBLE_DNS_LOGS
+                  ? `仅显示前 ${MAX_VISIBLE_DNS_LOGS} 条（SQLite 共匹配 ${dnsLogTotal} 条），可通过搜索或筛选查询全部日志`
+                  : undefined
+              }
+            />
           </div>
         )}
 
-        {/* Sub-Tab 1: Local DNS Cache Table (local-doh mode only) */}
+        {/* Sub-Tab 1: Local DNS Cache Table */}
         {subTab === 'cache' && (
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-            <table className="w-full table-fixed text-left border-collapse text-[13px]">
-              <colgroup>
-                <col style={{ width: '28%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '22%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '16%' }} />
-                <col style={{ width: '12%' }} />
-              </colgroup>
-              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
-                <tr
-                  className="border-b text-xs font-medium"
-                  style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
-                >
-                  <SortHeader column="domain" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-4">域名</SortHeader>
-                  <SortHeader column="recordType" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">类型</SortHeader>
-                  <SortHeader column="ip" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">缓存解析 IP</SortHeader>
-                  <SortHeader column="ttl" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">剩余 TTL</SortHeader>
-                  <SortHeader column="source" sort={cacheSort.sort} onSort={cacheSort.onSort} className="py-3 px-3">来源</SortHeader>
-                  <th className="py-3 px-4 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedCache.map((item) => (
-                  <tr key={item.id} className="border-b" style={{ borderColor: token.colorBorderSecondary }}>
-                    <td className="py-2.5 px-4 font-mono text-xs truncate" title={item.domain}>{item.domain}</td>
-                    <td className="py-2.5 px-3">
-                      <Tag color="blue" style={{ margin: 0 }}>
-                        {item.recordType}
-                      </Tag>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-xs truncate" style={{ color: token.colorPrimary }} title={item.ip}>
-                      {item.ip}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-xs tabular-nums opacity-75 whitespace-nowrap">{item.ttl}s</td>
-                    <td className="py-2.5 px-3 text-xs opacity-65 truncate" title={item.source}>{item.source}</td>
-                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<Edit3 className="w-3.5 h-3.5" />}
-                          onClick={() => setCacheEdit({ domain: item.domain, ip: item.ip, ttl: item.ttl })}
-                        >
-                          编辑
-                        </Button>
-                        <Button
-                          type="text"
-                          danger
-                          size="small"
-                          icon={<Trash2 className="w-3.5 h-3.5" />}
-                          onClick={() => onDeleteCache(item.domain)}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {sortedCache.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-10">
-                      <Empty description="当前缓存为空" />
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <VirtualDataTable<DNSCacheEntry>
+              tableId="dns-cache"
+              data={sortedCache}
+              columns={cacheColumns}
+              getRowKey={(c) => c.id}
+              estimateRowHeight={() => 46}
+              sorting={cacheSorting}
+              onSortChange={handleCacheSortChange}
+              flexColumnId="domain"
+              stickyRightColumnId="actions"
+              emptyContent={<Empty description="当前缓存为空" />}
+            />
           </div>
         )}
 
         {/* Sub-Tab 2: Static DNS */}
         {subTab === 'static' && (
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-            <table className="w-full table-fixed text-left border-collapse text-[13px]">
-              <colgroup>
-                <col style={{ width: '28%' }} />
-                <col style={{ width: '22%' }} />
-                <col style={{ width: '28%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '12%' }} />
-              </colgroup>
-              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
-                <tr
-                  className="border-b text-xs font-medium"
-                  style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
-                >
-                  <SortHeader column="domain" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-4">特定域名</SortHeader>
-                  <SortHeader column="ip" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-3">固定解析 IP</SortHeader>
-                  <SortHeader column="remark" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-3">备注</SortHeader>
-                  <SortHeader column="enabled" sort={staticSort.sort} onSort={staticSort.onSort} className="py-3 px-3 text-center">启用</SortHeader>
-                  <th className="py-3 px-4 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedStatic.map((row) => (
-                  <tr key={row.id} className="border-b" style={{ borderColor: token.colorBorderSecondary }}>
-                    <td className="py-2.5 px-4 font-mono text-xs font-medium truncate" title={row.domain}>{row.domain}</td>
-                    <td className="py-2.5 px-3 font-mono text-xs text-[#389e0d] truncate" title={row.ip}>{row.ip}</td>
-                    <td className="py-2.5 px-3 text-xs opacity-65 truncate" title={row.remark}>{row.remark || '—'}</td>
-                    <td className="py-2.5 px-3 text-center">
-                      <Switch size="small" checked={row.enabled} onChange={(c) => onToggleStatic(row.id, c)} />
-                    </td>
-                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                      <Button
-                        type="text"
-                        danger
-                        size="small"
-                        icon={<Trash2 className="w-3.5 h-3.5" />}
-                        onClick={() => onDeleteStatic(row.id)}
-                      />
-                    </td>
-                  </tr>
-                ))}
-                {sortedStatic.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="py-10">
-                      <Empty description="暂无固定 DNS 解析规则" />
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <VirtualDataTable<StaticDNSRule>
+              tableId="dns-static"
+              data={sortedStatic}
+              columns={staticColumns}
+              getRowKey={(r) => r.id}
+              estimateRowHeight={() => 46}
+              sorting={staticSorting}
+              onSortChange={handleStaticSortChange}
+              flexColumnId="remark"
+              stickyRightColumnId="enabled"
+              emptyContent={<Empty description="暂无固定 DNS 解析规则" />}
+            />
           </div>
         )}
 

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Tag, Tooltip, theme } from 'antd';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -25,8 +26,8 @@ import {
 } from 'recharts';
 import type { ActiveConnection, TrafficPoint } from '../types';
 import { formatBytes, formatDuration } from '../utils/format';
-import { sortRows, useTableSort } from '../utils/sort';
-import { SortHeader } from '../components/SortHeader';
+import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
+import { VirtualDataTable } from '../components/VirtualDataTable';
 
 type ConnectionSortKey = 'process' | 'destination' | 'rule' | 'target' | 'duration' | 'traffic';
 
@@ -190,7 +191,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const hasTransient = endedGhosts.length > 0 || Object.keys(newUntil).length > 0;
   useEffect(() => {
     if (!hasTransient) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [hasTransient]);
 
@@ -269,9 +270,199 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               return c.upBytes + c.downBytes;
           }
         },
-        (a, b) => b.startTimeUnix - a.startTimeUnix
+        (a, b) => {
+          const dt = b.startTimeUnix - a.startTimeUnix;
+          if (dt !== 0) return dt;
+          return enNumericCollator.compare(b.id, a.id);
+        }
       ),
     [filtered, sort, resolveTargetLabel]
+  );
+
+  const tableSorting = useMemo<SortingState>(
+    () => [{ id: sort.key, desc: sort.dir === 'desc' }],
+    [sort.key, sort.dir]
+  );
+
+  const handleSortChange = useCallback(
+    (columnId: string) => {
+      onSort(columnId as ConnectionSortKey);
+    },
+    [onSort]
+  );
+
+  const columns = useMemo<ColumnDef<ActiveConnection, unknown>[]>(
+    () => [
+      {
+        id: 'process',
+        header: '进程 / PID',
+        size: 200,
+        minSize: 120,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="min-w-0 w-full">
+              <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
+                <Cpu className="w-3.5 h-3.5 opacity-50 shrink-0" />
+                <span className="min-w-0 flex-1 truncate" title={c.process}>
+                  {c.process}
+                </span>
+                <ProcessCopyButton text={c.process} />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    hideProcess(c.process);
+                  }}
+                  title={`隐藏进程「${c.process}」`}
+                  aria-label={`隐藏进程 ${c.process}`}
+                  className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
+                  style={{ color: 'inherit', background: 'none', border: 0 }}
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="text-[11px] opacity-60 tabular-nums">PID {c.pid}</span>
+                <Tag
+                  color={c.protocol === 'TCP' ? 'blue' : 'purple'}
+                  style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
+                >
+                  {c.protocol}
+                </Tag>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'destination',
+        header: '目标域名与解析',
+        size: 240,
+        minSize: 140,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="min-w-0 w-full">
+              <div className="font-mono text-xs truncate" title={`${c.domain}:${c.port}`}>
+                {c.domain}:{c.port}
+              </div>
+              <div className="text-[11px] opacity-60 font-mono mt-0.5 truncate" title={c.fakeIp || c.realIp}>
+                {c.fakeIp ? `Fake-IP ${c.fakeIp} → 远端解析` : dnsMode === 'local-doh' ? `DoH → ${c.realIp}` : c.realIp}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'rule',
+        header: '命中规则',
+        size: 140,
+        minSize: 80,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="font-mono text-xs opacity-75 truncate w-full" title={c.ruleLabel}>
+              {c.ruleLabel}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'target',
+        header: '出口代理',
+        size: 140,
+        minSize: 80,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <Tag
+              color={resolveTargetColor(c.target)}
+              style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              {resolveTargetLabel(c.target)}
+            </Tag>
+          );
+        },
+      },
+      {
+        id: 'duration',
+        header: '连接时长',
+        size: 96,
+        minSize: 72,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <span className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap">
+              <Clock className="w-3 h-3 opacity-60" />
+              {formatDuration(c.durationSec)}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'traffic',
+        header: '上行 / 下行流量',
+        size: 120,
+        minSize: 90,
+        enableSorting: true,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="tabular-nums text-xs whitespace-nowrap text-right">
+              <div style={{ color: primaryColor }}>↑ {formatBytes(c.upBytes)}</div>
+              <div className="text-[#389e0d]">↓ {formatBytes(c.downBytes)}</div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        size: 84,
+        minSize: 76,
+        enableSorting: false,
+        enableResizing: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const c = row.original;
+          const isEnded = endedIds.has(c.id);
+          if (isEnded) {
+            return <span className="text-[11px] opacity-50">已结束</span>;
+          }
+          return (
+            <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+              <Tooltip title="断开此连接">
+                <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConn(c.id)} />
+              </Tooltip>
+              <Popconfirm title={`结束进程 ${c.process} (PID ${c.pid})？`} onConfirm={() => onKillProcess(c)}>
+                <Button type="text" danger size="small" icon={<Power className="w-4 h-4" />} />
+              </Popconfirm>
+            </div>
+          );
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dnsMode, endedIds, onCloseConn, onKillProcess, primaryColor, resolveTargetColor, resolveTargetLabel]
+  );
+
+  const getConnRowStyle = useCallback(
+    (c: ActiveConnection): React.CSSProperties | undefined => {
+      const isEnded = endedIds.has(c.id);
+      const isNew = !isEnded && (newUntil[c.id] || 0) > now;
+      if (isEnded) return { cursor: 'default', backgroundColor: 'rgba(255,77,79,0.13)', opacity: 0.78 };
+      if (isNew) return { backgroundColor: 'rgba(82,196,26,0.14)' };
+      if (selected?.id === c.id) return { backgroundColor: `${token.colorPrimary}12` };
+      return undefined;
+    },
+    [endedIds, newUntil, now, selected?.id, token.colorPrimary]
   );
 
   return (
@@ -448,146 +639,23 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           },
         }}
       >
-        <div className="flex-1 min-h-0 overflow-auto">
-          <table className="w-full table-fixed text-left border-collapse text-[13px]">
-            <colgroup>
-              <col style={{ width: '21%' }} />
-              <col style={{ width: '27.5%' }} />
-              <col style={{ width: '12.5%' }} />
-              <col style={{ width: '13.5%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '8.5%' }} />
-              <col style={{ width: '8%' }} />
-            </colgroup>
-            <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
-              <tr
-                className="border-b text-xs font-medium"
-                style={{
-                  backgroundColor: token.colorFillAlter,
-                  borderColor: token.colorBorderSecondary,
-                  color: token.colorText,
-                }}
-              >
-                <SortHeader column="process" sort={sort} onSort={onSort} className="py-3 px-4">进程 / PID</SortHeader>
-                <SortHeader column="destination" sort={sort} onSort={onSort} className="py-3 px-3">目标域名与解析</SortHeader>
-                <SortHeader column="rule" sort={sort} onSort={onSort} className="py-3 px-3">命中规则</SortHeader>
-                <SortHeader column="target" sort={sort} onSort={onSort} className="py-3 px-3">出口代理</SortHeader>
-                <SortHeader column="duration" sort={sort} onSort={onSort} className="py-3 px-3">连接时长</SortHeader>
-                <SortHeader column="traffic" sort={sort} onSort={onSort} className="py-3 px-3 text-right">上行 / 下行流量</SortHeader>
-                <th className="py-3 px-4 w-24 text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((c) => {
-                const isEnded = endedIds.has(c.id);
-                const isNew = !isEnded && (newUntil[c.id] || 0) > now;
-                return (
-                <tr
-                  key={c.id}
-                  onClick={() => {
-                    if (!isEnded) setSelected(c);
-                  }}
-                  className={`border-b transition-colors group ${isEnded ? 'cursor-default' : 'cursor-pointer'}`}
-                  style={{
-                    borderColor: token.colorBorderSecondary,
-                    backgroundColor: isEnded
-                      ? 'rgba(255,77,79,0.13)'
-                      : isNew
-                      ? 'rgba(82,196,26,0.14)'
-                      : selected?.id === c.id
-                      ? `${token.colorPrimary}12`
-                      : 'transparent',
-                    opacity: isEnded ? 0.78 : 1,
-                  }}
-                >
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
-                      <Cpu className="w-3.5 h-3.5 opacity-50 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate" title={c.process}>
-                        {c.process}
-                      </span>
-                      <ProcessCopyButton text={c.process} />
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          hideProcess(c.process);
-                        }}
-                        title={`隐藏进程「${c.process}」`}
-                        aria-label={`隐藏进程 ${c.process}`}
-                        className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
-                        style={{ color: 'inherit', background: 'none', border: 0 }}
-                      >
-                        <EyeOff className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="text-[11px] opacity-60 tabular-nums">PID {c.pid}</span>
-                      <Tag
-                        color={c.protocol === 'TCP' ? 'blue' : 'purple'}
-                        style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
-                      >
-                        {c.protocol}
-                      </Tag>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="font-mono text-xs truncate" title={`${c.domain}:${c.port}`}>
-                      {c.domain}:{c.port}
-                    </div>
-                    <div className="text-[11px] opacity-60 font-mono mt-0.5 truncate" title={c.fakeIp || c.realIp}>
-                      {c.fakeIp ? `Fake-IP ${c.fakeIp} → 远端解析` : dnsMode === 'local-doh' ? `DoH → ${c.realIp}` : c.realIp}
-                    </div>
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="font-mono text-xs opacity-75 truncate" title={c.ruleLabel}>
-                      {c.ruleLabel}
-                    </div>
-                  </td>
-                  <td className="py-3 px-3">
-                    <Tag
-                      color={resolveTargetColor(c.target)}
-                      style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {resolveTargetLabel(c.target)}
-                    </Tag>
-                  </td>
-                  <td className="py-3 px-3 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3 opacity-60" />
-                      {formatDuration(c.durationSec)}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 text-right tabular-nums text-xs whitespace-nowrap">
-                    <div style={{ color: primaryColor }}>↑ {formatBytes(c.upBytes)}</div>
-                    <div className="text-[#389e0d]">↓ {formatBytes(c.downBytes)}</div>
-                  </td>
-                  <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                    {isEnded ? (
-                      <span className="text-[11px] opacity-50">已结束</span>
-                    ) : (
-                      <div className="inline-flex items-center gap-1">
-                        <Tooltip title="断开此连接">
-                          <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConn(c.id)} />
-                        </Tooltip>
-                        <Popconfirm title={`结束进程 ${c.process} (PID ${c.pid})？`} onConfirm={() => onKillProcess(c)}>
-                          <Button type="text" danger size="small" icon={<Power className="w-4 h-4" />} />
-                        </Popconfirm>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-                );
-              })}
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-10">
-                    <Empty description="当前没有活跃连接（开启 TUN 后将自动实时采集）" />
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <VirtualDataTable<ActiveConnection>
+            tableId="connections"
+            data={sorted}
+            columns={columns}
+            getRowKey={(c) => c.id}
+            estimateRowHeight={() => 54}
+            sorting={tableSorting}
+            onSortChange={handleSortChange}
+            flexColumnId="destination"
+            stickyRightColumnId="actions"
+            onRowClick={(c) => {
+              if (!endedIds.has(c.id)) setSelected(c);
+            }}
+            getRowStyle={getConnRowStyle}
+            emptyContent={<Empty description="当前没有活跃连接（开启 TUN 后将自动实时采集）" />}
+          />
         </div>
       </Card>
 

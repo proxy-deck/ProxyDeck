@@ -13,9 +13,11 @@ import type {
   ActiveConnection,
   AppSettings,
   ConnectionLog,
+  ConnectionLogQuery,
   DNSCacheEntry,
   DNSConfig,
   DNSLogEntry,
+  DNSLogQuery,
   NavKey,
   ProxyGroup,
   ProxyNode,
@@ -36,13 +38,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   closeAction: 'tray',
   tunName: 'utun',
   tunMtu: 9000,
-  logRetention: 1000,
+  logRetention: 10000,
   latencyTestUrl: 'http://cp.cloudflare.com/generate_204',
   latencyTestUrls: [
     'http://cp.cloudflare.com/generate_204',
     'http://www.gstatic.com/generate_204',
     'http://connect.rom.miui.com/generate_204',
   ],
+  latencyTestTimeoutSec: 5,
 };
 
 const DEFAULT_DNS: DNSConfig = {
@@ -86,8 +89,12 @@ const ProxyDeckShell: React.FC<{
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [connections, setConnections] = useState<ActiveConnection[]>([]);
   const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
+  const [connLogMeta, setConnLogMeta] = useState({ total: 0, allTotal: 0, blockedCount: 0 });
+  const [connLogQuery, setConnLogQuery] = useState<ConnectionLogQuery>({ limit: 100 });
   const [dnsConfig, setDnsConfig] = useState<DNSConfig>(DEFAULT_DNS);
   const [dnsLogs, setDnsLogs] = useState<DNSLogEntry[]>([]);
+  const [dnsLogMeta, setDnsLogMeta] = useState({ total: 0, allTotal: 0 });
+  const [dnsLogQuery, setDnsLogQuery] = useState<DNSLogQuery>({ limit: 100 });
   const [dnsCache, setDnsCache] = useState<DNSCacheEntry[]>([]);
   const [staticDns, setStaticDns] = useState<StaticDNSRule[]>([]);
   const [excludedDomains, setExcludedDomains] = useState<string[]>([
@@ -122,8 +129,8 @@ const ProxyDeckShell: React.FC<{
           api.dns.listExcluded(),
           api.conn.getHistory('1m'),
           api.conn.listActive(),
-          api.conn.listLogs(),
-          api.dns.listLogs(),
+          api.conn.queryLogs({ limit: 100 }),
+          api.dns.queryLogs({ limit: 100 }),
           api.dns.listCache(),
         ]);
       setRuntimeInfo(rt);
@@ -137,8 +144,10 @@ const ProxyDeckShell: React.FC<{
       setExcludedDomains(excl);
       setTrafficHistory(hist);
       setConnections(conns);
-      setConnLogs(cLogs);
-      setDnsLogs(dLogs);
+      setConnLogs(cLogs.items);
+      setConnLogMeta({ total: cLogs.total, allTotal: cLogs.allTotal, blockedCount: cLogs.blockedCount });
+      setDnsLogs(dLogs.items);
+      setDnsLogMeta({ total: dLogs.total, allTotal: dLogs.allTotal });
       setDnsCache(dCache);
     } catch (err) {
       message.error(`初始化数据失败：${String(err)}`);
@@ -153,7 +162,9 @@ const ProxyDeckShell: React.FC<{
   useEffect(() => {
     if (!isWailsRuntime()) return;
     const unsub = api.subscribeTelemetry((snap) => {
-      setRuntimeInfo((prev) => ({ ...prev, tunRunning: snap.tunRunning }));
+      setRuntimeInfo((prev) =>
+        prev.tunRunning === snap.tunRunning ? prev : { ...prev, tunRunning: snap.tunRunning }
+      );
       if (livePaused) return;
       setUpRate(snap.upRate || 0);
       setDownRate(snap.downRate || 0);
@@ -161,11 +172,18 @@ const ProxyDeckShell: React.FC<{
       setTotalDownBytes(snap.totalDownBytes || 0);
       setConnections(snap.connections || []);
       if (snap.ruleHits) {
-        setRules((prev) =>
-          prev.map((r) =>
-            snap.ruleHits[r.id] !== undefined ? { ...r, hits: snap.ruleHits[r.id] } : r
-          )
-        );
+        setRules((prev) => {
+          let changed = false;
+          const next = prev.map((r) => {
+            const hit = snap.ruleHits[r.id];
+            if (hit !== undefined && hit !== r.hits) {
+              changed = true;
+              return { ...r, hits: hit };
+            }
+            return r;
+          });
+          return changed ? next : prev;
+        });
       }
       if (trafficRange === '1m' && snap.latestPoint) {
         setTrafficHistory((prev) => [...prev.slice(-19), snap.latestPoint]);
@@ -182,7 +200,13 @@ const ProxyDeckShell: React.FC<{
       setProxies((prev) =>
         prev.map((p) =>
           p.id === res.id
-            ? { ...p, latency: res.latency, status: res.status, lastTestedAt: testedAt }
+            ? {
+                ...p,
+                latency: res.latency,
+                status: res.status,
+                lastTestedAt: testedAt,
+                lastError: res.latency > 0 ? '' : res.error || '',
+              }
             : p
         )
       );
@@ -190,7 +214,7 @@ const ProxyDeckShell: React.FC<{
     return unsub;
   }, []);
 
-  // Keep connection/DNS logs and the DNS fake-IP mapping table live while their pages are visible.
+  // Keep connection/DNS logs (queried from SQLite) and DNS cache live while their pages are visible.
   useEffect(() => {
     if (!isWailsRuntime()) return;
     if (activeNav !== 'logs' && activeNav !== 'dns') return;
@@ -198,16 +222,22 @@ const ProxyDeckShell: React.FC<{
     const refresh = () => {
       if (activeNav === 'logs') {
         api.conn
-          .listLogs()
-          .then((items) => {
-            if (!cancelled) setConnLogs(items);
+          .queryLogs(connLogQuery)
+          .then((page) => {
+            if (!cancelled) {
+              setConnLogs(page.items);
+              setConnLogMeta({ total: page.total, allTotal: page.allTotal, blockedCount: page.blockedCount });
+            }
           })
           .catch(() => {});
       } else {
         api.dns
-          .listLogs()
-          .then((items) => {
-            if (!cancelled) setDnsLogs(items);
+          .queryLogs(dnsLogQuery)
+          .then((page) => {
+            if (!cancelled) {
+              setDnsLogs(page.items);
+              setDnsLogMeta({ total: page.total, allTotal: page.allTotal });
+            }
           })
           .catch(() => {});
         api.dns
@@ -224,7 +254,7 @@ const ProxyDeckShell: React.FC<{
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeNav]);
+  }, [activeNav, connLogQuery, dnsLogQuery]);
 
   const effectivePlatform: 'mac' | 'win' = useMemo(() => {
     if (settings.windowPlatform === 'mac') return 'mac';
@@ -374,6 +404,12 @@ const ProxyDeckShell: React.FC<{
           activeNav === 'settings' ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'
         }`}
       >
+        <div
+          key={activeNav}
+          className={`page-transition min-w-0 ${
+            activeNav === 'settings' ? 'w-full' : 'flex-1 min-h-0 flex flex-col'
+          }`}
+        >
         {activeNav === 'proxies' && (
           <ProxyPoolView
             proxies={proxies}
@@ -401,9 +437,13 @@ const ProxyDeckShell: React.FC<{
                 message.info('浏览器预览模式不支持真实代理测速');
                 return;
               }
-              await api.proxy.testOne(id);
+              const res = await api.proxy.testOne(id);
               setProxies(await api.proxy.list());
-              message.success('单节点测速完成');
+              if (res && res.latency < 0) {
+                message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
+              } else {
+                message.success('单节点测速完成');
+              }
             }}
             onTestGroup={async (source) => {
               if (!isWailsRuntime()) return;
@@ -439,21 +479,34 @@ const ProxyDeckShell: React.FC<{
                   message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
                 }
               } catch (err) {
-                message.error(`更新订阅失败：${String(err)}`);
+                const msg = err instanceof Error ? err.message : String(err);
+                message.error(`更新「${sub.name}」失败：${msg}`);
+                throw err;
               }
             }}
             onSyncSubs={async (subs) => {
-              if (!isWailsRuntime() || subs.length === 0) return;
+              const failedMap: Record<string, string> = {};
+              if (!isWailsRuntime() || subs.length === 0) return failedMap;
               const results = await Promise.allSettled(subs.map((sub) => api.proxy.syncSub(sub.id)));
               setSubscriptions(await api.proxy.listSubs());
               setProxies(await api.proxy.list());
-              const ok = results.filter((r) => r.status === 'fulfilled').length;
-              const failed = results.length - ok;
+              const failedNames: string[] = [];
+              results.forEach((r, idx) => {
+                if (r.status === 'rejected') {
+                  const sub = subs[idx];
+                  const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
+                  failedMap[sub.id] = msg;
+                  failedNames.push(sub.name);
+                }
+              });
+              const failed = failedNames.length;
+              const ok = results.length - failed;
               if (failed > 0) {
-                message.warning(`已完成 ${ok} 个订阅更新，${failed} 个失败`);
+                message.warning(`已完成 ${ok} 个订阅更新，${failed} 个失败：${failedNames.join('、')}`);
               } else {
                 message.success(`已完成全部 ${ok} 个订阅更新`);
               }
+              return failedMap;
             }}
             onToggleSubAuto={async (sub, autoUpdate) => {
               const next = { ...sub, autoUpdate };
@@ -611,9 +664,14 @@ const ProxyDeckShell: React.FC<{
         {activeNav === 'logs' && (
           <LogsView
             logs={connLogs}
+            totalCount={connLogMeta.total}
+            allTotalCount={connLogMeta.allTotal}
+            blockedCount={connLogMeta.blockedCount}
+            onQueryChange={setConnLogQuery}
             onClearLogs={async () => {
               if (isWailsRuntime()) await api.conn.clearLogs();
               setConnLogs([]);
+              setConnLogMeta({ total: 0, allTotal: 0, blockedCount: 0 });
               message.info('已清空连接日志');
             }}
             onQuickAddRule={(log, mode) => {
@@ -636,6 +694,9 @@ const ProxyDeckShell: React.FC<{
           <DnsView
             dnsConfig={dnsConfig}
             dnsLogs={dnsLogs}
+            dnsLogTotal={dnsLogMeta.total}
+            dnsLogAllTotal={dnsLogMeta.allTotal}
+            onLogQueryChange={setDnsLogQuery}
             dnsCache={dnsCache}
             staticDns={staticDns}
             excludedDomains={excludedDomains}
@@ -652,6 +713,7 @@ const ProxyDeckShell: React.FC<{
             onClearLogs={async () => {
               if (isWailsRuntime()) await api.dns.clearLogs();
               setDnsLogs([]);
+              setDnsLogMeta({ total: 0, allTotal: 0 });
               message.info('已清空 DNS 请求日志');
             }}
             onEditCache={async (domain, ip, ttl) => {
@@ -744,6 +806,7 @@ const ProxyDeckShell: React.FC<{
             }}
           />
         )}
+        </div>
       </main>
     </div>
   );

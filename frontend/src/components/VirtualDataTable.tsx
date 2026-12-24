@@ -1,0 +1,414 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+  type ColumnDef,
+  type ColumnSizingState,
+  type SortingState,
+} from '@tanstack/react-table';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { theme } from 'antd';
+import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
+
+const STORAGE_PREFIX = 'proxydeck.virtualColWidths.';
+
+function loadColumnSizing(storageKey: string): ColumnSizingState {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const clean: ColumnSizingState = {};
+    Object.entries(parsed).forEach(([k, v]) => {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 48) {
+        clean[k] = Math.round(v);
+      }
+    });
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveColumnSizing(storageKey: string, sizing: ColumnSizingState) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(sizing));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface VirtualDataTableProps<T> {
+  tableId: string;
+  data: T[];
+  columns: ColumnDef<T, unknown>[];
+  getRowKey: (row: T) => string;
+  estimateRowHeight: (row: T) => number;
+  isGroupRow?: (row: T) => boolean;
+  renderGroupRow?: (row: T, options: { isSticky: boolean; scrollToGroupTop: () => void }) => React.ReactNode;
+  sorting?: SortingState;
+  onSortChange?: (columnId: string) => void;
+  emptyContent?: React.ReactNode;
+  footer?: React.ReactNode;
+  onRowClick?: (row: T) => void;
+  getRowStyle?: (row: T) => React.CSSProperties | undefined;
+  getRowProps?: (row: T) => React.HTMLAttributes<HTMLDivElement> | undefined;
+  overscan?: number;
+  flexColumnId?: string;
+  stickyRightColumnId?: string;
+  headerHeight?: number;
+  /** Optional key to trigger a clean scroll-to-top or refresh when needed */
+  className?: string;
+}
+
+export function VirtualDataTable<T>({
+  tableId,
+  data,
+  columns,
+  getRowKey,
+  estimateRowHeight,
+  isGroupRow,
+  renderGroupRow,
+  sorting = [],
+  onSortChange,
+  emptyContent,
+  footer,
+  onRowClick,
+  getRowStyle,
+  getRowProps,
+  overscan = 8,
+  flexColumnId,
+  stickyRightColumnId,
+  headerHeight = 44,
+  className = '',
+}: VirtualDataTableProps<T>) {
+  const { token } = theme.useToken();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const storageKey = STORAGE_PREFIX + tableId;
+
+  const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(() => loadColumnSizing(storageKey));
+
+  useEffect(() => {
+    saveColumnSizing(storageKey, columnSizing);
+  }, [storageKey, columnSizing]);
+
+  const handleColumnSizingChange = useCallback(
+    (updater: ColumnSizingState | ((old: ColumnSizingState) => ColumnSizingState)) => {
+      setColumnSizing((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+    },
+    []
+  );
+
+  const resetColumnSizing = useCallback(() => {
+    setColumnSizing({});
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [storageKey]);
+
+  const table = useReactTable({
+    data,
+    columns,
+    state: {
+      sorting,
+      columnSizing,
+    },
+    enableColumnResizing: true,
+    columnResizeMode: 'onChange',
+    manualSorting: true,
+    onColumnSizingChange: handleColumnSizingChange,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (row) => getRowKey(row),
+  });
+
+  const rows = table.getRowModel().rows;
+  const stickyGroupIndices = useMemo(() => {
+    if (!isGroupRow || !renderGroupRow) return [];
+    const list: number[] = [];
+    for (let i = 0; i < data.length; i += 1) {
+      if (isGroupRow(data[i])) list.push(i);
+    }
+    return list;
+  }, [data, isGroupRow, renderGroupRow]);
+
+  const activeStickyIndexRef = useRef<number>(-1);
+
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const defaultRange = defaultRangeExtractor(range);
+      if (stickyGroupIndices.length === 0) {
+        activeStickyIndexRef.current = -1;
+        return defaultRange;
+      }
+      let activeIdx = -1;
+      for (let i = stickyGroupIndices.length - 1; i >= 0; i -= 1) {
+        if (stickyGroupIndices[i] <= range.startIndex) {
+          activeIdx = stickyGroupIndices[i];
+          break;
+        }
+      }
+      activeStickyIndexRef.current = activeIdx;
+      if (activeIdx !== -1 && !defaultRange.includes(activeIdx)) {
+        return [activeIdx, ...defaultRange];
+      }
+      return defaultRange;
+    },
+    [stickyGroupIndices]
+  );
+
+  const rowVirtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => estimateRowHeight(data[index]),
+    overscan,
+    rangeExtractor,
+  });
+
+  // Update body class while resizing columns
+  const resizingInfo = table.getState().columnSizingInfo;
+  useEffect(() => {
+    if (resizingInfo.isResizingColumn) {
+      document.body.classList.add('is-resizing-columns');
+    } else {
+      document.body.classList.remove('is-resizing-columns');
+    }
+    return () => {
+      document.body.classList.remove('is-resizing-columns');
+    };
+  }, [resizingInfo.isResizingColumn]);
+
+  const leafColumns = table.getVisibleLeafColumns();
+  const minTotalWidth = useMemo(
+    () => leafColumns.reduce((sum, col) => sum + col.getSize(), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [leafColumns, columnSizing]
+  );
+
+  const getCellStyle = useCallback(
+    (colId: string, size: number, isHeader = false): React.CSSProperties => {
+      const isFlex = flexColumnId === colId && columnSizing[colId] === undefined;
+      const isStickyRight = stickyRightColumnId === colId;
+      const base: React.CSSProperties = isFlex
+        ? { flex: '1 1 0%', minWidth: size }
+        : { flex: `0 0 ${size}px`, width: size, minWidth: size };
+      if (isStickyRight) {
+        base.position = 'sticky';
+        base.right = 0;
+        base.zIndex = isHeader ? 25 : 5;
+        base.backgroundColor = token.colorBgContainer;
+        if (isHeader) {
+          base.backgroundImage = `linear-gradient(${token.colorFillAlter}, ${token.colorFillAlter})`;
+        }
+      }
+      return base;
+    },
+    [columnSizing, flexColumnId, stickyRightColumnId, token.colorBgContainer, token.colorFillAlter]
+  );
+
+  const sortById = useMemo(() => {
+    const map = new Map<string, 'asc' | 'desc'>();
+    sorting.forEach((s) => map.set(s.id, s.desc ? 'desc' : 'asc'));
+    return map;
+  }, [sorting]);
+
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
+
+  const headerGroups = table.getHeaderGroups();
+
+  return (
+    <div
+      ref={scrollRef}
+      className={`flex-1 min-h-0 overflow-auto relative w-full ${className}`}
+      style={{ backgroundColor: token.colorBgContainer }}
+    >
+      <div style={{ minWidth: minTotalWidth, width: '100%' }}>
+        {/* Sticky Table Header */}
+        <div
+          className="sticky top-0 z-30 flex items-stretch border-b select-none"
+          style={{
+            height: headerHeight,
+            backgroundColor: token.colorBgContainer,
+            backgroundImage: `linear-gradient(${token.colorFillAlter}, ${token.colorFillAlter})`,
+            borderColor: token.colorBorderSecondary,
+          }}
+        >
+          {headerGroups[0]?.headers.map((header, idx) => {
+            const colId = header.column.id;
+            const size = header.getSize();
+            const canSort = Boolean(header.column.columnDef.enableSorting);
+            const sortDir = sortById.get(colId);
+            const meta = header.column.columnDef.meta as { align?: 'left' | 'right' | 'center' } | undefined;
+            const align = meta?.align ?? 'left';
+            const isLast = idx === headerGroups[0].headers.length - 1;
+            const isResizing = header.column.getIsResizing();
+
+            return (
+              <div
+                key={header.id}
+                style={{
+                  ...getCellStyle(colId, size, true),
+                  color: token.colorTextHeading,
+                  borderRightColor: token.colorBorderSecondary,
+                }}
+                onClick={canSort && onSortChange ? () => onSortChange(colId) : undefined}
+                className={`relative flex items-center px-3 text-[12px] font-medium whitespace-nowrap ${
+                  align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start'
+                } ${canSort ? 'cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04]' : ''} ${
+                  !isLast ? 'border-r border-transparent' : ''
+                }`}
+              >
+                <span className="truncate flex items-center gap-1">
+                  {flexRender(header.column.columnDef.header, header.getContext())}
+                  {canSort && (
+                    <span className="inline-flex items-center shrink-0 opacity-60">
+                      {sortDir === 'asc' ? (
+                        <ChevronUp className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
+                      ) : sortDir === 'desc' ? (
+                        <ChevronDown className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
+                      ) : (
+                        <ChevronsUpDown className="w-3 h-3 opacity-50" />
+                      )}
+                    </span>
+                  )}
+                </span>
+                {header.column.getCanResize() && (
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="调整列宽（双击重置）"
+                    title="拖动调整列宽，双击重置"
+                    className={`col-resize-handle${isResizing ? ' is-resizing' : ''}${isLast ? ' is-last' : ''}`}
+                    onMouseDown={header.getResizeHandler()}
+                    onTouchStart={header.getResizeHandler()}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      resetColumnSizing();
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Virtual Body */}
+        {rows.length === 0 ? (
+          <div className="py-12 flex items-center justify-center w-full">{emptyContent}</div>
+        ) : (
+          <div style={{ height: totalSize, position: 'relative', width: '100%', zIndex: 1, isolation: 'isolate' }}>
+            {virtualItems.map((virtualRow) => {
+              const row = rows[virtualRow.index];
+              const original = row.original;
+              const isGroup = Boolean(isGroupRow && isGroupRow(original));
+              const isStickyGroup =
+                isGroup &&
+                activeStickyIndexRef.current === virtualRow.index &&
+                (scrollRef.current?.scrollTop ?? 0) > virtualRow.start;
+
+              const scrollToGroupTop = () => {
+                rowVirtualizer.scrollToIndex(virtualRow.index, { align: 'start', behavior: 'smooth' });
+              };
+
+              if (isGroup && renderGroupRow) {
+                return (
+                  <div
+                    key={row.id}
+                    style={{
+                      position: isStickyGroup ? 'sticky' : 'absolute',
+                      top: isStickyGroup ? headerHeight : 0,
+                      left: 0,
+                      right: 0,
+                      height: virtualRow.size,
+                      transform: isStickyGroup ? undefined : `translateY(${virtualRow.start}px)`,
+                      zIndex: isStickyGroup ? 15 : 2,
+                      backgroundColor: token.colorBgContainer,
+                      backgroundImage: `linear-gradient(${token.colorFillQuaternary}, ${token.colorFillQuaternary})`,
+                      borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                      boxShadow: isStickyGroup ? '0 2px 8px rgba(0, 0, 0, 0.08)' : undefined,
+                    }}
+                    className="flex items-center px-4"
+                  >
+                    {renderGroupRow(original, { isSticky: isStickyGroup, scrollToGroupTop })}
+                  </div>
+                );
+              }
+
+              const customStyle = getRowStyle?.(original);
+              const extraProps = getRowProps?.(original);
+              return (
+                <div
+                  key={row.id}
+                  {...extraProps}
+                  onClick={(e) => {
+                    extraProps?.onClick?.(e);
+                    if (onRowClick) onRowClick(original);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: virtualRow.size,
+                    transform: `translateY(${virtualRow.start}px)`,
+                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                    backgroundColor: token.colorBgContainer,
+                    cursor: onRowClick ? 'pointer' : undefined,
+                    ...customStyle,
+                    ...extraProps?.style,
+                  }}
+                  className={`group flex items-center hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition-colors duration-75${
+                    extraProps?.className ? ` ${extraProps.className}` : ''
+                  }`}
+                >
+                  {row.getVisibleCells().map((cell) => {
+                    const colId = cell.column.id;
+                    const size = cell.column.getSize();
+                    const meta = cell.column.columnDef.meta as { align?: 'left' | 'right' | 'center' } | undefined;
+                    const align = meta?.align ?? 'left';
+
+                    return (
+                      <div
+                        key={cell.id}
+                        style={getCellStyle(colId, size, false)}
+                        className={`flex items-center px-3 h-full min-w-0 overflow-hidden ${
+                          align === 'right'
+                            ? 'justify-end'
+                            : align === 'center'
+                            ? 'justify-center'
+                            : 'justify-start'
+                        }`}
+                      >
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {footer && (
+          <div
+            className="px-4 py-2 border-t text-center text-xs"
+            style={{
+              borderColor: token.colorBorderSecondary,
+              color: token.colorTextSecondary,
+              backgroundColor: token.colorBgContainer,
+            }}
+          >
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

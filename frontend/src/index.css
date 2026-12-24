@@ -26,10 +26,80 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Smooth compact table headers inside AntD cards */
-.ant-table-wrapper .ant-table-thead > tr > th {
-  font-size: 12px;
-  font-weight: 500;
+/* Resizable table column handles */
+.col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 20;
+  user-select: none;
+  touch-action: none;
+}
+
+.col-resize-handle.is-last {
+  right: 0;
+}
+
+.col-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background-color: rgba(128, 128, 128, 0.25);
+  transition: background-color 140ms ease, top 140ms ease, bottom 140ms ease;
+}
+
+.col-resize-handle:hover::after,
+.col-resize-handle.is-resizing::after {
+  top: 8%;
+  bottom: 8%;
+  background-color: #1677ff;
+}
+
+body.is-resizing-columns,
+body.is-resizing-columns * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.table-group-chevron {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: rotate(0deg);
+}
+
+.table-group-chevron[data-collapsed='true'] {
+  transform: rotate(-90deg);
+}
+
+/* Smooth page switch transition for top navigation views */
+@keyframes page-view-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-transition {
+  animation: page-view-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-group-chevron,
+  .page-transition {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .ant-card-head-title {

@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, theme } from 'antd';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
+  AlertCircle,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -14,15 +16,48 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AddSubscriptionRequest, ProxyGroup, ProxyNode, Subscription } from '../types';
-import { LB_STRATEGY_LABELS, latencyColorClass, protocolColor } from '../utils/format';
+import { LB_STRATEGY_LABELS, isSupportedProtocol, latencyColorClass, latencyErrorLabel, protocolColor } from '../utils/format';
 import { ProxyModal } from './ProxyModal';
 import { ProxyGroupModal } from './ProxyGroupModal';
 import { SubscriptionModal } from './SubscriptionModal';
-import { sortRows, useTableSort } from '../utils/sort';
-import { SortHeader } from '../components/SortHeader';
+import { enNumericCollator, sortRows, useTableSort, zhCollator } from '../utils/sort';
+import { VirtualDataTable } from '../components/VirtualDataTable';
 import { api, isWailsRuntime } from '../api/client';
 
 type NodeSortKey = 'name' | 'protocol' | 'server' | 'features' | 'latency';
+
+type TestJob = { kind: 'all' } | { kind: 'group'; source: string } | { kind: 'node'; id: string };
+
+type ProxyTableRow =
+  | {
+      kind: 'group';
+      rowKey: string;
+      source: string;
+      items: ProxyNode[];
+      lastUpdated?: string;
+    }
+  | {
+      kind: 'node';
+      rowKey: string;
+      node: ProxyNode;
+    };
+
+function parseLocalDateTimeSec(raw?: string): number {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const normalized = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T');
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+}
+
+function formatRelativeAgo(targetSec: number, nowSec: number): string {
+  const diff = Math.max(0, nowSec - targetSec);
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  return `${Math.floor(diff / 86400)} 天前`;
+}
 
 interface ProxyPoolViewProps {
   proxies: ProxyNode[];
@@ -37,7 +72,7 @@ interface ProxyPoolViewProps {
   onTestAll: () => Promise<void>;
   onAddSub: (req: AddSubscriptionRequest) => Promise<void>;
   onSyncSub: (sub: Subscription) => Promise<void>;
-  onSyncSubs: (subs: Subscription[]) => Promise<void>;
+  onSyncSubs: (subs: Subscription[]) => Promise<Record<string, string>>;
   onToggleSubAuto: (sub: Subscription, autoUpdate: boolean) => Promise<void>;
   onDeleteSub: (sub: Subscription) => Promise<void>;
   onSaveGroup: (grp: ProxyGroup) => Promise<void>;
@@ -72,14 +107,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
-    if (subTab !== 'groups') return;
+    if (subTab !== 'groups' && subTab !== 'nodes') return;
     setNowSec(Math.floor(Date.now() / 1000));
+    const intervalMs = subTab === 'groups' ? 1000 : 30000;
     const timer = window.setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
-    }, 1000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
   }, [subTab]);
-  type TestJob = { kind: 'all' } | { kind: 'group'; source: string } | { kind: 'node'; id: string };
   const [testJob, setTestJob] = useState<TestJob | null>(null);
   const testJobRef = useRef<TestJob | null>(null);
   const [completedTestIds, setCompletedTestIds] = useState<Record<string, boolean>>({});
@@ -95,12 +130,21 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const { sort: nodeSort, onSort: onNodeSort } = useTableSort<NodeSortKey>('name', 'asc');
   const [syncingSubIds, setSyncingSubIds] = useState<Record<string, boolean>>({});
   const [syncingAllSubs, setSyncingAllSubs] = useState(false);
+  const [syncErrors, setSyncErrors] = useState<Record<string, string>>({});
 
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [editingProxy, setEditingProxy] = useState<ProxyNode | null>(null);
   const [subModalOpen, setSubModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ProxyGroup | null>(null);
+
+  const subscriptionByName = useMemo(() => {
+    const map = new Map<string, Subscription>();
+    subscriptions.forEach((s) => {
+      map.set(s.name, s);
+    });
+    return map;
+  }, [subscriptions]);
 
   const sourceOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -147,22 +191,162 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
     () =>
       groupedProxies.map((group) => ({
         ...group,
-        items: sortRows<ProxyNode, NodeSortKey>(group.items, nodeSort, (p, key) => {
-          switch (key) {
-            case 'name':
-              return p.name;
-            case 'protocol':
-              return p.protocol;
-            case 'server':
-              return `${p.host}:${String(p.port).padStart(5, '0')}`;
-            case 'features':
-              return `${p.udp ? '1' : '0'}:${p.protocol === 'SSH' ? p.authType || 'Key' : ''}`;
-            case 'latency':
-              return p.latency > 0 ? p.latency : p.latency < 0 ? 1_000_000_000 : 999_999_999;
-          }
-        }),
+        items: sortRows<ProxyNode, NodeSortKey>(
+          group.items,
+          nodeSort,
+          (p, key) => {
+            switch (key) {
+              case 'name':
+                return p.name;
+              case 'protocol':
+                return p.protocol;
+              case 'server':
+                return `${p.host}:${String(p.port).padStart(5, '0')}`;
+              case 'features':
+                return `${p.udp ? '1' : '0'}:${p.protocol === 'SSH' ? p.authType || 'Key' : ''}`;
+              case 'latency':
+                return p.latency > 0 ? p.latency : p.latency < 0 ? 1_000_000_000 : 999_999_999;
+            }
+          },
+          (a, b) =>
+            zhCollator.compare(a.name, b.name) ||
+            enNumericCollator.compare(a.id, b.id)
+        ),
       })),
     [groupedProxies, nodeSort]
+  );
+
+  const nodeRowCacheRef = useRef<Map<string, Extract<ProxyTableRow, { kind: 'node' }>>>(new Map());
+
+  const proxyTableData = useMemo<ProxyTableRow[]>(() => {
+    const cache = nodeRowCacheRef.current;
+    const seen = new Set<string>();
+    const rows: ProxyTableRow[] = [];
+    for (const group of sortedGroupedProxies) {
+      rows.push({
+        kind: 'group',
+        rowKey: `group:${group.source}`,
+        source: group.source,
+        items: group.items,
+        lastUpdated: subscriptionByName.get(group.source)?.lastUpdated,
+      });
+      if (collapsed[group.source]) continue;
+      for (const node of group.items) {
+        seen.add(node.id);
+        const existing = cache.get(node.id);
+        if (existing && existing.node === node) {
+          rows.push(existing);
+        } else {
+          const created: Extract<ProxyTableRow, { kind: 'node' }> = {
+            kind: 'node',
+            rowKey: `node:${node.id}`,
+            node,
+          };
+          cache.set(node.id, created);
+          rows.push(created);
+        }
+      }
+    }
+    if (cache.size > seen.size + 50) {
+      for (const id of Array.from(cache.keys())) {
+        if (!seen.has(id)) cache.delete(id);
+      }
+    }
+    return rows;
+  }, [sortedGroupedProxies, subscriptionByName, collapsed]);
+
+  const renderGroupHeader = useCallback(
+    (
+      row: Extract<ProxyTableRow, { kind: 'group' }>,
+      options?: { isSticky?: boolean; scrollToGroupTop?: () => void }
+    ) => {
+      let availableCount = 0;
+      let testedCount = 0;
+      row.items.forEach((p) => {
+        if (!isSupportedProtocol(p.protocol)) return;
+        if (p.latency !== 0) testedCount += 1;
+        if (p.latency > 0) availableCount += 1;
+      });
+      const isManual = row.source === '手动添加';
+      const groupTesting = testingAll || (testJob?.kind === 'group' && testJob.source === row.source);
+      const lastUpdatedSec = parseLocalDateTimeSec(row.lastUpdated);
+      const isCollapsed = Boolean(collapsed[row.source]);
+      return (
+        <div
+          className="flex items-center justify-between gap-2 cursor-pointer select-none w-full"
+          onClick={() => {
+            if (options?.isSticky && options.scrollToGroupTop) {
+              options.scrollToGroupTop();
+              return;
+            }
+            setCollapsed((prev) => ({ ...prev, [row.source]: !prev[row.source] }));
+          }}
+          title={options?.isSticky ? '点击回到分组顶部' : undefined}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <ChevronDown
+              className="w-4 h-4 opacity-50 shrink-0 table-group-chevron"
+              data-collapsed={isCollapsed ? 'true' : 'false'}
+            />
+            <span className="font-medium text-xs truncate" style={{ color: token.colorText }} title={row.source}>
+              {row.source}
+            </span>
+            <Tag color={isManual ? 'default' : 'geekblue'} style={{ margin: 0 }}>
+              {row.items.length} 个节点
+            </Tag>
+            {testedCount > 0 ? (
+              <Tag
+                color={availableCount > 0 ? 'success' : 'error'}
+                style={{ margin: 0 }}
+                title={`已测速 ${testedCount} / ${row.items.length} 个节点`}
+              >
+                {availableCount} 个可用
+              </Tag>
+            ) : (
+              <Tag color="default" style={{ margin: 0 }} title="尚未进行测速">
+                未测速
+              </Tag>
+            )}
+            {lastUpdatedSec > 0 && (
+              <span
+                className="inline-flex items-center gap-1 text-[11px] font-normal whitespace-nowrap tabular-nums"
+                style={{ color: token.colorTextSecondary }}
+                title={`上次更新：${row.lastUpdated}`}
+              >
+                <Clock className="w-3 h-3 opacity-70" />
+                {formatRelativeAgo(lastUpdatedSec, nowSec)}
+              </span>
+            )}
+          </div>
+          <div onClick={(e) => e.stopPropagation()}>
+            <Button
+              type="text"
+              size="small"
+              icon={<Zap className="w-3 h-3" />}
+              loading={groupTesting}
+              disabled={isTesting}
+              onClick={() => handleTestGroup(row.source)}
+            >
+              {groupTesting ? '测速中...' : '测速本组'}
+            </Button>
+          </div>
+        </div>
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [collapsed, isTesting, nowSec, testJob, testingAll, token.colorText, token.colorTextSecondary]
+  );
+
+  const nodeSorting = useMemo<SortingState>(
+    () => [{ id: nodeSort.key, desc: nodeSort.dir === 'desc' }],
+    [nodeSort.key, nodeSort.dir]
+  );
+
+  const handleNodeSortChange = useCallback(
+    (columnId: string) => {
+      onNodeSort(columnId as NodeSortKey);
+    },
+    [onNodeSort]
   );
 
   const runTestJob = async (job: TestJob, action: () => Promise<void>) => {
@@ -183,11 +367,244 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const handleTestGroup = (source: string) => runTestJob({ kind: 'group', source }, () => onTestGroup(source));
   const handleTestOne = (id: string) => runTestJob({ kind: 'node', id }, () => onTestOne(id));
 
+  const nodeColumns = useMemo<ColumnDef<ProxyTableRow, unknown>[]>(
+    () => [
+      {
+        id: 'name',
+        header: '节点名称',
+        size: 260,
+        minSize: 140,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'group') return null;
+          const p = item.node;
+          return (
+            <div className="pl-5 min-w-0 w-full">
+              <div className="font-medium truncate text-[13px]" style={{ color: token.colorText }} title={p.name}>
+                {p.name}
+              </div>
+              {p.remark && (
+                <div
+                  className="text-[11px] truncate leading-tight"
+                  style={{ color: token.colorTextSecondary }}
+                  title={p.remark}
+                >
+                  {p.remark}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'protocol',
+        header: '协议',
+        size: 120,
+        minSize: 72,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'group') return null;
+          const p = item.node;
+          return (
+            <div className="inline-flex items-center gap-1">
+              <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
+                {p.protocol}
+              </Tag>
+              {!isSupportedProtocol(p.protocol) && (
+                <Tooltip title={`当前暂不支持 ${p.protocol} 协议的拨号与测速`}>
+                  <Tag color="warning" style={{ margin: 0 }}>
+                    不支持
+                  </Tag>
+                </Tooltip>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'server',
+        header: '服务器地址',
+        size: 220,
+        minSize: 100,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'group') return null;
+          const p = item.node;
+          return (
+            <span
+              className="font-mono text-xs truncate"
+              style={{ color: token.colorTextSecondary }}
+              title={`${p.host}:${p.port}`}
+            >
+              {p.host}:{p.port}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'features',
+        header: '特性',
+        size: 100,
+        minSize: 64,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'group') return null;
+          const p = item.node;
+          return (
+            <div className="flex items-center gap-1">
+              {p.udp && <Tag color="cyan" style={{ margin: 0 }}>UDP</Tag>}
+              {p.protocol === 'SSH' && <Tag color="purple" style={{ margin: 0 }}>{p.authType || 'Key'}</Tag>}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'latency',
+        header: '延迟',
+        size: 104,
+        minSize: 72,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'group') return null;
+          const p = item.node;
+          if (!isSupportedProtocol(p.protocol)) {
+            return (
+              <Tooltip title={`当前暂不支持 ${p.protocol} 协议`}>
+                <span className="opacity-45 cursor-not-allowed text-xs">不支持</span>
+              </Tooltip>
+            );
+          }
+          const inJobScope =
+            testJob?.kind === 'all' ||
+            (testJob?.kind === 'group' && p.source === testJob.source) ||
+            (testJob?.kind === 'node' && testJob.id === p.id);
+          const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
+          const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
+          const btn = (
+            <button
+              type="button"
+              disabled={isTesting}
+              onClick={() => handleTestOne(p.id)}
+              title={
+                isNodePending
+                  ? '正在测速...'
+                  : isTesting
+                  ? '测速任务进行中，结果会实时更新'
+                  : errorText
+                  ? undefined
+                  : '点击重新测速'
+              }
+              className={`tabular-nums font-medium text-xs whitespace-nowrap bg-transparent border-0 p-0 ${
+                isNodePending
+                  ? 'inline-flex items-center gap-1 opacity-70 cursor-wait'
+                  : inJobScope
+                  ? `opacity-80 cursor-wait ${latencyColorClass(p.latency)}`
+                  : isTesting
+                  ? 'opacity-60 cursor-wait'
+                  : `hover:underline cursor-pointer ${latencyColorClass(p.latency)}`
+              }`}
+            >
+              {isNodePending ? (
+                <>
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  测速中...
+                </>
+              ) : p.latency > 0 ? (
+                `${p.latency} ms`
+              ) : p.latency < 0 ? (
+                errorText ? (
+                  <span className="underline decoration-dotted underline-offset-2">
+                    {latencyErrorLabel(errorText)}
+                  </span>
+                ) : (
+                  '失败'
+                )
+              ) : (
+                '测速'
+              )}
+            </button>
+          );
+          if (!isNodePending && errorText) {
+            return (
+              <Tooltip
+                title={
+                  <div className="max-w-[360px] break-all font-mono text-[11px]">
+                    <div>{errorText}</div>
+                    <div className="mt-1 opacity-70 font-sans">点击重新测速</div>
+                  </div>
+                }
+              >
+                {btn}
+              </Tooltip>
+            );
+          }
+          return btn;
+        },
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        size: 112,
+        minSize: 100,
+        enableSorting: false,
+        enableResizing: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'group') return null;
+          const p = item.node;
+          return (
+            <div className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Button
+                type="text"
+                size="small"
+                icon={<Edit3 className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setEditingProxy(p);
+                  setProxyModalOpen(true);
+                }}
+              >
+                编辑
+              </Button>
+              <Popconfirm
+                title={`确认删除节点「${p.name}」？`}
+                onConfirm={() => onDeleteProxy(p.id, p.name)}
+              >
+                <Button type="text" danger size="small" icon={<Trash2 className="w-3.5 h-3.5" />} />
+              </Popconfirm>
+            </div>
+          );
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [completedTestIds, isTesting, onDeleteProxy, testJob, token.colorText, token.colorTextSecondary]
+  );
+
+  const estimateNodeRowHeight = useCallback(
+    (row: ProxyTableRow) => (row.kind === 'group' ? 42 : row.node.remark ? 56 : 46),
+    []
+  );
+
   const handleSync = async (sub: Subscription) => {
     if (syncingAllSubs || syncingSubIds[sub.id]) return;
     setSyncingSubIds((prev) => ({ ...prev, [sub.id]: true }));
     try {
       await onSyncSub(sub);
+      setSyncErrors((prev) => {
+        if (!prev[sub.id]) return prev;
+        const next = { ...prev };
+        delete next[sub.id];
+        return next;
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSyncErrors((prev) => ({ ...prev, [sub.id]: msg }));
     } finally {
       setSyncingSubIds((prev) => {
         const next = { ...prev };
@@ -206,7 +623,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
     setSyncingAllSubs(true);
     setSyncingSubIds(next);
     try {
-      await onSyncSubs(subscriptions);
+      const failedMap = await onSyncSubs(subscriptions);
+      setSyncErrors(failedMap);
     } finally {
       setSyncingAllSubs(false);
       setSyncingSubIds({});
@@ -215,47 +633,13 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-            代理池与订阅管理
-          </h1>
-          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-            支持手动录入 SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / SS 节点，或通过 Clash 订阅链接自动拉取并更新
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            icon={<Zap className="w-3.5 h-3.5" />}
-            loading={testingAll}
-            disabled={isTesting}
-            onClick={handleTestAll}
-          >
-            {testingAll ? '测速中...' : '一键测速'}
-          </Button>
-          <Button
-            icon={<Layers className="w-3.5 h-3.5" />}
-            onClick={() => {
-              setEditingGroup(null);
-              setGroupModalOpen(true);
-            }}
-          >
-            新建代理组
-          </Button>
-          <Button icon={<Link2 className="w-3.5 h-3.5" />} onClick={() => setSubModalOpen(true)}>
-            导入 Clash 订阅
-          </Button>
-          <Button
-            type="primary"
-            icon={<Plus className="w-3.5 h-3.5" />}
-            onClick={() => {
-              setEditingProxy(null);
-              setProxyModalOpen(true);
-            }}
-          >
-            手动添加代理
-          </Button>
-        </div>
+      <div className="shrink-0">
+        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+          代理池与订阅管理
+        </h1>
+        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+          支持手动录入 SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / SS 节点，或通过 Clash 订阅链接自动拉取并更新
+        </p>
       </div>
 
       <div
@@ -305,6 +689,28 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
               >
                 全部更新
               </Button>
+              <Button
+                type="primary"
+                icon={<Link2 className="w-3.5 h-3.5" />}
+                onClick={() => setSubModalOpen(true)}
+              >
+                导入 Clash 订阅
+              </Button>
+            </div>
+          )}
+
+          {subTab === 'groups' && (
+            <div className="flex items-center gap-2 py-2 shrink-0">
+              <Button
+                type="primary"
+                icon={<Layers className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setEditingGroup(null);
+                  setGroupModalOpen(true);
+                }}
+              >
+                新建代理组
+              </Button>
             </div>
           )}
 
@@ -327,204 +733,49 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                   ...sourceOptions.map((o) => ({ value: o.name, label: `${o.name} (${o.count})` })),
                 ]}
               />
+              <Button
+                icon={<Zap className="w-3.5 h-3.5" />}
+                loading={testingAll}
+                disabled={isTesting}
+                onClick={handleTestAll}
+              >
+                {testingAll ? '测速中...' : '一键测速'}
+              </Button>
+              <Button
+                type="primary"
+                icon={<Plus className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setEditingProxy(null);
+                  setProxyModalOpen(true);
+                }}
+              >
+                手动添加代理
+              </Button>
             </div>
           )}
         </div>
 
-        {/* Tab 1: Proxy Nodes Table */}
+        {/* Tab 1: Proxy Nodes Table (TanStack Table + TanStack Virtual) */}
         {subTab === 'nodes' && (
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-            <table className="w-full table-fixed text-left border-collapse text-[13px]">
-              <colgroup>
-                <col style={{ width: '32%' }} />
-                <col style={{ width: '11%' }} />
-                <col style={{ width: '25%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '12%' }} />
-              </colgroup>
-              <thead className="sticky top-0 z-10" style={{ backgroundColor: token.colorBgContainer }}>
-                <tr
-                  className="border-b text-xs font-medium"
-                  style={{
-                    backgroundColor: token.colorFillAlter,
-                    borderColor: token.colorBorderSecondary,
-                    color: token.colorText,
-                  }}
-                >
-                  <SortHeader column="name" sort={nodeSort} onSort={onNodeSort} className="py-3 px-4">节点名称</SortHeader>
-                  <SortHeader column="protocol" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">协议</SortHeader>
-                  <SortHeader column="server" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">服务器地址</SortHeader>
-                  <SortHeader column="features" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">特性</SortHeader>
-                  <SortHeader column="latency" sort={nodeSort} onSort={onNodeSort} className="py-3 px-3">延迟</SortHeader>
-                  <th className="py-3 px-4 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedGroupedProxies.map((group) => {
-                  const isCollapsed = Boolean(collapsed[group.source]);
-                  const isManual = group.source === '手动添加';
-                  const groupTesting =
-                    testingAll || (testJob?.kind === 'group' && testJob.source === group.source);
-                  return (
-                    <React.Fragment key={group.source}>
-                      <tr
-                        onClick={() => setCollapsed((prev) => ({ ...prev, [group.source]: !prev[group.source] }))}
-                        className="cursor-pointer select-none border-b"
-                        style={{
-                          backgroundColor: token.colorFillQuaternary,
-                          borderColor: token.colorBorderSecondary,
-                        }}
-                      >
-                        <td colSpan={6} className="py-2 px-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              {isCollapsed ? (
-                                <ChevronRight className="w-4 h-4 opacity-50" />
-                              ) : (
-                                <ChevronDown className="w-4 h-4 opacity-50" />
-                              )}
-                              <span className="font-medium text-xs truncate" style={{ color: token.colorText }} title={group.source}>
-                                {group.source}
-                              </span>
-                              <Tag color={isManual ? 'default' : 'geekblue'} style={{ margin: 0 }}>
-                                {group.items.length} 个节点
-                              </Tag>
-                            </div>
-                            <div onClick={(e) => e.stopPropagation()}>
-                              <Button
-                                type="text"
-                                size="small"
-                                icon={<Zap className="w-3 h-3" />}
-                                loading={groupTesting}
-                                disabled={isTesting}
-                                onClick={() => handleTestGroup(group.source)}
-                              >
-                                {groupTesting ? '测速中...' : '测速本组'}
-                              </Button>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                      {!isCollapsed &&
-                        group.items.map((p) => (
-                          <tr
-                            key={p.id}
-                            className="border-b transition-colors"
-                            style={{ borderColor: token.colorBorderSecondary }}
-                          >
-                            <td className="py-3 pl-9 pr-4">
-                              <div className="font-medium truncate" style={{ color: token.colorText }} title={p.name}>
-                                {p.name}
-                              </div>
-                              {p.remark && (
-                                <div className="text-[11px] truncate" style={{ color: token.colorTextSecondary }} title={p.remark}>
-                                  {p.remark}
-                                </div>
-                              )}
-                            </td>
-                            <td className="py-3 px-3">
-                              <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
-                                {p.protocol}
-                              </Tag>
-                            </td>
-                            <td className="py-3 px-3 font-mono text-xs truncate" style={{ color: token.colorTextSecondary }} title={`${p.host}:${p.port}`}>
-                              {p.host}:{p.port}
-                            </td>
-                            <td className="py-3 px-3">
-                              <div className="flex items-center gap-1">
-                                {p.udp && (
-                                  <Tag color="cyan" style={{ margin: 0 }}>
-                                    UDP
-                                  </Tag>
-                                )}
-                                {p.protocol === 'SSH' && (
-                                  <Tag color="purple" style={{ margin: 0 }}>
-                                    {p.authType || 'Key'}
-                                  </Tag>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-3 px-3 tabular-nums font-medium text-xs whitespace-nowrap">
-                              {(() => {
-                                const inJobScope =
-                                  testJob?.kind === 'all' ||
-                                  (testJob?.kind === 'group' && p.source === testJob.source) ||
-                                  (testJob?.kind === 'node' && testJob.id === p.id);
-                                const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
-                                return (
-                                  <button
-                                    type="button"
-                                    disabled={isTesting}
-                                    onClick={() => handleTestOne(p.id)}
-                                    title={
-                                      isNodePending
-                                        ? '正在测速...'
-                                        : isTesting
-                                        ? '测速任务进行中，结果会实时更新'
-                                        : '点击重新测速'
-                                    }
-                                    className={
-                                      isNodePending
-                                        ? 'inline-flex items-center gap-1 opacity-70 cursor-wait'
-                                        : inJobScope
-                                        ? `opacity-80 cursor-wait ${latencyColorClass(p.latency)}`
-                                        : isTesting
-                                        ? 'opacity-60 cursor-wait'
-                                        : `hover:underline cursor-pointer ${latencyColorClass(p.latency)}`
-                                    }
-                                  >
-                                    {isNodePending ? (
-                                      <>
-                                        <RefreshCw className="w-3 h-3 animate-spin" />
-                                        测速中...
-                                      </>
-                                    ) : p.latency > 0 ? (
-                                      `${p.latency} ms`
-                                    ) : p.latency < 0 ? (
-                                      '超时'
-                                    ) : (
-                                      '测速'
-                                    )}
-                                  </button>
-                                );
-                              })()}
-                            </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
-                                <Button
-                                  type="text"
-                                  size="small"
-                                  icon={<Edit3 className="w-3.5 h-3.5" />}
-                                  onClick={() => {
-                                    setEditingProxy(p);
-                                    setProxyModalOpen(true);
-                                  }}
-                                >
-                                  编辑
-                                </Button>
-                                <Popconfirm
-                                  title={`确认删除节点「${p.name}」？`}
-                                  onConfirm={() => onDeleteProxy(p.id, p.name)}
-                                >
-                                  <Button type="text" danger size="small" icon={<Trash2 className="w-3.5 h-3.5" />} />
-                                </Popconfirm>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                    </React.Fragment>
-                  );
-                })}
-                {sortedGroupedProxies.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-12">
-                      <Empty description="暂无代理节点，请点击右上角「手动添加代理」或「导入 Clash 订阅」" />
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <VirtualDataTable<ProxyTableRow>
+              tableId="proxy-nodes"
+              data={proxyTableData}
+              columns={nodeColumns}
+              getRowKey={(row) => row.rowKey}
+              estimateRowHeight={estimateNodeRowHeight}
+              isGroupRow={(row) => row.kind === 'group'}
+              renderGroupRow={(row, opts) =>
+                row.kind === 'group' ? renderGroupHeader(row, opts) : null
+              }
+              sorting={nodeSorting}
+              onSortChange={handleNodeSortChange}
+              flexColumnId="name"
+              stickyRightColumnId="actions"
+              emptyContent={
+                <Empty description="暂无代理节点，请点击「手动添加代理」，或在「Clash 订阅源」中导入订阅" />
+              }
+            />
           </div>
         )}
 
@@ -534,25 +785,31 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
             {subscriptions.length === 0 ? (
               <Empty description="暂无订阅源，点击右上角「导入 Clash 订阅」" className="py-8" />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex flex-wrap gap-4 items-start">
                 {subscriptions.map((sub) => {
                   const pct = sub.totalGb > 0 ? Math.min(100, Math.round((sub.usedGb / sub.totalGb) * 100)) : 0;
+                  const syncError = syncErrors[sub.id];
                   return (
                     <div
                       key={sub.id}
-                      className="rounded-[8px] border p-4 space-y-3"
+                      className="w-[420px] max-w-full min-h-[164px] shrink-0 flex flex-col gap-3 rounded-[8px] border p-4"
                       style={{
                         backgroundColor: token.colorFillAlter,
-                        borderColor: token.colorBorderSecondary,
+                        borderColor: syncError ? token.colorErrorBorder : token.colorBorderSecondary,
                       }}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-medium text-[14px] flex items-center gap-2">
+                          <div className="font-medium text-[14px] flex items-center gap-2 flex-wrap">
                             <span className="truncate">{sub.name}</span>
                             <Tag color="blue" style={{ margin: 0 }}>
                               {sub.nodeCount} 节点
                             </Tag>
+                            {syncError && (
+                              <Tag color="error" style={{ margin: 0 }}>
+                                更新失败
+                              </Tag>
+                            )}
                           </div>
                           <div className="text-[11px] font-mono truncate mt-1 opacity-60">{sub.url}</div>
                         </div>
@@ -577,12 +834,34 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                           </Button>
                           <Popconfirm
                             title={`删除订阅「${sub.name}」及其节点？`}
-                            onConfirm={() => onDeleteSub(sub)}
+                            onConfirm={() => {
+                              setSyncErrors((prev) => {
+                                if (!prev[sub.id]) return prev;
+                                const next = { ...prev };
+                                delete next[sub.id];
+                                return next;
+                              });
+                              return onDeleteSub(sub);
+                            }}
                           >
                             <Button type="text" danger size="small" icon={<Trash2 className="w-3.5 h-3.5" />} />
                           </Popconfirm>
                         </div>
                       </div>
+
+                      {syncError && (
+                        <div
+                          className="rounded-[6px] border px-2.5 py-2 text-xs flex items-start gap-2 select-text"
+                          style={{
+                            backgroundColor: token.colorErrorBg,
+                            borderColor: token.colorErrorBorder,
+                            color: token.colorErrorText,
+                          }}
+                        >
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span className="break-words min-w-0">更新失败：{syncError}</span>
+                        </div>
+                      )}
 
                       {sub.totalGb > 0 && (
                         <div>
@@ -597,7 +876,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                       )}
 
                       <div
-                        className="flex items-center justify-between pt-2 border-t text-xs opacity-70"
+                        className="mt-auto flex items-center justify-between pt-2 border-t text-xs opacity-70"
                         style={{ borderColor: token.colorBorderSecondary }}
                       >
                         <span>上次更新：{sub.lastUpdated || '—'}</span>
