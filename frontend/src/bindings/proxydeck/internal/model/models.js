@@ -16,6 +16,8 @@
  * @property {string} ruleId
  * @property {string} ruleLabel
  * @property {string} target
+ * @property {string} [subRule]
+ * @property {string} [resolutionPath]
  * @property {number} startTimeUnix
  * @property {number} durationSec
  * @property {number} upBytes
@@ -66,6 +68,8 @@
  * @property {string} [targetLabel]
  * @property {string} reasonType - RULE | FALLBACK
  * @property {string} reason
+ * @property {string} [subRule]
+ * @property {string} [resolutionPath]
  */
 
 /**
@@ -154,6 +158,23 @@
  */
 
 /**
+ * GeoDBFile describes a single GeoIP / GeoSite / ASN database file used by mihomo rules.
+ * @typedef {Object} GeoDBFile
+ * @property {string} name
+ * @property {boolean} exists
+ * @property {number} sizeBytes
+ * @property {string} [updatedAt]
+ */
+
+/**
+ * GeoDBStatus reports the location and readiness of mihomo Geo data files.
+ * @typedef {Object} GeoDBStatus
+ * @property {string} dir
+ * @property {boolean} ready
+ * @property {GeoDBFile[] | null} files
+ */
+
+/**
  * LatencyResult reports the outcome of testing a single proxy node.
  * @typedef {Object} LatencyResult
  * @property {string} id
@@ -234,10 +255,14 @@
  * @property {string} [name]
  * @property {string[] | null} processes
  * @property {string[] | null} dests
- * @property {string} target - DIRECT | REJECT | nodeId | groupId | sub-group:<subId>
+ * @property {string} target - DIRECT | REJECT | nodeId | groupId | sub-group:<subId> | sub-policy:<subId>
  * @property {boolean} enabled
  * @property {number} hits
  * @property {string} [note]
+ * @property {string} [subscriptionId] - used when routing via a Clash subscription's rules
+ * @property {string} [subMode] - "" | "follow" | "override"
+ * @property {string} [overrideTarget] - target ID for non-DIRECT/REJECT matches in override mode
+ * @property {string} [fallbackTarget] - target ID when subscription missing or no rule matched
  */
 
 /**
@@ -247,6 +272,11 @@
  * @property {number} index - 1-based priority index
  * @property {RoutingRule | null} [rule]
  * @property {string} targetLabel
+ * @property {string} [subRule]
+ * @property {string} [subTarget]
+ * @property {string} [finalTarget]
+ * @property {boolean} [overridden]
+ * @property {string} [resolutionPath]
  */
 
 /**
@@ -284,6 +314,36 @@
  * @property {string} lastUpdated
  * @property {boolean} autoUpdate
  * @property {number} intervalHours
+ * @property {SubscriptionProxyGroup[] | null} [proxyGroups]
+ * @property {string[] | null} [rules]
+ * @property {{ [_ in string]?: SubscriptionRuleProvider } | null} [ruleProviders]
+ * @property {{ [_ in string]?: string[] | null } | null} [subRules]
+ */
+
+/**
+ * SubscriptionProxyGroup represents a proxy-group parsed from a Clash YAML subscription.
+ * @typedef {Object} SubscriptionProxyGroup
+ * @property {string} name
+ * @property {string} type - select | url-test | fallback | load-balance | relay
+ * @property {string[] | null} proxies
+ * @property {string} [url]
+ * @property {number} [interval]
+ * @property {number} [tolerance]
+ * @property {string} [strategy]
+ * @property {string} [selected] - user-selected active member for select groups
+ */
+
+/**
+ * SubscriptionRuleProvider represents a rule-providers entry parsed from a Clash YAML subscription.
+ * @typedef {Object} SubscriptionRuleProvider
+ * @property {string} name
+ * @property {string} type - http | file | inline
+ * @property {string} [behavior] - domain | ipcidr | classical
+ * @property {string} [format] - yaml | text | mrs
+ * @property {string} [url]
+ * @property {string} [path]
+ * @property {number} [interval]
+ * @property {string} [rawJson]
  */
 
 /**

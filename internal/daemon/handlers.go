@@ -156,11 +156,15 @@ func (s *Server) handleSubscriptionFetch(w http.ResponseWriter, r *http.Request)
 		nodes = []model.ProxyNode{}
 	}
 	writeJSON(w, http.StatusOK, FetchSubscriptionResponse{
-		Nodes:      nodes,
-		UsedGB:     res.UserInfo.UsedGB,
-		TotalGB:    res.UserInfo.TotalGB,
-		ExpireDate: res.UserInfo.ExpireDate,
-		FetchedAt:  res.Fetched.Unix(),
+		Nodes:         nodes,
+		ProxyGroups:   res.ProxyGroups,
+		Rules:         res.Rules,
+		RuleProviders: res.RuleProviders,
+		SubRules:      res.SubRules,
+		UsedGB:        res.UserInfo.UsedGB,
+		TotalGB:       res.UserInfo.TotalGB,
+		ExpireDate:    res.UserInfo.ExpireDate,
+		FetchedAt:     res.Fetched.Unix(),
 	})
 }
 

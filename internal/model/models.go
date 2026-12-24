@@ -51,18 +51,46 @@ type ProxyNode struct {
 	Extra          *ProxyExtra `json:"extra,omitempty"`
 }
 
+// SubscriptionProxyGroup represents a proxy-group parsed from a Clash YAML subscription.
+type SubscriptionProxyGroup struct {
+	Name      string   `json:"name"`
+	Type      string   `json:"type"` // select | url-test | fallback | load-balance | relay
+	Proxies   []string `json:"proxies"`
+	URL       string   `json:"url,omitempty"`
+	Interval  int      `json:"interval,omitempty"`
+	Tolerance int      `json:"tolerance,omitempty"`
+	Strategy  string   `json:"strategy,omitempty"`
+	Selected  string   `json:"selected,omitempty"` // user-selected active member for select groups
+}
+
+// SubscriptionRuleProvider represents a rule-providers entry parsed from a Clash YAML subscription.
+type SubscriptionRuleProvider struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`               // http | file | inline
+	Behavior string `json:"behavior,omitempty"` // domain | ipcidr | classical
+	Format   string `json:"format,omitempty"`   // yaml | text | mrs
+	URL      string `json:"url,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Interval int    `json:"interval,omitempty"`
+	RawJSON  string `json:"rawJson,omitempty"`
+}
+
 // Subscription represents a Clash / URI subscription source.
 type Subscription struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	URL           string  `json:"url"`
-	NodeCount     int     `json:"nodeCount"`
-	UsedGB        float64 `json:"usedGb"`
-	TotalGB       float64 `json:"totalGb"`
-	ExpireDate    string  `json:"expireDate"`
-	LastUpdated   string  `json:"lastUpdated"`
-	AutoUpdate    bool    `json:"autoUpdate"`
-	IntervalHours int     `json:"intervalHours"`
+	ID            string                              `json:"id"`
+	Name          string                              `json:"name"`
+	URL           string                              `json:"url"`
+	NodeCount     int                                 `json:"nodeCount"`
+	UsedGB        float64                             `json:"usedGb"`
+	TotalGB       float64                             `json:"totalGb"`
+	ExpireDate    string                              `json:"expireDate"`
+	LastUpdated   string                              `json:"lastUpdated"`
+	AutoUpdate    bool                                `json:"autoUpdate"`
+	IntervalHours int                                 `json:"intervalHours"`
+	ProxyGroups   []SubscriptionProxyGroup            `json:"proxyGroups,omitempty"`
+	Rules         []string                            `json:"rules,omitempty"`
+	RuleProviders map[string]SubscriptionRuleProvider `json:"ruleProviders,omitempty"`
+	SubRules      map[string][]string                 `json:"subRules,omitempty"`
 }
 
 // AddSubscriptionRequest is the payload for importing a subscription.
@@ -89,59 +117,92 @@ type ProxyGroup struct {
 
 // RoutingRule represents a top-to-bottom priority routing rule.
 type RoutingRule struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name,omitempty"`
-	Processes []string `json:"processes"`
-	Dests     []string `json:"dests"`
-	Target    string   `json:"target"` // DIRECT | REJECT | nodeId | groupId | sub-group:<subId>
-	Enabled   bool     `json:"enabled"`
-	Hits      int64    `json:"hits"`
-	Note      string   `json:"note,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name,omitempty"`
+	Processes      []string `json:"processes"`
+	Dests          []string `json:"dests"`
+	Target         string   `json:"target"` // DIRECT | REJECT | nodeId | groupId | sub-group:<subId> | sub-policy:<subId>
+	Enabled        bool     `json:"enabled"`
+	Hits           int64    `json:"hits"`
+	Note           string   `json:"note,omitempty"`
+	SubscriptionID string   `json:"subscriptionId,omitempty"` // used when routing via a Clash subscription's rules
+	SubMode        string   `json:"subMode,omitempty"`        // "" | "follow" | "override"
+	OverrideTarget string   `json:"overrideTarget,omitempty"` // target ID for non-DIRECT/REJECT matches in override mode
+	FallbackTarget string   `json:"fallbackTarget,omitempty"` // target ID when subscription missing or no rule matched
+}
+
+// IsSubscriptionPolicy reports whether this rule delegates matching to a Clash subscription's rules.
+func (r RoutingRule) IsSubscriptionPolicy() bool {
+	return (r.SubMode == "follow" || r.SubMode == "override") && strings.TrimSpace(r.SubscriptionID) != ""
+}
+
+// GeoDBFile describes a single GeoIP / GeoSite / ASN database file used by mihomo rules.
+type GeoDBFile struct {
+	Name      string `json:"name"`
+	Exists    bool   `json:"exists"`
+	SizeBytes int64  `json:"sizeBytes"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+// GeoDBStatus reports the location and readiness of mihomo Geo data files.
+type GeoDBStatus struct {
+	Dir   string      `json:"dir"`
+	Ready bool        `json:"ready"`
+	Files []GeoDBFile `json:"files"`
 }
 
 // RuleMatchResult is returned by the rule simulator.
 type RuleMatchResult struct {
-	Matched     bool         `json:"matched"`
-	Index       int          `json:"index"` // 1-based priority index
-	Rule        *RoutingRule `json:"rule,omitempty"`
-	TargetLabel string       `json:"targetLabel"`
+	Matched        bool         `json:"matched"`
+	Index          int          `json:"index"` // 1-based priority index
+	Rule           *RoutingRule `json:"rule,omitempty"`
+	TargetLabel    string       `json:"targetLabel"`
+	SubRule        string       `json:"subRule,omitempty"`
+	SubTarget      string       `json:"subTarget,omitempty"`
+	FinalTarget    string       `json:"finalTarget,omitempty"`
+	Overridden     bool         `json:"overridden,omitempty"`
+	ResolutionPath string       `json:"resolutionPath,omitempty"`
 }
 
 // ActiveConnection represents a live tracked TCP/UDP connection.
 type ActiveConnection struct {
-	ID            string `json:"id"`
-	Process       string `json:"process"`
-	PID           int    `json:"pid"`
-	Domain        string `json:"domain"`
-	Port          int    `json:"port"`
-	Protocol      string `json:"protocol"` // TCP | UDP
-	FakeIP        string `json:"fakeIp"`
-	RealIP        string `json:"realIp"`
-	RuleID        string `json:"ruleId"`
-	RuleLabel     string `json:"ruleLabel"`
-	Target        string `json:"target"`
-	StartTimeUnix int64  `json:"startTimeUnix"`
-	DurationSec   int64  `json:"durationSec"`
-	UpBytes       int64  `json:"upBytes"`
-	DownBytes     int64  `json:"downBytes"`
-	UpRate        int64  `json:"upRate"`
-	DownRate      int64  `json:"downRate"`
+	ID             string `json:"id"`
+	Process        string `json:"process"`
+	PID            int    `json:"pid"`
+	Domain         string `json:"domain"`
+	Port           int    `json:"port"`
+	Protocol       string `json:"protocol"` // TCP | UDP
+	FakeIP         string `json:"fakeIp"`
+	RealIP         string `json:"realIp"`
+	RuleID         string `json:"ruleId"`
+	RuleLabel      string `json:"ruleLabel"`
+	Target         string `json:"target"`
+	SubRule        string `json:"subRule,omitempty"`
+	ResolutionPath string `json:"resolutionPath,omitempty"`
+	StartTimeUnix  int64  `json:"startTimeUnix"`
+	DurationSec    int64  `json:"durationSec"`
+	UpBytes        int64  `json:"upBytes"`
+	DownBytes      int64  `json:"downBytes"`
+	UpRate         int64  `json:"upRate"`
+	DownRate       int64  `json:"downRate"`
 }
 
 // ConnectionLog represents a historical connection routing decision.
 type ConnectionLog struct {
-	ID          string `json:"id"`
-	Time        string `json:"time"`
-	Process     string `json:"process"`
-	PID         int    `json:"pid"`
-	Domain      string `json:"domain"`
-	Port        int    `json:"port"`
-	Protocol    string `json:"protocol"`
-	IP          string `json:"ip"`
-	Action      string `json:"action"` // PROXY | DIRECT | REJECT
-	TargetLabel string `json:"targetLabel,omitempty"`
-	ReasonType  string `json:"reasonType"` // RULE | FALLBACK
-	Reason      string `json:"reason"`
+	ID             string `json:"id"`
+	Time           string `json:"time"`
+	Process        string `json:"process"`
+	PID            int    `json:"pid"`
+	Domain         string `json:"domain"`
+	Port           int    `json:"port"`
+	Protocol       string `json:"protocol"`
+	IP             string `json:"ip"`
+	Action         string `json:"action"` // PROXY | DIRECT | REJECT
+	TargetLabel    string `json:"targetLabel,omitempty"`
+	ReasonType     string `json:"reasonType"` // RULE | FALLBACK
+	Reason         string `json:"reason"`
+	SubRule        string `json:"subRule,omitempty"`
+	ResolutionPath string `json:"resolutionPath,omitempty"`
 }
 
 // ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
@@ -339,10 +400,31 @@ func ResolveTargetLabel(cfg Config, targetID string) string {
 		subID := strings.TrimPrefix(targetID, "sub-group:")
 		for _, sub := range cfg.Subscriptions {
 			if sub.ID == subID {
-				return "订阅 · " + sub.Name
+				return "订阅节点池 · " + sub.Name
 			}
 		}
-		return "订阅规则组"
+		return "订阅节点池"
+	case strings.HasPrefix(targetID, "sub-policy:"):
+		subID := strings.TrimPrefix(targetID, "sub-policy:")
+		for _, sub := range cfg.Subscriptions {
+			if sub.ID == subID {
+				return "订阅策略 · " + sub.Name
+			}
+		}
+		return "订阅策略"
+	case strings.HasPrefix(targetID, "sub-pg:"):
+		rest := strings.TrimPrefix(targetID, "sub-pg:")
+		if idx := strings.IndexByte(rest, ':'); idx > 0 {
+			subID := rest[:idx]
+			groupName := rest[idx+1:]
+			for _, sub := range cfg.Subscriptions {
+				if sub.ID == subID {
+					return sub.Name + " · " + groupName
+				}
+			}
+			return groupName
+		}
+		return rest
 	}
 	for _, g := range cfg.ProxyGroups {
 		if g.ID == targetID {

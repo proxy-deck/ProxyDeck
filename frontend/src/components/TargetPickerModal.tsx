@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Modal, Select, Tag, theme } from 'antd';
-import { ArrowDown, ArrowUp, Check, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Check, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
 
@@ -123,12 +123,23 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
     subscriptions.forEach((sub) => {
       list.push({
         value: `sub-group:${sub.id}`,
-        label: `订阅 · ${sub.name}`,
+        label: `订阅节点池 · ${sub.name}`,
         kind: 'sub',
-        subtitle: `${sub.nodeCount} 个节点`,
+        subtitle: `${sub.nodeCount} 个节点 (最低延迟负载均衡)`,
         searchText: `订阅 ${sub.name} sub-group ${sub.id}`.toLowerCase(),
         sectionKey: 'sub-group',
-        sectionLabel: '订阅规则组',
+        sectionLabel: '订阅节点池',
+      });
+      (sub.proxyGroups || []).forEach((g) => {
+        list.push({
+          value: `sub-pg:${sub.id}:${g.name}`,
+          label: `${g.name}`,
+          kind: 'group',
+          subtitle: `Clash ${g.type} · ${g.proxies.length} 个成员 · ${sub.name}`,
+          searchText: `${g.name} ${g.type} ${sub.name} 订阅代理组`.toLowerCase(),
+          sectionKey: `sub-pg:${sub.id}`,
+          sectionLabel: `订阅代理组 · ${sub.name} (${sub.proxyGroups!.length})`,
+        });
       });
     });
 
@@ -279,6 +290,41 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
     return sections;
   }, [visibleEntries]);
 
+  const renderEntryIcon = (entry: PickerEntry) => {
+    let icon: React.ReactNode;
+    let color: string;
+    let bg: string;
+    if (entry.value === 'DIRECT') {
+      icon = <Zap className="w-4 h-4" />;
+      color = '#389e0d';
+      bg = 'rgba(82, 196, 26, 0.12)';
+    } else if (entry.value === 'REJECT') {
+      icon = <Ban className="w-4 h-4" />;
+      color = '#cf1322';
+      bg = 'rgba(255, 77, 79, 0.12)';
+    } else if (entry.kind === 'group') {
+      icon = <Layers className="w-4 h-4" />;
+      color = '#722ed1';
+      bg = 'rgba(114, 46, 209, 0.12)';
+    } else if (entry.kind === 'sub') {
+      icon = <Cloud className="w-4 h-4" />;
+      color = '#2f54eb';
+      bg = 'rgba(47, 84, 235, 0.12)';
+    } else {
+      icon = <Globe className="w-4 h-4" />;
+      color = '#1677ff';
+      bg = 'rgba(22, 119, 255, 0.1)';
+    }
+    return (
+      <span
+        className="w-8 h-8 rounded-[8px] shrink-0 inline-flex items-center justify-center"
+        style={{ color, backgroundColor: bg }}
+      >
+        {icon}
+      </span>
+    );
+  };
+
   const renderEntry = (entry: PickerEntry) => {
     const selected = entry.value === value;
     return (
@@ -292,6 +338,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
           backgroundColor: selected ? `${token.colorPrimary}12` : 'transparent',
         }}
       >
+        {renderEntryIcon(entry)}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[13px] font-medium truncate">{entry.label}</span>

@@ -79,9 +79,13 @@ type FetchSubscriptionRequest struct {
 
 // FetchSubscriptionResponse carries the parsed subscription snapshot returned by the helper.
 type FetchSubscriptionResponse struct {
-	Nodes      []model.ProxyNode `json:"nodes"`
-	UsedGB     float64           `json:"usedGb"`
-	TotalGB    float64           `json:"totalGb"`
-	ExpireDate string            `json:"expireDate"`
-	FetchedAt  int64             `json:"fetchedAt"`
+	Nodes         []model.ProxyNode                         `json:"nodes"`
+	ProxyGroups   []model.SubscriptionProxyGroup            `json:"proxyGroups,omitempty"`
+	Rules         []string                                  `json:"rules,omitempty"`
+	RuleProviders map[string]model.SubscriptionRuleProvider `json:"ruleProviders,omitempty"`
+	SubRules      map[string][]string                       `json:"subRules,omitempty"`
+	UsedGB        float64                                   `json:"usedGb"`
+	TotalGB       float64                                   `json:"totalGb"`
+	ExpireDate    string                                    `json:"expireDate"`
+	FetchedAt     int64                                     `json:"fetchedAt"`
 }

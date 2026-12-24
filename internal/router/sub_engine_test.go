@@ -1,0 +1,158 @@
+package router
+
+import (
+	"testing"
+
+	"proxydeck/internal/model"
+)
+
+func TestSplitClashRuleNested(t *testing.T) {
+	tp, payload, target, params, ok := SplitClashRule("AND,((DOMAIN-SUFFIX,google.com),(DST-PORT,443)),Proxy,no-resolve")
+	if !ok {
+		t.Fatalf("expected SplitClashRule to succeed")
+	}
+	if tp != "AND" || payload != "((DOMAIN-SUFFIX,google.com),(DST-PORT,443))" || target != "Proxy" {
+		t.Fatalf("unexpected parse: tp=%q payload=%q target=%q", tp, payload, target)
+	}
+	if len(params) != 1 || params[0] != "no-resolve" {
+		t.Fatalf("unexpected params: %v", params)
+	}
+}
+
+func TestTwoStageSubscriptionPolicyRouting(t *testing.T) {
+	sub := model.Subscription{
+		ID:   "sub-a",
+		Name: "订阅A",
+		ProxyGroups: []model.SubscriptionProxyGroup{
+			{
+				Name:     "组A",
+				Type:     "select",
+				Proxies:  []string{"JP-01", "SG-01"},
+				Selected: "JP-01",
+			},
+			{
+				Name:    "组B",
+				Type:    "url-test",
+				Proxies: []string{"US-01"},
+			},
+		},
+		Rules: []string{
+			"DOMAIN-SUFFIX,baidu.com,DIRECT",
+			"DOMAIN-KEYWORD,doubleclick,REJECT",
+			"DOMAIN-SUFFIX,github.com,组A",
+			"AND,((DOMAIN-SUFFIX,openai.com),(DST-PORT,443)),组B",
+			"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+			"MATCH,组A",
+		},
+	}
+	nodes := []model.ProxyNode{
+		{ID: "n-jp", Name: "JP-01", SubscriptionID: "sub-a"},
+		{ID: "n-sg", Name: "SG-01", SubscriptionID: "sub-a"},
+		{ID: "n-us", Name: "US-01", SubscriptionID: "sub-a"},
+		{ID: "n-ov", Name: "我的VPS", SubscriptionID: ""},
+	}
+	labelFn := func(id string) string {
+		switch id {
+		case "DIRECT":
+			return "DIRECT · 直连"
+		case "REJECT":
+			return "REJECT · 阻断"
+		case "n-ov":
+			return "我的VPS"
+		case "sub-pg:sub-a:组A":
+			return "订阅A · 组A"
+		case "sub-pg:sub-a:组B":
+			return "订阅A · 组B"
+		default:
+			return id
+		}
+	}
+
+	rules := []model.RoutingRule{
+		// Exact Layer-1 intercept rule should short-circuit before subscription rules.
+		{
+			ID:        "r-google",
+			Name:      "Google 专线",
+			Processes: []string{"chrome.exe"},
+			Dests:     []string{"google.com"},
+			Target:    "n-ov",
+			Enabled:   true,
+		},
+		// Follow mode for Chrome.
+		{
+			ID:             "r-chrome",
+			Name:           "Chrome 走订阅A",
+			Processes:      []string{"chrome.exe"},
+			Dests:          []string{"*"},
+			Target:         "sub-policy:sub-a",
+			SubscriptionID: "sub-a",
+			SubMode:        "follow",
+			FallbackTarget: "DIRECT",
+			Enabled:        true,
+		},
+		// Override mode for Edge: preserve DIRECT/REJECT, override everything else to n-ov.
+		{
+			ID:             "r-edge",
+			Name:           "Edge 覆写",
+			Processes:      []string{"msedge.exe"},
+			Dests:          []string{"*"},
+			Target:         "sub-policy:sub-a",
+			SubscriptionID: "sub-a",
+			SubMode:        "override",
+			OverrideTarget: "n-ov",
+			FallbackTarget: "DIRECT",
+			Enabled:        true,
+		},
+	}
+
+	eng := NewEngine(rules, labelFn)
+	eng.SetSubscriptionPolicies([]model.Subscription{sub}, nodes, t.TempDir())
+
+	// 1. Layer-1 exact rule wins immediately.
+	dec := eng.MatchFull(MatchMeta{Process: "chrome.exe", Domain: "google.com", DstPort: 443, Network: "tcp"})
+	if !dec.Matched || dec.Rule.ID != "r-google" || dec.Target != "n-ov" || dec.SubRule != "" {
+		t.Fatalf("expected layer-1 intercept, got %+v", dec)
+	}
+
+	// 2. Follow mode -> DIRECT preserved.
+	dec = eng.MatchFull(MatchMeta{Process: "chrome.exe", Domain: "www.baidu.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.SubTarget != "DIRECT" {
+		t.Fatalf("expected DIRECT in follow mode, got %+v", dec)
+	}
+
+	// 3. Follow mode -> REJECT preserved.
+	dec = eng.MatchFull(MatchMeta{Process: "chrome.exe", Domain: "ad.doubleclick.net", DstPort: 443, Network: "tcp"})
+	if dec.Target != "REJECT" {
+		t.Fatalf("expected REJECT in follow mode, got %+v", dec)
+	}
+
+	// 4. Follow mode -> group A (select).
+	dec = eng.MatchFull(MatchMeta{Process: "chrome.exe", Domain: "api.github.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "sub-pg:sub-a:组A" || dec.SubTarget != "组A" || dec.Overridden {
+		t.Fatalf("expected sub-pg:sub-a:组A in follow mode, got %+v", dec)
+	}
+
+	// 5. Follow mode -> AND rule hitting group B.
+	dec = eng.MatchFull(MatchMeta{Process: "chrome.exe", Domain: "api.openai.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "sub-pg:sub-a:组B" || dec.SubTarget != "组B" {
+		t.Fatalf("expected sub-pg:sub-a:组B from AND rule, got %+v", dec)
+	}
+
+	// 6. Override mode -> DIRECT still DIRECT.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "baidu.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.Overridden {
+		t.Fatalf("expected DIRECT preserved in override mode, got %+v", dec)
+	}
+
+	// 7. Override mode -> REJECT still REJECT.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "ad.doubleclick.net", DstPort: 443, Network: "tcp"})
+	if dec.Target != "REJECT" || dec.Overridden {
+		t.Fatalf("expected REJECT preserved in override mode, got %+v", dec)
+	}
+
+	// 8. Override mode -> group A redirected to n-ov.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "github.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "n-ov" || !dec.Overridden || dec.SubTarget != "组A" {
+		t.Fatalf("expected override to n-ov, got %+v", dec)
+	}
+}

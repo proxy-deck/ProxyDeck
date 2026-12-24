@@ -85,7 +85,11 @@ func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, sub
 			fetchedAt = time.Now()
 		}
 		return &subscription.FetchResult{
-			Nodes: nodes,
+			Nodes:         nodes,
+			ProxyGroups:   res.ProxyGroups,
+			Rules:         res.Rules,
+			RuleProviders: res.RuleProviders,
+			SubRules:      res.SubRules,
 			UserInfo: subscription.UserInfo{
 				UsedGB:     res.UsedGB,
 				TotalGB:    res.TotalGB,
@@ -127,6 +131,10 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 		LastUpdated:   fetched.Fetched.Format("2006-01-02 15:04:05"),
 		AutoUpdate:    req.AutoUpdate,
 		IntervalHours: req.IntervalHours,
+		ProxyGroups:   fetched.ProxyGroups,
+		Rules:         fetched.Rules,
+		RuleProviders: fetched.RuleProviders,
+		SubRules:      fetched.SubRules,
 	}
 	err = s.store.Update(func(cfg *model.Config) error {
 		cfg.Subscriptions = append([]model.Subscription{sub}, cfg.Subscriptions...)
@@ -170,6 +178,10 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 		updated.ExpireDate = fetched.UserInfo.ExpireDate
 	}
 	updated.LastUpdated = fetched.Fetched.Format("2006-01-02 15:04:05")
+	updated.ProxyGroups = mergePreservedGroupSelections(target.ProxyGroups, fetched.ProxyGroups)
+	updated.Rules = fetched.Rules
+	updated.RuleProviders = fetched.RuleProviders
+	updated.SubRules = fetched.SubRules
 
 	err = s.store.Update(func(cfg *model.Config) error {
 		for i := range cfg.Subscriptions {
@@ -210,6 +222,66 @@ func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscri
 		return errors.New("未找到对应订阅源")
 	})
 	return sub, err
+}
+
+func mergePreservedGroupSelections(existing, incoming []model.SubscriptionProxyGroup) []model.SubscriptionProxyGroup {
+	if len(incoming) == 0 {
+		return nil
+	}
+	prevSelected := make(map[string]string, len(existing))
+	for _, g := range existing {
+		if g.Selected != "" {
+			prevSelected[g.Name] = g.Selected
+		}
+	}
+	out := make([]model.SubscriptionProxyGroup, len(incoming))
+	copy(out, incoming)
+	for i := range out {
+		sel, ok := prevSelected[out[i].Name]
+		if !ok || sel == "" {
+			continue
+		}
+		for _, member := range out[i].Proxies {
+			if member == sel {
+				out[i].Selected = sel
+				break
+			}
+		}
+	}
+	return out
+}
+
+// SelectSubscriptionGroupMember switches the active member of a Clash select proxy-group inside a subscription.
+func (s *ProxyService) SelectSubscriptionGroupMember(subID, groupName, member string) error {
+	subID = strings.TrimSpace(subID)
+	groupName = strings.TrimSpace(groupName)
+	member = strings.TrimSpace(member)
+	if subID == "" || groupName == "" || member == "" {
+		return errors.New("订阅、代理组和目标成员不能为空")
+	}
+	err := s.store.Update(func(cfg *model.Config) error {
+		for i := range cfg.Subscriptions {
+			if cfg.Subscriptions[i].ID != subID {
+				continue
+			}
+			for j := range cfg.Subscriptions[i].ProxyGroups {
+				if cfg.Subscriptions[i].ProxyGroups[j].Name == groupName {
+					cfg.Subscriptions[i].ProxyGroups[j].Selected = member
+					return nil
+				}
+			}
+			return errors.New("未找到对应订阅代理组")
+		}
+		return errors.New("未找到对应订阅源")
+	})
+	if err != nil {
+		return err
+	}
+	s.registry.SetSubscriptionGroupSelection(subID, groupName, member)
+	if s.onChange != nil {
+		s.onChange()
+	}
+	return nil
 }
 
 func (s *ProxyService) DeleteSubscription(id string) error {

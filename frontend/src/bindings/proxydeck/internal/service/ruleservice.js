@@ -24,6 +24,14 @@ export function DeleteRule(id) {
 }
 
 /**
+ * GetGeoDBStatus returns the readiness and file sizes of mihomo GeoIP/GeoSite/ASN databases.
+ * @returns {$CancellablePromise<model$0.GeoDBStatus>}
+ */
+export function GetGeoDBStatus() {
+    return $Call.ByID(1196640900);
+}
+
+/**
  * @returns {$CancellablePromise<model$0.RoutingRule[] | null>}
  */
 export function ListRules() {
@@ -44,6 +52,15 @@ export function ReorderRules(orderedIDs) {
  */
 export function SaveRule(rule) {
     return $Call.ByID(3242385702, rule);
+}
+
+/**
+ * SetDialer wires a TUN-safe outbound dialer used when downloading GeoDB files.
+ * @param {any} fn
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetDialer(fn) {
+    return $Call.ByID(77130130, fn);
 }
 
 /**
@@ -70,6 +87,14 @@ export function TestMatch(process, domain) {
  */
 export function ToggleRule(id, enabled) {
     return $Call.ByID(585960771, id, enabled);
+}
+
+/**
+ * UpdateGeoDB downloads or refreshes mihomo GeoIP/GeoSite/ASN databases and recompiles subscription rules.
+ * @returns {$CancellablePromise<model$0.GeoDBStatus>}
+ */
+export function UpdateGeoDB() {
+    return $Call.ByID(3264958663);
 }
 
 /**

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Modal, Tag, theme } from 'antd';
+import { Input, Modal, Radio, Segmented, Select, Tag, theme } from 'antd';
 import { Edit3 } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, RoutingRule, Subscription } from '../types';
 import { TargetPickerModal } from '../components/TargetPickerModal';
@@ -93,33 +93,59 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   const [formDestsText, setFormDestsText] = useState('*');
   const [formTarget, setFormTarget] = useState('DIRECT');
   const [formNote, setFormNote] = useState('');
+  const [destMode, setDestMode] = useState<'custom' | 'subscription'>('custom');
+  const [formSubId, setFormSubId] = useState('');
+  const [formSubMode, setFormSubMode] = useState<'follow' | 'override'>('follow');
+  const [formOverrideTarget, setFormOverrideTarget] = useState('');
   const [saving, setSaving] = useState(false);
   const [targetPickerOpen, setTargetPickerOpen] = useState(false);
+  const [pickerFor, setPickerFor] = useState<'target' | 'override'>('target');
 
   useEffect(() => {
     if (!open) return;
+    const defaultSub = subscriptions.find((s) => (s.rules?.length || 0) > 0) || subscriptions[0];
     if (editing) {
       setFormName(editing.name || '');
       setFormProcessesText((editing.processes || []).join('\n'));
       setFormDestsText((editing.dests?.length ? editing.dests : ['*']).join('\n'));
       setFormTarget(editing.target);
       setFormNote(editing.note || '');
+      if ((editing.subMode === 'follow' || editing.subMode === 'override') && editing.subscriptionId) {
+        setDestMode('subscription');
+        setFormSubId(editing.subscriptionId);
+        setFormSubMode(editing.subMode);
+        setFormOverrideTarget(editing.overrideTarget || resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions));
+      } else {
+        setDestMode('custom');
+        setFormSubId(defaultSub?.id || '');
+        setFormSubMode('follow');
+        setFormOverrideTarget(resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions));
+      }
     } else if (initialDraft) {
       setFormName(initialDraft.name || '');
       setFormProcessesText((initialDraft.processes || []).join('\n'));
       setFormDestsText((initialDraft.dests?.length ? initialDraft.dests : ['*']).join('\n'));
-      setFormTarget(
+      const defTarget =
         initialDraft.target && isTargetAvailable(initialDraft.target, proxies, proxyGroups, subscriptions)
           ? initialDraft.target
-          : resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions)
-      );
+          : resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions);
+      setFormTarget(defTarget);
       setFormNote(initialDraft.note || '');
+      setDestMode('custom');
+      setFormSubId(defaultSub?.id || '');
+      setFormSubMode('follow');
+      setFormOverrideTarget(defTarget);
     } else {
+      const defTarget = resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions);
       setFormName('');
       setFormProcessesText('');
       setFormDestsText('*');
-      setFormTarget(resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions));
+      setFormTarget(defTarget);
       setFormNote('');
+      setDestMode('custom');
+      setFormSubId(defaultSub?.id || '');
+      setFormSubMode('follow');
+      setFormOverrideTarget(defTarget);
     }
     setTargetPickerOpen(false);
   }, [open, editing, initialDraft, proxies, proxyGroups, subscriptions]);
@@ -129,21 +155,31 @@ export const RuleModal: React.FC<RuleModalProps> = ({
     try {
       const processes = parseRuleList(formProcessesText);
       const dests = parseRuleList(formDestsText);
-      await onSave({
+      const isSubPolicy = destMode === 'subscription' && Boolean(formSubId);
+      const payload: RoutingRule = {
         id: editing?.id || '',
         name: formName.trim(),
         processes,
-        dests: dests.length ? dests : ['*'],
-        target: formTarget,
+        dests: isSubPolicy ? ['*'] : dests.length ? dests : ['*'],
+        target: isSubPolicy ? `sub-policy:${formSubId}` : formTarget,
         enabled: editing ? editing.enabled : true,
         hits: editing?.hits || 0,
         note: formNote.trim(),
-      });
-      setLastRuleTarget(formTarget);
+        subscriptionId: isSubPolicy ? formSubId : '',
+        subMode: isSubPolicy ? formSubMode : '',
+        overrideTarget: isSubPolicy && formSubMode === 'override' ? formOverrideTarget : '',
+        fallbackTarget: isSubPolicy ? editing?.fallbackTarget || 'DIRECT' : '',
+      };
+      await onSave(payload);
+      if (!isSubPolicy) {
+        setLastRuleTarget(formTarget);
+      }
     } finally {
       setSaving(false);
     }
   };
+
+  const selectedSub = subscriptions.find((s) => s.id === formSubId);
 
   return (
     <>
@@ -182,44 +218,132 @@ export const RuleModal: React.FC<RuleModalProps> = ({
               className="font-mono"
             />
           </div>
-          <div>
-            <div className="mb-1 opacity-75">
-              访问目标{' '}
-              <span className="opacity-60">（每行一个，也可用逗号/分号分隔；域名 / IP / CIDR，留空视为 *）</span>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="opacity-75">
+                访问目标{' '}
+                {destMode === 'custom' && (
+                  <span className="opacity-60">（域名 / IP / CIDR，留空视为 *）</span>
+                )}
+              </div>
+              <Segmented
+                size="small"
+                value={destMode}
+                onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
+                options={[
+                  { label: '自定义目标', value: 'custom' },
+                  { label: '订阅规则', value: 'subscription', disabled: subscriptions.length === 0 },
+                ]}
+              />
             </div>
-            <Input.TextArea
-              autoSize={{ minRows: 2, maxRows: 6 }}
-              value={formDestsText}
-              onChange={(e) => setFormDestsText(e.target.value)}
-              placeholder={'每行一个，例如：\n*.xxx.com\n*.cn\n192.168.0.0/16'}
-              className="font-mono"
-            />
+
+            {destMode === 'custom' ? (
+              <Input.TextArea
+                autoSize={{ minRows: 2, maxRows: 6 }}
+                value={formDestsText}
+                onChange={(e) => setFormDestsText(e.target.value)}
+                placeholder={'每行一个，例如：\n*.xxx.com\n*.cn\n192.168.0.0/16'}
+                className="font-mono"
+              />
+            ) : (
+              <div>
+                <Select
+                  className="w-full"
+                  value={formSubId || undefined}
+                  onChange={setFormSubId}
+                  placeholder="选择要使用的 Clash 订阅规则"
+                  options={subscriptions.map((sub) => ({
+                    value: sub.id,
+                    label: `${sub.name}（${sub.rules?.length || 0} 条规则 · ${sub.proxyGroups?.length || 0} 个代理组）`,
+                  }))}
+                />
+                {selectedSub && (selectedSub.rules?.length || 0) === 0 && (
+                  <div className="mt-1 text-[11px]" style={{ color: token.colorWarning }}>
+                    该订阅暂无 Clash 规则，请先在代理池更新订阅或确认其为 Clash YAML 格式。
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <div>
-            <div className="mb-1 opacity-75">代理方式 *</div>
-            <button
-              type="button"
-              onClick={() => setTargetPickerOpen(true)}
-              title="点击选择代理方式"
-              className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-              style={{
-                borderColor: token.colorBorder,
-                backgroundColor: token.colorBgContainer,
-                color: token.colorText,
-                height: 36,
-              }}
-            >
-              <Tag
-                color={resolveTargetColor(formTarget)}
-                style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+
+          <div className="space-y-2">
+            <div className="opacity-75">出站策略 *</div>
+
+            {destMode === 'custom' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerFor('target');
+                  setTargetPickerOpen(true);
+                }}
+                title="点击选择代理方式"
+                className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
+                style={{
+                  borderColor: token.colorBorder,
+                  backgroundColor: token.colorBgContainer,
+                  color: token.colorText,
+                  height: 36,
+                }}
               >
-                {resolveTargetLabel(formTarget)}
-              </Tag>
-              <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                <Edit3 className="w-3 h-3" />
-                点击选择
-              </span>
-            </button>
+                <Tag
+                  color={resolveTargetColor(formTarget)}
+                  style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {resolveTargetLabel(formTarget)}
+                </Tag>
+                <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
+                  <Edit3 className="w-3 h-3" />
+                  点击选择
+                </span>
+              </button>
+            ) : (
+              <div
+                className="rounded border p-3 space-y-2.5"
+                style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillQuaternary }}
+              >
+                <Radio.Group
+                  value={formSubMode}
+                  onChange={(e) => setFormSubMode(e.target.value)}
+                  className="flex flex-col gap-1.5"
+                >
+                  <Radio value="follow">
+                    <span className="text-xs">使用订阅规则里的代理组策略（原样执行）</span>
+                  </Radio>
+                  <Radio value="override">
+                    <span className="text-xs">手动指定出站策略（保留 DIRECT / REJECT，其余统一走指定代理）</span>
+                  </Radio>
+                </Radio.Group>
+
+                {formSubMode === 'override' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerFor('override');
+                      setTargetPickerOpen(true);
+                    }}
+                    title="点击选择出站策略"
+                    className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
+                    style={{
+                      borderColor: token.colorBorder,
+                      backgroundColor: token.colorBgContainer,
+                      color: token.colorText,
+                      height: 36,
+                    }}
+                  >
+                    <Tag
+                      color={resolveTargetColor(formOverrideTarget)}
+                      style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    >
+                      {resolveTargetLabel(formOverrideTarget)}
+                    </Tag>
+                    <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
+                      <Edit3 className="w-3 h-3" />
+                      点击选择
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div>
             <div className="mb-1 opacity-75">备注说明</div>
@@ -230,12 +354,16 @@ export const RuleModal: React.FC<RuleModalProps> = ({
 
       <TargetPickerModal
         open={targetPickerOpen}
-        value={formTarget}
+        value={pickerFor === 'override' ? formOverrideTarget : formTarget}
         proxies={proxies}
         proxyGroups={proxyGroups}
         subscriptions={subscriptions}
         onSelect={(value) => {
-          setFormTarget(value);
+          if (pickerFor === 'override') {
+            setFormOverrideTarget(value);
+          } else {
+            setFormTarget(value);
+          }
           setTargetPickerOpen(false);
         }}
         onCancel={() => setTargetPickerOpen(false)}

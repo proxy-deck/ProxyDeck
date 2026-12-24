@@ -13,10 +13,13 @@ import (
 
 // Engine evaluates top-to-bottom priority routing rules safely across goroutines.
 type Engine struct {
-	mu      sync.RWMutex
-	rules   []model.RoutingRule
-	hits    map[string]int64
-	labelFn func(targetID string) string
+	mu          sync.RWMutex
+	rules       []model.RoutingRule
+	hits        map[string]int64
+	labelFn     func(targetID string) string
+	subPolicies map[string]*subPolicy
+	subMeta     map[string]model.Subscription
+	subNodeIDs  map[string]map[string]string
 }
 
 // NewEngine creates a routing engine seeded with initial rules.
@@ -115,7 +118,6 @@ func (e *Engine) Match(process, domain, ip string) (model.RoutingRule, int, bool
 // MatchTest evaluates rules without mutating hit counters.
 func (e *Engine) MatchTest(process, dest string) model.RuleMatchResult {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
 	domain := dest
 	ip := ""
 	if addr, err := netip.ParseAddr(strings.TrimSpace(dest)); err == nil {
@@ -123,19 +125,32 @@ func (e *Engine) MatchTest(process, dest string) model.RuleMatchResult {
 	}
 	idx, ok := e.findMatchLocked(process, domain, ip)
 	if !ok {
+		e.mu.RUnlock()
 		return model.RuleMatchResult{Matched: false}
 	}
 	r := e.rules[idx]
 	r.Hits = e.hits[r.ID]
-	label := r.Target
-	if e.labelFn != nil {
-		label = e.labelFn(r.Target)
-	}
+	labelFn := e.labelFn
+	subMeta := e.subMeta[r.SubscriptionID]
+	subNodes := e.subNodeIDs[r.SubscriptionID]
+	e.mu.RUnlock()
+
+	dec := e.resolveDecision(r, idx+1, MatchMeta{
+		Process: process,
+		Domain:  domain,
+		DstIP:   ip,
+		Network: "tcp",
+	}, subMeta, subNodes, labelFn)
 	return model.RuleMatchResult{
-		Matched:     true,
-		Index:       idx + 1,
-		Rule:        &r,
-		TargetLabel: label,
+		Matched:        true,
+		Index:          dec.Index,
+		Rule:           &r,
+		TargetLabel:    dec.TargetLabel,
+		SubRule:        dec.SubRule,
+		SubTarget:      dec.SubTarget,
+		FinalTarget:    dec.Target,
+		Overridden:     dec.Overridden,
+		ResolutionPath: dec.ResolutionPath,
 	}
 }
 

@@ -1,21 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Empty, Input, Modal, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { App, Button, Card, Empty, Input, Modal, Popover, Select, Switch, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
+  Database,
   Edit3,
   GripVertical,
   Layers,
   Lock,
   Plus,
+  RefreshCw,
   Search,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
+import type { GeoDBStatus, ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
+import { api, isWailsRuntime } from '../api/client';
 import { isCatchAllRule, latencyColorClass } from '../utils/format';
 import { TargetPickerModal } from '../components/TargetPickerModal';
 import { VirtualDataTable } from '../components/VirtualDataTable';
@@ -77,6 +80,28 @@ export const RulesView: React.FC<RulesViewProps> = ({
   const [testProc, setTestProc] = useState('chrome.exe');
   const [testDomain, setTestDomain] = useState('api.example.com');
   const [simResult, setSimResult] = useState<RuleMatchResult | null>(null);
+  const [geoStatus, setGeoStatus] = useState<GeoDBStatus | null>(null);
+  const [updatingGeo, setUpdatingGeo] = useState(false);
+  const { message } = App.useApp();
+
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    api.rule.getGeoDBStatus().then(setGeoStatus).catch(() => {});
+  }, []);
+
+  const handleUpdateGeoDB = async () => {
+    if (!isWailsRuntime()) return;
+    setUpdatingGeo(true);
+    try {
+      const next = await api.rule.updateGeoDB();
+      setGeoStatus(next);
+      message.success('GeoDB 数据文件已更新');
+    } catch (err) {
+      message.error(`更新 GeoDB 失败：${String(err)}`);
+    } finally {
+      setUpdatingGeo(false);
+    }
+  };
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -111,14 +136,16 @@ export const RulesView: React.FC<RulesViewProps> = ({
     const q = search.trim().toLowerCase();
     return rules.filter((r) => {
       const isDirect = r.target === 'DIRECT' || r.target === 'REJECT';
-      const isSub = r.target.startsWith('sub-group:');
+      const isSubPolicy = (r.subMode === 'follow' || r.subMode === 'override') && Boolean(r.subscriptionId);
+      const isSub = !isSubPolicy && r.target.startsWith('sub-group:');
       const isGroup = proxyGroups.some((g) => g.id === r.target);
       const okMode =
         modeFilter === 'ALL' ||
         (modeFilter === 'DIRECT' && isDirect) ||
+        (modeFilter === 'SUB_POLICY' && isSubPolicy) ||
         (modeFilter === 'SUB' && isSub) ||
         (modeFilter === 'GROUP' && isGroup) ||
-        (modeFilter === 'NODE' && !isDirect && !isSub && !isGroup);
+        (modeFilter === 'NODE' && !isDirect && !isSub && !isSubPolicy && !isGroup);
       const okQ =
         !q ||
         getRuleName(r).toLowerCase().includes(q) ||
@@ -298,15 +325,29 @@ export const RulesView: React.FC<RulesViewProps> = ({
         cell: ({ row }) => {
           const rule = row.original;
           const isSimHit = simOpen && simResult?.rule?.id === rule.id;
+          const isSubPolicy = (rule.subMode === 'follow' || rule.subMode === 'override') && Boolean(rule.subscriptionId);
+          const sub = isSubPolicy ? subscriptions.find((s) => s.id === rule.subscriptionId) : undefined;
           return (
             <div className="min-w-0 w-full">
               <div className="flex items-center gap-1.5 min-w-0">
-                <div
-                  className="font-mono text-xs truncate flex-1 min-w-0 select-text"
-                  title={(rule.dests?.length ? rule.dests : ['*']).join('\n')}
-                >
-                  {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
-                </div>
+                {isSubPolicy ? (
+                  <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                    <Tag color="geekblue" style={{ margin: 0, flexShrink: 0 }}>
+                      订阅规则
+                    </Tag>
+                    <span className="text-xs truncate">
+                      {sub?.name || rule.subscriptionId}
+                      {sub?.rules?.length ? ` (${sub.rules.length} 条)` : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <div
+                    className="font-mono text-xs truncate flex-1 min-w-0 select-text"
+                    title={(rule.dests?.length ? rule.dests : ['*']).join('\n')}
+                  >
+                    {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
+                  </div>
+                )}
                 {isSimHit && (
                   <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
                     模拟命中
@@ -329,11 +370,48 @@ export const RulesView: React.FC<RulesViewProps> = ({
       {
         id: 'target',
         header: '代理方式',
-        size: 150,
-        minSize: 90,
+        size: 190,
+        minSize: 120,
         enableSorting: false,
         cell: ({ row }) => {
           const rule = row.original;
+          const isSubPolicy = (rule.subMode === 'follow' || rule.subMode === 'override') && Boolean(rule.subscriptionId);
+          if (isSubPolicy) {
+            const sub = subscriptions.find((s) => s.id === rule.subscriptionId);
+            const subName = sub?.name || '订阅';
+            const isOverride = rule.subMode === 'override' && Boolean(rule.overrideTarget);
+            const badgeText = isOverride
+              ? resolveTargetLabel(rule.overrideTarget!)
+              : '遵循订阅代理组';
+            const badgeColor = isOverride ? resolveTargetColor(rule.overrideTarget!) : 'geekblue';
+            return (
+              <button
+                type="button"
+                onClick={() => openEdit(rule)}
+                title={
+                  isOverride
+                    ? `使用 ${subName} 规则（保留 DIRECT/REJECT），其余命中统一走 ${badgeText}`
+                    : `使用 ${subName} 规则里的代理组策略`
+                }
+                className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
+              >
+                <Tag
+                  color={badgeColor}
+                  style={{
+                    margin: 0,
+                    maxWidth: '100%',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {badgeText}
+                </Tag>
+                <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
+              </button>
+            );
+          }
           return (
             <button
               type="button"
@@ -573,15 +651,28 @@ export const RulesView: React.FC<RulesViewProps> = ({
                     {getRuleName(simResult.rule)}
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
+                  {simResult.subRule && (
+                    <>
+                      <span
+                        className="font-mono text-[11px] truncate max-w-[200px]"
+                        style={{ color: token.colorTextSecondary }}
+                        title={simResult.subRule}
+                      >
+                        {simResult.subRule}
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
+                    </>
+                  )}
                   <span
                     className="inline-flex items-center gap-1.5 font-medium shrink-0"
                     style={{ color: matchedAccent }}
+                    title={simResult.resolutionPath || simResult.targetLabel}
                   >
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                       style={{ backgroundColor: matchedAccent }}
                     />
-                    {resolveTargetLabel(simResult.rule.target)}
+                    {simResult.resolutionPath || simResult.targetLabel || resolveTargetLabel(simResult.rule.target)}
                   </span>
                 </div>
               ) : (
@@ -624,12 +715,59 @@ export const RulesView: React.FC<RulesViewProps> = ({
               style={{ width: 176 }}
               options={[
                 { value: 'ALL', label: '全部代理方式' },
+                { value: 'SUB_POLICY', label: '订阅策略规则' },
                 { value: 'NODE', label: '单个代理节点' },
                 { value: 'GROUP', label: '代理组 (LB / Chain)' },
-                { value: 'SUB', label: '订阅规则组' },
+                { value: 'SUB', label: '订阅节点池 (LB)' },
                 { value: 'DIRECT', label: '直连 / 阻断' },
               ]}
             />
+            <Popover
+              trigger="click"
+              placement="bottomRight"
+              title="GeoIP / GeoSite / ASN 数据库"
+              content={
+                <div className="w-[300px] space-y-2.5 text-xs">
+                  <div className="opacity-65 break-all font-mono">
+                    {geoStatus?.dir || '未初始化'}
+                  </div>
+                  <div className="space-y-1.5">
+                    {(geoStatus?.files || []).map((f) => (
+                      <div key={f.name} className="flex items-center justify-between gap-2">
+                        <span className="font-mono">{f.name}</span>
+                        {f.exists ? (
+                          <Tag color="green" style={{ margin: 0 }}>
+                            {(f.sizeBytes / 1024 / 1024).toFixed(1)} MB
+                          </Tag>
+                        ) : (
+                          <Tag color="orange" style={{ margin: 0 }}>
+                            未下载
+                          </Tag>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <Button
+                    type="primary"
+                    size="small"
+                    block
+                    icon={<RefreshCw className="w-3 h-3" />}
+                    loading={updatingGeo}
+                    onClick={handleUpdateGeoDB}
+                  >
+                    下载 / 更新 GeoDB
+                  </Button>
+                </div>
+              }
+            >
+              <Button
+                type="text"
+                icon={<Database className="w-3.5 h-3.5" />}
+                style={geoStatus && !geoStatus.ready ? { color: token.colorWarning } : undefined}
+              >
+                GeoDB
+              </Button>
+            </Popover>
             <Button
               type="text"
               icon={<Terminal className="w-3.5 h-3.5" />}

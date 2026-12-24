@@ -18,6 +18,7 @@ var schemaStatements = []string{
 		last_updated   TEXT NOT NULL DEFAULT '',
 		auto_update    INTEGER NOT NULL DEFAULT 0,
 		interval_hours INTEGER NOT NULL DEFAULT 24,
+		policy_json    TEXT NOT NULL DEFAULT '',
 		sort_order     INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE TABLE IF NOT EXISTS proxies (
@@ -64,13 +65,17 @@ var schemaStatements = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_proxy_group_members_member_id ON proxy_group_members(member_id)`,
 	`CREATE TABLE IF NOT EXISTS routing_rules (
-		id       TEXT PRIMARY KEY,
-		name     TEXT NOT NULL DEFAULT '',
-		target   TEXT NOT NULL,
-		enabled  INTEGER NOT NULL DEFAULT 1,
-		hits     INTEGER NOT NULL DEFAULT 0,
-		note     TEXT NOT NULL DEFAULT '',
-		priority INTEGER NOT NULL DEFAULT 0
+		id              TEXT PRIMARY KEY,
+		name            TEXT NOT NULL DEFAULT '',
+		target          TEXT NOT NULL,
+		enabled         INTEGER NOT NULL DEFAULT 1,
+		hits            INTEGER NOT NULL DEFAULT 0,
+		note            TEXT NOT NULL DEFAULT '',
+		subscription_id TEXT NOT NULL DEFAULT '',
+		sub_mode        TEXT NOT NULL DEFAULT '',
+		override_target TEXT NOT NULL DEFAULT '',
+		fallback_target TEXT NOT NULL DEFAULT '',
+		priority        INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_routing_rules_enabled_priority ON routing_rules(enabled, priority)`,
 	`CREATE TABLE IF NOT EXISTS routing_rule_matchers (
@@ -150,8 +155,51 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("migrate sqlite: %w", err)
 		}
 	}
+	// Additive column migrations for existing databases.
+	alterColumns := []struct {
+		table  string
+		column string
+		def    string
+	}{
+		{"subscriptions", "policy_json", "TEXT NOT NULL DEFAULT ''"},
+		{"routing_rules", "subscription_id", "TEXT NOT NULL DEFAULT ''"},
+		{"routing_rules", "sub_mode", "TEXT NOT NULL DEFAULT ''"},
+		{"routing_rules", "override_target", "TEXT NOT NULL DEFAULT ''"},
+		{"routing_rules", "fallback_target", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range alterColumns {
+		if err := d.ensureColumn(c.table, c.column, c.def); err != nil {
+			return fmt.Errorf("migrate sqlite column %s.%s: %w", c.table, c.column, err)
+		}
+	}
 	if _, err := d.sqlDB.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return fmt.Errorf("set sqlite user_version: %w", err)
 	}
 	return nil
+}
+
+func (d *DB) ensureColumn(table, column, def string) error {
+	rows, err := d.sqlDB.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt any
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = d.sqlDB.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, def))
+	return err
 }

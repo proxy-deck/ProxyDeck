@@ -37,6 +37,28 @@ export interface ProxyNode {
   extra?: ProxyExtra;
 }
 
+export interface SubscriptionProxyGroup {
+  name: string;
+  type: 'select' | 'url-test' | 'fallback' | 'load-balance' | 'relay' | string;
+  proxies: string[];
+  url?: string;
+  interval?: number;
+  tolerance?: number;
+  strategy?: string;
+  selected?: string;
+}
+
+export interface SubscriptionRuleProvider {
+  name: string;
+  type: string;
+  behavior?: string;
+  format?: string;
+  url?: string;
+  path?: string;
+  interval?: number;
+  rawJson?: string;
+}
+
 export interface Subscription {
   id: string;
   name: string;
@@ -48,6 +70,10 @@ export interface Subscription {
   lastUpdated: string;
   autoUpdate: boolean;
   intervalHours: number;
+  proxyGroups?: SubscriptionProxyGroup[];
+  rules?: string[];
+  ruleProviders?: Record<string, SubscriptionRuleProvider>;
+  subRules?: Record<string, string[]>;
 }
 
 export interface AddSubscriptionRequest {
@@ -79,6 +105,23 @@ export interface RoutingRule {
   enabled: boolean;
   hits: number;
   note?: string;
+  subscriptionId?: string;
+  subMode?: '' | 'follow' | 'override' | string;
+  overrideTarget?: string;
+  fallbackTarget?: string;
+}
+
+export interface GeoDBFile {
+  name: string;
+  exists: boolean;
+  sizeBytes: number;
+  updatedAt?: string;
+}
+
+export interface GeoDBStatus {
+  dir: string;
+  ready: boolean;
+  files: GeoDBFile[];
 }
 
 export interface RuleMatchResult {
@@ -86,6 +129,11 @@ export interface RuleMatchResult {
   index: number;
   rule?: RoutingRule;
   targetLabel: string;
+  subRule?: string;
+  subTarget?: string;
+  finalTarget?: string;
+  overridden?: boolean;
+  resolutionPath?: string;
 }
 
 export interface ActiveConnection {
@@ -100,6 +148,8 @@ export interface ActiveConnection {
   ruleId: string;
   ruleLabel: string;
   target: string;
+  subRule?: string;
+  resolutionPath?: string;
   startTimeUnix: number;
   durationSec: number;
   upBytes: number;
@@ -121,6 +171,8 @@ export interface ConnectionLog {
   targetLabel?: string;
   reasonType: 'RULE' | 'FALLBACK' | string;
   reason: string;
+  subRule?: string;
+  resolutionPath?: string;
 }
 
 export interface ConnectionLogQuery {

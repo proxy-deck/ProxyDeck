@@ -61,7 +61,12 @@ func main() {
 	subMgr := subscription.NewManagerWithDialer(hooks.DialContext)
 	proxySvc := service.NewProxyService(store, registry, subMgr)
 
+	mihomoHome := ""
+	if base, err := os.UserConfigDir(); err == nil && base != "" {
+		mihomoHome = base + "/ProxyDeck/mihomo"
+	}
 	ruleEng := router.NewEngine(cfg.Rules, proxySvc.ResolveTargetLabel)
+	ruleEng.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHome)
 	dnsEng, err := dns.NewEngine(cfg.DNS, cfg.StaticDNS, cfg.ExcludedDomains, cfg.Settings.LogRetention, registry)
 	if err != nil {
 		slog.Error("init dns engine failed", "error", err)
@@ -76,10 +81,15 @@ func main() {
 
 	appSvc := service.NewAppService(store, tunEng, dnsEng, trk, helperClient)
 	ruleSvc := service.NewRuleService(store, ruleEng)
+	ruleSvc.SetDialer(hooks.DialContext)
 	connSvc := service.NewConnectionService(trk, helperClient)
 	dnsSvc := service.NewDNSService(store, dnsEng, helperClient)
 
-	proxySvc.SetOnChange(appSvc.SyncHelperConfig)
+	proxySvc.SetOnChange(func() {
+		latest := store.Get()
+		ruleEng.SetSubscriptionPolicies(latest.Subscriptions, latest.Proxies, mihomoHome)
+		appSvc.SyncHelperConfig()
+	})
 	ruleSvc.SetOnChange(appSvc.SyncHelperConfig)
 	dnsSvc.SetOnChange(appSvc.SyncHelperConfig)
 

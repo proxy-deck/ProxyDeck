@@ -16,6 +16,7 @@ import type {
   DNSLogEntry,
   DNSLogPage,
   DNSLogQuery,
+  GeoDBStatus,
   ProxyGroup,
   ProxyNode,
   RoutingRule,
@@ -97,6 +98,8 @@ export const api = {
     listGroups: async (): Promise<ProxyGroup[]> => (((await ProxySvc.ListGroups()) || []) as unknown as ProxyGroup[]).map(normGroup),
     saveGroup: async (grp: ProxyGroup): Promise<ProxyGroup> => normGroup((await ProxySvc.SaveGroup(grp as never)) as unknown as ProxyGroup),
     removeGroup: (id: string) => ProxySvc.DeleteGroup(id),
+    selectSubGroupMember: (subId: string, groupName: string, member: string) =>
+      ProxySvc.SelectSubscriptionGroupMember(subId, groupName, member),
   },
   rule: {
     list: async (): Promise<RoutingRule[]> => (((await RuleSvc.ListRules()) || []) as unknown as RoutingRule[]).map(normRule),
@@ -109,6 +112,8 @@ export const api = {
       const res = (await RuleSvc.TestMatch(process, domain)) as unknown as RuleMatchResult;
       return res?.rule ? { ...res, rule: normRule(res.rule) } : res;
     },
+    getGeoDBStatus: async (): Promise<GeoDBStatus> => (await RuleSvc.GetGeoDBStatus()) as unknown as GeoDBStatus,
+    updateGeoDB: async (): Promise<GeoDBStatus> => (await RuleSvc.UpdateGeoDB()) as unknown as GeoDBStatus,
   },
   conn: {
     listActive: async (): Promise<ActiveConnection[]> => ((await ConnSvc.ListActive()) || []) as unknown as ActiveConnection[],

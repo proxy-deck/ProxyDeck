@@ -123,11 +123,25 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 	// instead of failing foreign key validation.
 	validSubs := make(map[string]struct{}, len(cfg.Subscriptions))
 	for i, sub := range cfg.Subscriptions {
+		policyJSON := ""
+		if len(sub.ProxyGroups) > 0 || len(sub.Rules) > 0 || len(sub.RuleProviders) > 0 || len(sub.SubRules) > 0 {
+			pol := subscriptionPolicyBlob{
+				ProxyGroups:   sub.ProxyGroups,
+				Rules:         sub.Rules,
+				RuleProviders: sub.RuleProviders,
+				SubRules:      sub.SubRules,
+			}
+			data, err := json.Marshal(pol)
+			if err != nil {
+				return fmt.Errorf("marshal subscription policy %s: %w", sub.ID, err)
+			}
+			policyJSON = string(data)
+		}
 		if _, err := tx.Exec(
-			`INSERT INTO subscriptions (id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, sort_order)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO subscriptions (id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, policy_json, sort_order)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			sub.ID, sub.Name, sub.URL, sub.NodeCount, sub.UsedGB, sub.TotalGB,
-			sub.ExpireDate, sub.LastUpdated, boolToInt(sub.AutoUpdate), sub.IntervalHours, i,
+			sub.ExpireDate, sub.LastUpdated, boolToInt(sub.AutoUpdate), sub.IntervalHours, policyJSON, i,
 		); err != nil {
 			return fmt.Errorf("insert subscription %s: %w", sub.ID, err)
 		}
@@ -181,9 +195,10 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 
 	for i, r := range cfg.Rules {
 		if _, err := tx.Exec(
-			`INSERT INTO routing_rules (id, name, target, enabled, hits, note, priority)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			r.ID, r.Name, r.Target, boolToInt(r.Enabled), r.Hits, r.Note, i,
+			`INSERT INTO routing_rules (id, name, target, enabled, hits, note, subscription_id, sub_mode, override_target, fallback_target, priority)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.Name, r.Target, boolToInt(r.Enabled), r.Hits, r.Note,
+			r.SubscriptionID, r.SubMode, r.OverrideTarget, r.FallbackTarget, i,
 		); err != nil {
 			return fmt.Errorf("insert routing rule %s: %w", r.ID, err)
 		}
@@ -315,9 +330,16 @@ func (d *DB) hasConfigDataLocked() (bool, error) {
 	return false, nil
 }
 
+type subscriptionPolicyBlob struct {
+	ProxyGroups   []model.SubscriptionProxyGroup            `json:"proxyGroups,omitempty"`
+	Rules         []string                                  `json:"rules,omitempty"`
+	RuleProviders map[string]model.SubscriptionRuleProvider `json:"ruleProviders,omitempty"`
+	SubRules      map[string][]string                       `json:"subRules,omitempty"`
+}
+
 func (d *DB) loadSubscriptionsLocked() ([]model.Subscription, error) {
 	rows, err := d.sqlDB.Query(
-		`SELECT id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours
+		`SELECT id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, policy_json
 		 FROM subscriptions ORDER BY sort_order ASC, id ASC`,
 	)
 	if err != nil {
@@ -329,10 +351,21 @@ func (d *DB) loadSubscriptionsLocked() ([]model.Subscription, error) {
 	for rows.Next() {
 		var s model.Subscription
 		var autoUpdate int
-		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.NodeCount, &s.UsedGB, &s.TotalGB, &s.ExpireDate, &s.LastUpdated, &autoUpdate, &s.IntervalHours); err != nil {
+		var policyJSON string
+		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.NodeCount, &s.UsedGB, &s.TotalGB, &s.ExpireDate, &s.LastUpdated, &autoUpdate, &s.IntervalHours, &policyJSON); err != nil {
 			return nil, fmt.Errorf("scan subscription: %w", err)
 		}
 		s.AutoUpdate = autoUpdate != 0
+		if policyJSON != "" {
+			var pol subscriptionPolicyBlob
+			if err := json.Unmarshal([]byte(policyJSON), &pol); err != nil {
+				return nil, fmt.Errorf("unmarshal subscription policy %s: %w", s.ID, err)
+			}
+			s.ProxyGroups = pol.ProxyGroups
+			s.Rules = pol.Rules
+			s.RuleProviders = pol.RuleProviders
+			s.SubRules = pol.SubRules
+		}
 		items = append(items, s)
 	}
 	return items, rows.Err()
@@ -418,7 +451,7 @@ func (d *DB) loadProxyGroupsLocked() ([]model.ProxyGroup, error) {
 
 func (d *DB) loadRoutingRulesLocked() ([]model.RoutingRule, error) {
 	rows, err := d.sqlDB.Query(
-		`SELECT id, name, target, enabled, hits, note
+		`SELECT id, name, target, enabled, hits, note, subscription_id, sub_mode, override_target, fallback_target
 		 FROM routing_rules ORDER BY priority ASC, id ASC`,
 	)
 	if err != nil {
@@ -431,7 +464,7 @@ func (d *DB) loadRoutingRulesLocked() ([]model.RoutingRule, error) {
 	for rows.Next() {
 		var r model.RoutingRule
 		var enabled int
-		if err := rows.Scan(&r.ID, &r.Name, &r.Target, &enabled, &r.Hits, &r.Note); err != nil {
+		if err := rows.Scan(&r.ID, &r.Name, &r.Target, &enabled, &r.Hits, &r.Note, &r.SubscriptionID, &r.SubMode, &r.OverrideTarget, &r.FallbackTarget); err != nil {
 			return nil, fmt.Errorf("scan routing rule: %w", err)
 		}
 		r.Enabled = enabled != 0

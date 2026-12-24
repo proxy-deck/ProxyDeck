@@ -28,6 +28,7 @@ import {
 import { ProxyModal } from './ProxyModal';
 import { ProxyGroupModal } from './ProxyGroupModal';
 import { SubscriptionModal } from './SubscriptionModal';
+import { SubscriptionPolicyDrawer } from './SubscriptionPolicyDrawer';
 import { enNumericCollator, sortRows, useTableSort, zhCollator } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 import { api, isWailsRuntime } from '../api/client';
@@ -68,6 +69,7 @@ interface ProxyPoolViewProps {
   onDeleteSub: (sub: Subscription) => Promise<void>;
   onSaveGroup: (grp: ProxyGroup) => Promise<void>;
   onDeleteGroup: (grp: ProxyGroup) => Promise<void>;
+  onSelectSubGroupMember?: (subId: string, groupName: string, member: string) => Promise<void>;
 }
 
 export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
@@ -88,6 +90,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   onDeleteSub,
   onSaveGroup,
   onDeleteGroup,
+  onSelectSubGroupMember,
 }) => {
   const { token } = theme.useToken();
   const { modal } = App.useApp();
@@ -129,6 +132,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const [subModalOpen, setSubModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ProxyGroup | null>(null);
+  const [policyDrawerSubId, setPolicyDrawerSubId] = useState<string | null>(null);
+  const policyDrawerSub = useMemo(
+    () => (policyDrawerSubId ? subscriptions.find((s) => s.id === policyDrawerSubId) || null : null),
+    [policyDrawerSubId, subscriptions]
+  );
 
   const subscriptionByName = useMemo(() => {
     const map = new Map<string, Subscription>();
@@ -657,7 +665,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
               [
                 { key: 'nodes', label: `代理节点 (${proxies.length})` },
                 { key: 'subs', label: `Clash 订阅源 (${subscriptions.length})` },
-                { key: 'groups', label: `代理组 (${proxyGroups.length})` },
+                { key: 'groups', label: `代理组 (${proxyGroups.length + subscriptions.reduce((acc, s) => acc + (s.proxyGroups?.length || 0), 0)})` },
               ] as const
             ).map((tab) => {
               const active = subTab === tab.key;
@@ -806,6 +814,16 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                             <Tag color="blue" style={{ margin: 0 }}>
                               {sub.nodeCount} 节点
                             </Tag>
+                            {(sub.proxyGroups?.length || 0) > 0 && (
+                              <Tag color="geekblue" style={{ margin: 0 }}>
+                                {sub.proxyGroups?.length} 策略组
+                              </Tag>
+                            )}
+                            {(sub.rules?.length || 0) > 0 && (
+                              <Tag color="purple" style={{ margin: 0 }}>
+                                {sub.rules?.length} 规则
+                              </Tag>
+                            )}
                             {syncError && (
                               <Tag color="error" style={{ margin: 0 }}>
                                 更新失败
@@ -815,6 +833,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                           <div className="text-[11px] font-mono truncate mt-1 opacity-60">{sub.url}</div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            size="small"
+                            onClick={() => setPolicyDrawerSubId(sub.id)}
+                          >
+                            策略
+                          </Button>
                           <Button
                             size="small"
                             onClick={() => {
@@ -900,11 +924,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
 
         {/* Tab 3: Proxy Groups */}
         {subTab === 'groups' && (
-          <div className="flex-1 min-h-0 overflow-y-auto p-4">
-            {proxyGroups.length === 0 ? (
-              <Empty description="暂无代理组，点击右上角「新建代理组」创建负载均衡或链式代理组" className="py-8" />
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-6">
+            {proxyGroups.length === 0 && subscriptions.every((s) => (s.proxyGroups?.length || 0) === 0) ? (
+              <Empty description="暂无代理组，点击右上角「新建代理组」，或更新 Clash 订阅自动同步代理组" className="py-8" />
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 items-start">
+              <>
+                {proxyGroups.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="text-xs font-medium opacity-70">自定义代理组 ({proxyGroups.length})</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 items-start">
                 {proxyGroups.map((grp) => {
                   const isChain = grp.mode === 'chain';
                   const isExpanded = Boolean(expandedGroups[grp.id]);
@@ -1295,7 +1323,84 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                     </div>
                   );
                 })}
-              </div>
+                    </div>
+                  </div>
+                )}
+
+                {subscriptions
+                  .filter((sub) => (sub.proxyGroups?.length || 0) > 0)
+                  .map((sub) => (
+                    <div key={sub.id} className="space-y-3">
+                      <div className="flex items-center gap-2 text-xs font-medium opacity-70">
+                        <span>订阅代理组 · {sub.name}</span>
+                        <Tag color="geekblue" style={{ margin: 0 }}>
+                          {sub.proxyGroups!.length} 组
+                        </Tag>
+                        {(sub.rules?.length || 0) > 0 && (
+                          <Tag color="purple" style={{ margin: 0 }}>
+                            {sub.rules!.length} 条规则
+                          </Tag>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 items-start">
+                        {sub.proxyGroups!.map((g) => {
+                          const isSelect = g.type.toLowerCase() === 'select';
+                          const currentVal = g.selected || g.proxies[0] || '';
+                          return (
+                            <div
+                              key={`${sub.id}:${g.name}`}
+                              className="rounded-[8px] border p-3.5 flex flex-col gap-2.5"
+                              style={{
+                                backgroundColor: token.colorFillAlter,
+                                borderColor: token.colorBorderSecondary,
+                              }}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="font-medium text-[13px] truncate" title={g.name}>
+                                  {g.name}
+                                </div>
+                                <Tag
+                                  color={
+                                    g.type === 'select'
+                                      ? 'blue'
+                                      : g.type === 'url-test'
+                                      ? 'green'
+                                      : g.type === 'fallback'
+                                      ? 'orange'
+                                      : g.type === 'relay'
+                                      ? 'purple'
+                                      : 'cyan'
+                                  }
+                                  style={{ margin: 0, flexShrink: 0 }}
+                                >
+                                  {g.type}
+                                </Tag>
+                              </div>
+                              {isSelect ? (
+                                <Select
+                                  size="small"
+                                  className="w-full"
+                                  showSearch
+                                  value={currentVal}
+                                  onChange={(val) => onSelectSubGroupMember?.(sub.id, g.name, val)}
+                                  options={g.proxies.map((m) => ({ value: m, label: m }))}
+                                />
+                              ) : (
+                                <div className="text-[11px] opacity-65 font-mono truncate" title={g.proxies.join(' · ')}>
+                                  {g.proxies.slice(0, 6).join(' · ')}
+                                  {g.proxies.length > 6 ? ` … (${g.proxies.length})` : ''}
+                                </div>
+                              )}
+                              <div className="text-[11px] opacity-55 tabular-nums">
+                                共 {g.proxies.length} 个成员 · 来自 {sub.name}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+              </>
             )}
           </div>
         )}
@@ -1332,6 +1437,16 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           await onSaveGroup(grp);
           setGroupModalOpen(false);
           setSubTab('groups');
+        }}
+      />
+
+      <SubscriptionPolicyDrawer
+        subscription={policyDrawerSub}
+        onClose={() => setPolicyDrawerSubId(null)}
+        onSelectGroupMember={async (subId, groupName, member) => {
+          if (onSelectSubGroupMember) {
+            await onSelectSubGroupMember(subId, groupName, member);
+          }
         }}
       />
     </div>

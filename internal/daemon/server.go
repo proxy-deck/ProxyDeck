@@ -62,6 +62,7 @@ func NewServer(socketPath string) (*Server, error) {
 		subs:       subscription.NewManagerWithDialer(hooks.DialContext),
 	}
 	s.router = router.NewEngine(cfg.Rules, s.resolveTargetLabel)
+	s.router.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHomeDir())
 	dnsEng, err := dns.NewEngine(cfg.DNS, cfg.StaticDNS, cfg.ExcludedDomains, cfg.Settings.LogRetention, reg)
 	if err != nil {
 		return nil, err
@@ -158,6 +159,7 @@ func (s *Server) applyConfig(cfg model.Config) error {
 		return err
 	}
 	s.router.SetRules(cfg.Rules)
+	s.router.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHomeDir())
 	if err := s.dns.UpdateConfig(cfg.DNS); err != nil {
 		return err
 	}
@@ -169,6 +171,13 @@ func (s *Server) applyConfig(cfg model.Config) error {
 		_ = s.db.SaveConfig(cfg)
 	}
 	return nil
+}
+
+func mihomoHomeDir() string {
+	if base, err := os.UserConfigDir(); err == nil && base != "" {
+		return base + "/ProxyDeck/mihomo"
+	}
+	return ""
 }
 
 func (s *Server) resolveTargetLabel(targetID string) string {

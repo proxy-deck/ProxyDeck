@@ -14,11 +14,15 @@ import (
 	"proxydeck/internal/model"
 )
 
-// FetchResult holds the parsed nodes and metadata from a subscription pull.
+// FetchResult holds the parsed nodes, policy, and metadata from a subscription pull.
 type FetchResult struct {
-	Nodes    []model.ProxyNode
-	UserInfo UserInfo
-	Fetched  time.Time
+	Nodes         []model.ProxyNode
+	ProxyGroups   []model.SubscriptionProxyGroup
+	Rules         []string
+	RuleProviders map[string]model.SubscriptionRuleProvider
+	SubRules      map[string][]string
+	UserInfo      UserInfo
+	Fetched       time.Time
 }
 
 // Manager handles HTTP subscription fetching and background auto-update scheduling.
@@ -89,17 +93,21 @@ func (m *Manager) FetchWithTimeout(ctx context.Context, subURL, subID, subName s
 		slog.Error("subscription body read failed", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "error", err)
 		return nil, fmt.Errorf("read subscription body: %w", err)
 	}
-	nodes, err := ParseSubscription(body, subID, subName)
+	parsed, err := ParseSubscriptionFull(body, subID, subName)
 	if err != nil {
 		slog.Error("subscription parse failed", "sub_id", subID, "name", subName, "url", redactedURL, "bytes", len(body), "error", err)
 		return nil, err
 	}
 	ui := ParseUserInfo(resp.Header.Get("Subscription-Userinfo"))
-	slog.Info("subscription fetch completed", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "bytes", len(body), "nodes", len(nodes), "duration_ms", time.Since(start).Milliseconds())
+	slog.Info("subscription fetch completed", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "bytes", len(body), "nodes", len(parsed.Nodes), "groups", len(parsed.ProxyGroups), "rules", len(parsed.Rules), "duration_ms", time.Since(start).Milliseconds())
 	return &FetchResult{
-		Nodes:    nodes,
-		UserInfo: ui,
-		Fetched:  time.Now(),
+		Nodes:         parsed.Nodes,
+		ProxyGroups:   parsed.ProxyGroups,
+		Rules:         parsed.Rules,
+		RuleProviders: parsed.RuleProviders,
+		SubRules:      parsed.SubRules,
+		UserInfo:      ui,
+		Fetched:       time.Now(),
 	}, nil
 }
 

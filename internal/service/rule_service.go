@@ -1,9 +1,13 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 type RuleService struct {
 	store    *config.Store
 	engine   *router.Engine
+	dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
 	onChange func()
 }
 
@@ -30,12 +35,42 @@ func (s *RuleService) SetOnChange(fn func()) {
 	s.onChange = fn
 }
 
+// SetDialer wires a TUN-safe outbound dialer used when downloading GeoDB files.
+func (s *RuleService) SetDialer(fn func(ctx context.Context, network, addr string) (net.Conn, error)) {
+	s.dialer = fn
+}
+
+// GetGeoDBStatus returns the readiness and file sizes of mihomo GeoIP/GeoSite/ASN databases.
+func (s *RuleService) GetGeoDBStatus() model.GeoDBStatus {
+	return router.GetGeoDBStatus(defaultMihomoHomeDir())
+}
+
+// UpdateGeoDB downloads or refreshes mihomo GeoIP/GeoSite/ASN databases and recompiles subscription rules.
+func (s *RuleService) UpdateGeoDB() (model.GeoDBStatus, error) {
+	st, err := router.UpdateGeoDB(context.Background(), defaultMihomoHomeDir(), s.dialer)
+	cfg := s.store.Get()
+	s.engine.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, defaultMihomoHomeDir())
+	if s.onChange != nil {
+		s.onChange()
+	}
+	return st, err
+}
+
 func (s *RuleService) applyRules() []model.RoutingRule {
-	s.engine.SetRules(s.store.Get().Rules)
+	cfg := s.store.Get()
+	s.engine.SetRules(cfg.Rules)
+	s.engine.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, defaultMihomoHomeDir())
 	if s.onChange != nil {
 		s.onChange()
 	}
 	return s.engine.Rules()
+}
+
+func defaultMihomoHomeDir() string {
+	if base, err := os.UserConfigDir(); err == nil && base != "" {
+		return filepath.Join(base, "ProxyDeck", "mihomo")
+	}
+	return ""
 }
 
 func (s *RuleService) ListRules() []model.RoutingRule {
@@ -46,11 +81,28 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 	rule.Name = strings.TrimSpace(rule.Name)
 	rule.Processes = cleanUnique(rule.Processes)
 	rule.Dests = cleanUnique(rule.Dests)
+	rule.SubscriptionID = strings.TrimSpace(rule.SubscriptionID)
+	rule.SubMode = strings.TrimSpace(rule.SubMode)
+	rule.OverrideTarget = strings.TrimSpace(rule.OverrideTarget)
+	rule.FallbackTarget = strings.TrimSpace(rule.FallbackTarget)
 	if len(rule.Dests) == 0 {
 		rule.Dests = []string{"*"}
 	}
-	if rule.Target == "" {
-		rule.Target = "DIRECT"
+	if rule.SubMode == "follow" || rule.SubMode == "override" {
+		if rule.SubscriptionID != "" {
+			rule.Target = "sub-policy:" + rule.SubscriptionID
+		}
+		if rule.FallbackTarget == "" {
+			rule.FallbackTarget = "DIRECT"
+		}
+	} else {
+		rule.SubscriptionID = ""
+		rule.SubMode = ""
+		rule.OverrideTarget = ""
+		rule.FallbackTarget = ""
+		if rule.Target == "" {
+			rule.Target = "DIRECT"
+		}
 	}
 	if rule.Name == "" {
 		rule.Name = model.RuleDisplayName(rule)
@@ -182,6 +234,12 @@ func (s *RuleService) UpdateRuleTarget(id string, target string) ([]model.Routin
 		for i := range cfg.Rules {
 			if cfg.Rules[i].ID == id {
 				cfg.Rules[i].Target = target
+				if !strings.HasPrefix(target, "sub-policy:") {
+					cfg.Rules[i].SubscriptionID = ""
+					cfg.Rules[i].SubMode = ""
+					cfg.Rules[i].OverrideTarget = ""
+					cfg.Rules[i].FallbackTarget = ""
+				}
 				return nil
 			}
 		}

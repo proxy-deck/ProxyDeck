@@ -65,11 +65,25 @@ func ParseUserInfo(header string) UserInfo {
 }
 
 type clashConfig struct {
-	Proxies []map[string]any `yaml:"proxies"`
+	Proxies       []map[string]any          `yaml:"proxies"`
+	ProxyGroups   []map[string]any          `yaml:"proxy-groups"`
+	Rules         []string                  `yaml:"rules"`
+	RuleProviders map[string]map[string]any `yaml:"rule-providers"`
+	SubRules      map[string][]string       `yaml:"sub-rules"`
 }
 
-// ParseSubscription parses either Clash YAML or a Base64/plain URI list into ProxyNodes.
-func ParseSubscription(body []byte, subID, subName string) ([]model.ProxyNode, error) {
+// ParsedSubscription holds nodes plus Clash outbound policy metadata (proxy-groups, rules, rule-providers).
+type ParsedSubscription struct {
+	Nodes         []model.ProxyNode
+	ProxyGroups   []model.SubscriptionProxyGroup
+	Rules         []string
+	RuleProviders map[string]model.SubscriptionRuleProvider
+	SubRules      map[string][]string
+}
+
+// ParseSubscriptionFull parses either Clash YAML (including proxy-groups, rules,
+// rule-providers, and sub-rules) or a Base64/plain URI list.
+func ParseSubscriptionFull(body []byte, subID, subName string) (*ParsedSubscription, error) {
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
 		return nil, errors.New("empty subscription response")
@@ -85,7 +99,26 @@ func ParseSubscription(body []byte, subID, subName string) ([]model.ProxyNode, e
 			}
 		}
 		if len(nodes) > 0 {
-			return nodes, nil
+			groups := parseClashProxyGroups(cc.ProxyGroups)
+			rules := cleanClashRules(cc.Rules)
+			providers := parseClashRuleProviders(cc.RuleProviders)
+			subRules := make(map[string][]string, len(cc.SubRules))
+			for k, v := range cc.SubRules {
+				cleaned := cleanClashRules(v)
+				if len(cleaned) > 0 {
+					subRules[k] = cleaned
+				}
+			}
+			if len(subRules) == 0 {
+				subRules = nil
+			}
+			return &ParsedSubscription{
+				Nodes:         nodes,
+				ProxyGroups:   groups,
+				Rules:         rules,
+				RuleProviders: providers,
+				SubRules:      subRules,
+			}, nil
 		}
 	}
 
@@ -108,7 +141,100 @@ func ParseSubscription(body []byte, subID, subName string) ([]model.ProxyNode, e
 	if len(nodes) == 0 {
 		return nil, errors.New("no supported proxy nodes found in subscription")
 	}
-	return nodes, nil
+	return &ParsedSubscription{Nodes: nodes}, nil
+}
+
+// ParseSubscription parses either Clash YAML or a Base64/plain URI list into ProxyNodes.
+func ParseSubscription(body []byte, subID, subName string) ([]model.ProxyNode, error) {
+	parsed, err := ParseSubscriptionFull(body, subID, subName)
+	if err != nil {
+		return nil, err
+	}
+	return parsed.Nodes, nil
+}
+
+func parseClashProxyGroups(rawGroups []map[string]any) []model.SubscriptionProxyGroup {
+	if len(rawGroups) == 0 {
+		return nil
+	}
+	out := make([]model.SubscriptionProxyGroup, 0, len(rawGroups))
+	for _, m := range rawGroups {
+		name := asString(m["name"])
+		typ := strings.ToLower(asString(m["type"]))
+		if name == "" || typ == "" {
+			continue
+		}
+		var proxies []string
+		if list, ok := m["proxies"].([]any); ok {
+			for _, item := range list {
+				if s := asString(item); s != "" {
+					proxies = append(proxies, s)
+				}
+			}
+		}
+		if len(proxies) == 0 {
+			continue
+		}
+		out = append(out, model.SubscriptionProxyGroup{
+			Name:      name,
+			Type:      typ,
+			Proxies:   proxies,
+			URL:       asString(m["url"]),
+			Interval:  asInt(m["interval"]),
+			Tolerance: asInt(m["tolerance"]),
+			Strategy:  strings.ToLower(asString(m["strategy"])),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func cleanClashRules(rawRules []string) []string {
+	if len(rawRules) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(rawRules))
+	for _, r := range rawRules {
+		s := strings.TrimSpace(r)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func parseClashRuleProviders(raw map[string]map[string]any) map[string]model.SubscriptionRuleProvider {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]model.SubscriptionRuleProvider, len(raw))
+	for name, m := range raw {
+		name = strings.TrimSpace(name)
+		if name == "" || len(m) == 0 {
+			continue
+		}
+		rawJSON, _ := json.Marshal(m)
+		out[name] = model.SubscriptionRuleProvider{
+			Name:     name,
+			Type:     strings.ToLower(asString(m["type"])),
+			Behavior: strings.ToLower(asString(m["behavior"])),
+			Format:   strings.ToLower(asString(m["format"])),
+			URL:      asString(m["url"]),
+			Path:     asString(m["path"]),
+			Interval: asInt(m["interval"]),
+			RawJSON:  string(rawJSON),
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func makeNodeID(subID string, name string, host string, port int, idx int) string {

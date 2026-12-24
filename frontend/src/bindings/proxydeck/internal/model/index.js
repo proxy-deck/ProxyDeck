@@ -65,6 +65,16 @@ import * as $models from "./models.js";
  */
 
 /**
+ * GeoDBFile describes a single GeoIP / GeoSite / ASN database file used by mihomo rules.
+ * @typedef {$models.GeoDBFile} GeoDBFile
+ */
+
+/**
+ * GeoDBStatus reports the location and readiness of mihomo Geo data files.
+ * @typedef {$models.GeoDBStatus} GeoDBStatus
+ */
+
+/**
  * LatencyResult reports the outcome of testing a single proxy node.
  * @typedef {$models.LatencyResult} LatencyResult
  */
@@ -107,6 +117,16 @@ import * as $models from "./models.js";
 /**
  * Subscription represents a Clash / URI subscription source.
  * @typedef {$models.Subscription} Subscription
+ */
+
+/**
+ * SubscriptionProxyGroup represents a proxy-group parsed from a Clash YAML subscription.
+ * @typedef {$models.SubscriptionProxyGroup} SubscriptionProxyGroup
+ */
+
+/**
+ * SubscriptionRuleProvider represents a rule-providers entry parsed from a Clash YAML subscription.
+ * @typedef {$models.SubscriptionRuleProvider} SubscriptionRuleProvider
  */
 
 /**

@@ -227,7 +227,23 @@ const ProxyDeckShell: React.FC<{
       if (targetId.startsWith('sub-group:')) {
         const subId = targetId.slice('sub-group:'.length);
         const sub = subscriptions.find((s) => s.id === subId);
-        return sub ? `订阅 · ${sub.name}` : '订阅规则组';
+        return sub ? `订阅节点池 · ${sub.name}` : '订阅节点池';
+      }
+      if (targetId.startsWith('sub-policy:')) {
+        const subId = targetId.slice('sub-policy:'.length);
+        const sub = subscriptions.find((s) => s.id === subId);
+        return sub ? `订阅策略 · ${sub.name}` : '订阅策略';
+      }
+      if (targetId.startsWith('sub-pg:')) {
+        const rest = targetId.slice('sub-pg:'.length);
+        const idx = rest.indexOf(':');
+        if (idx > 0) {
+          const subId = rest.slice(0, idx);
+          const groupName = rest.slice(idx + 1);
+          const sub = subscriptions.find((s) => s.id === subId);
+          return sub ? `${sub.name} · ${groupName}` : groupName;
+        }
+        return rest;
       }
       const grp = proxyGroups.find((g) => g.id === targetId);
       if (grp) return `${grp.name} (${grp.mode === 'chain' ? 'Chain' : 'LB'})`;
@@ -241,7 +257,9 @@ const ProxyDeckShell: React.FC<{
     (targetId: string): string => {
       if (targetId === 'DIRECT') return 'green';
       if (targetId === 'REJECT') return 'red';
-      if (targetId.startsWith('sub-group:')) return 'geekblue';
+      if (targetId.startsWith('sub-group:') || targetId.startsWith('sub-policy:') || targetId.startsWith('sub-pg:')) {
+        return 'geekblue';
+      }
       const grp = proxyGroups.find((g) => g.id === targetId);
       if (grp) return grp.mode === 'chain' ? 'purple' : 'cyan';
       return 'blue';
@@ -507,6 +525,26 @@ const ProxyDeckShell: React.FC<{
                 setProxyGroups((prev) => prev.filter((g) => g.id !== grp.id));
               }
               message.info(`已删除代理组「${grp.name}」`);
+            }}
+            onSelectSubGroupMember={async (subId, groupName, member) => {
+              if (isWailsRuntime()) {
+                await api.proxy.selectSubGroupMember(subId, groupName, member);
+                setSubscriptions(await api.proxy.listSubs());
+              } else {
+                setSubscriptions((prev) =>
+                  prev.map((s) =>
+                    s.id === subId
+                      ? {
+                          ...s,
+                          proxyGroups: (s.proxyGroups || []).map((g) =>
+                            g.name === groupName ? { ...g, selected: member } : g
+                          ),
+                        }
+                      : s
+                  )
+                );
+              }
+              message.success(`已切换「${groupName}」→ ${member}`);
             }}
           />
         )}

@@ -280,8 +280,18 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         cell: ({ row }) => {
           const c = row.original;
           return (
-            <div className="font-mono text-xs opacity-75 truncate w-full" title={c.ruleLabel}>
-              {c.ruleLabel}
+            <div className="min-w-0 w-full">
+              <div
+                className="font-mono text-xs opacity-75 truncate w-full"
+                title={c.resolutionPath ? `${c.ruleLabel} · ${c.resolutionPath}` : c.ruleLabel}
+              >
+                {c.ruleLabel}
+              </div>
+              {c.subRule && (
+                <div className="font-mono text-[10px] opacity-50 truncate w-full" title={c.subRule}>
+                  {c.subRule}
+                </div>
+              )}
             </div>
           );
         },
@@ -911,6 +921,18 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 <span className="opacity-60">命中规则</span>
                 <span>{selected.ruleLabel}</span>
               </div>
+              {selected.subRule && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-60 shrink-0">订阅规则</span>
+                  <span className="font-mono text-right break-all">{selected.subRule}</span>
+                </div>
+              )}
+              {selected.resolutionPath && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-60 shrink-0">决策路径</span>
+                  <span className="text-right break-all">{selected.resolutionPath}</span>
+                </div>
+              )}
               <div className="flex justify-between items-center">
                 <span className="opacity-60">出口代理</span>
                 <Tag color={resolveTargetColor(selected.target)} style={{ margin: 0 }}>
@@ -935,7 +957,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     : `直连 / DoH 地址 (${selected.realIp || selected.domain})`}
                 </div>
                 <div className="p-2 rounded bg-[#52c41a]/15 text-[#389e0d]">
-                  4. 命中 {selected.ruleLabel} → 经 {resolveTargetLabel(selected.target)} 转发
+                  4. 命中 {selected.ruleLabel}
+                  {selected.subRule ? ` → ${selected.subRule}` : ''}
+                  {' → '}
+                  经 {selected.resolutionPath || resolveTargetLabel(selected.target)} 转发
                 </div>
               </div>
             </div>

@@ -77,7 +77,58 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 
 	for _, s := range subs {
 		key := "sub-group:" + s.ID
-		next[key] = NewLoadBalanceDialer(key, "订阅 · "+s.Name, "lowest-latency", nextSubMembers[s.ID], r)
+		next[key] = NewLoadBalanceDialer(key, "订阅节点池 · "+s.Name, "lowest-latency", nextSubMembers[s.ID], r)
+
+		// Build name lookup for this subscription's nodes and proxy-groups.
+		nameToID := make(map[string]string, len(nextSubMembers[s.ID])+len(s.ProxyGroups)+2)
+		nameToID["DIRECT"] = "DIRECT"
+		nameToID["REJECT"] = "REJECT"
+		nameToID["REJECT-DROP"] = "REJECT"
+		for _, n := range nodes {
+			if n.SubscriptionID == s.ID {
+				nameToID[n.Name] = n.ID
+			}
+		}
+		for _, g := range s.ProxyGroups {
+			nameToID[g.Name] = "sub-pg:" + s.ID + ":" + g.Name
+		}
+
+		// Register each Clash proxy-group under a namespaced key so identical group names
+		// across different subscriptions never collide.
+		for _, g := range s.ProxyGroups {
+			gKey := "sub-pg:" + s.ID + ":" + g.Name
+			memberIDs := make([]string, 0, len(g.Proxies))
+			for _, mName := range g.Proxies {
+				if id, ok := nameToID[mName]; ok {
+					memberIDs = append(memberIDs, id)
+				}
+			}
+			label := s.Name + " · " + g.Name
+			switch strings.ToLower(g.Type) {
+			case "select":
+				initial := ""
+				if g.Selected != "" {
+					if id, ok := nameToID[g.Selected]; ok {
+						initial = id
+					}
+				}
+				next[gKey] = NewSelectorDialer(gKey, label, memberIDs, initial, r)
+			case "url-test":
+				next[gKey] = NewLoadBalanceDialer(gKey, label, "lowest-latency", memberIDs, r)
+			case "fallback":
+				next[gKey] = NewFallbackDialer(gKey, label, memberIDs, r)
+			case "load-balance":
+				strat := "round-robin"
+				if g.Strategy == "consistent-hashing" {
+					strat = "least-conn"
+				}
+				next[gKey] = NewLoadBalanceDialer(gKey, label, strat, memberIDs, r)
+			case "relay":
+				next[gKey] = NewChainDialer(gKey, label, memberIDs, r)
+			default:
+				next[gKey] = NewSelectorDialer(gKey, label, memberIDs, "", r)
+			}
+		}
 	}
 
 	for _, g := range groups {
@@ -105,6 +156,38 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 		_ = d.Close()
 	}
 	return nil
+}
+
+// SetSubscriptionGroupSelection atomically updates the active member of a Clash select proxy-group.
+func (r *Registry) SetSubscriptionGroupSelection(subID, groupName, memberName string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	gKey := "sub-pg:" + subID + ":" + groupName
+	sel, ok := r.dialers[gKey].(*SelectorDialer)
+	if !ok {
+		return
+	}
+	targetID := memberName
+	switch strings.ToUpper(memberName) {
+	case "DIRECT":
+		targetID = "DIRECT"
+	case "REJECT", "REJECT-DROP":
+		targetID = "REJECT"
+	default:
+		// Check if memberName matches a sibling proxy-group or a node in this subscription.
+		pgCandidate := "sub-pg:" + subID + ":" + memberName
+		if _, exists := r.dialers[pgCandidate]; exists {
+			targetID = pgCandidate
+		} else {
+			for _, nid := range r.subMembers[subID] {
+				if d, exists := r.dialers[nid]; exists && d.Name() == memberName {
+					targetID = nid
+					break
+				}
+			}
+		}
+	}
+	sel.SetSelected(targetID)
 }
 
 // Get retrieves a Dialer by target ID.

@@ -71,19 +71,35 @@ func (e *Engine) NewConnectionEx(ctx context.Context, conn net.Conn, source M.So
 		}
 
 		procName, pid := FindProcessByPort("tcp", source.AddrString(), source.Port)
-		matchedRule, ruleIdx, matched := e.router.Match(procName, domain, realIP)
+		dec := e.router.MatchFull(router.MatchMeta{
+			Process: procName,
+			Domain:  domain,
+			SrcIP:   source.AddrString(),
+			DstIP:   realIP,
+			SrcPort: source.Port,
+			DstPort: destination.Port,
+			Network: "tcp",
+		})
 
 		target := "DIRECT"
 		ruleID := ""
 		ruleLabel := "兜底 → DIRECT"
 		reasonType := "FALLBACK"
 		reason := "未命中任何规则，触发默认兜底 → DIRECT"
-		if matched {
-			target = matchedRule.Target
-			ruleID = matchedRule.ID
-			ruleLabel = router.FormatRuleLabel(ruleIdx, matchedRule)
+		subRule := ""
+		resolutionPath := ""
+		if dec.Matched {
+			target = dec.Target
+			ruleID = dec.Rule.ID
+			ruleLabel = router.FormatRuleLabel(dec.Index, dec.Rule)
 			reasonType = "RULE"
-			reason = fmt.Sprintf("命中规则 %s", ruleLabel)
+			subRule = dec.SubRule
+			resolutionPath = dec.ResolutionPath
+			if dec.ResolutionPath != "" {
+				reason = fmt.Sprintf("命中规则 %s · %s", ruleLabel, dec.ResolutionPath)
+			} else {
+				reason = fmt.Sprintf("命中规则 %s", ruleLabel)
+			}
 		}
 
 		targetLabel := target
@@ -98,16 +114,18 @@ func (e *Engine) NewConnectionEx(ctx context.Context, conn net.Conn, source M.So
 		}
 
 		e.tracker.AddLog(model.ConnectionLog{
-			Process:     procName,
-			PID:         pid,
-			Domain:      domain,
-			Port:        int(destination.Port),
-			Protocol:    "TCP",
-			IP:          firstNonEmpty(fakeIP, realIP, domain),
-			Action:      action,
-			TargetLabel: targetLabel,
-			ReasonType:  reasonType,
-			Reason:      reason,
+			Process:        procName,
+			PID:            pid,
+			Domain:         domain,
+			Port:           int(destination.Port),
+			Protocol:       "TCP",
+			IP:             firstNonEmpty(fakeIP, realIP, domain),
+			Action:         action,
+			TargetLabel:    targetLabel,
+			ReasonType:     reasonType,
+			Reason:         reason,
+			SubRule:        subRule,
+			ResolutionPath: resolutionPath,
 		})
 
 		if target == "REJECT" {
@@ -132,16 +150,18 @@ func (e *Engine) NewConnectionEx(ctx context.Context, conn net.Conn, source M.So
 		defer func() { _ = remote.Close() }()
 
 		_, addBytes, unregister := e.tracker.Register(model.ActiveConnection{
-			Process:   procName,
-			PID:       pid,
-			Domain:    domain,
-			Port:      int(destination.Port),
-			Protocol:  "TCP",
-			FakeIP:    fakeIP,
-			RealIP:    realIP,
-			RuleID:    ruleID,
-			RuleLabel: ruleLabel,
-			Target:    target,
+			Process:        procName,
+			PID:            pid,
+			Domain:         domain,
+			Port:           int(destination.Port),
+			Protocol:       "TCP",
+			FakeIP:         fakeIP,
+			RealIP:         realIP,
+			RuleID:         ruleID,
+			RuleLabel:      ruleLabel,
+			Target:         target,
+			SubRule:        subRule,
+			ResolutionPath: resolutionPath,
 		}, func() {
 			_ = conn.Close()
 			_ = remote.Close()
@@ -200,14 +220,26 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 			fakeIP = destIP.String()
 			realIP = ""
 		}
-		matchedRule, ruleIdx, matched := e.router.Match(procName, domain, realIP)
+		dec := e.router.MatchFull(router.MatchMeta{
+			Process: procName,
+			Domain:  domain,
+			SrcIP:   source.AddrString(),
+			DstIP:   realIP,
+			SrcPort: source.Port,
+			DstPort: destination.Port,
+			Network: "udp",
+		})
 		target := "DIRECT"
 		ruleID := ""
 		ruleLabel := "兜底 → DIRECT"
-		if matched {
-			target = matchedRule.Target
-			ruleID = matchedRule.ID
-			ruleLabel = router.FormatRuleLabel(ruleIdx, matchedRule)
+		subRule := ""
+		resolutionPath := ""
+		if dec.Matched {
+			target = dec.Target
+			ruleID = dec.Rule.ID
+			ruleLabel = router.FormatRuleLabel(dec.Index, dec.Rule)
+			subRule = dec.SubRule
+			resolutionPath = dec.ResolutionPath
 		}
 		if target == "REJECT" {
 			closeErr = proxy.ErrRejected
@@ -229,16 +261,18 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 		defer func() { _ = remotePC.Close() }()
 
 		_, addBytes, unregister := e.tracker.Register(model.ActiveConnection{
-			Process:   procName,
-			PID:       pid,
-			Domain:    domain,
-			Port:      int(destination.Port),
-			Protocol:  "UDP",
-			FakeIP:    fakeIP,
-			RealIP:    realIP,
-			RuleID:    ruleID,
-			RuleLabel: ruleLabel,
-			Target:    target,
+			Process:        procName,
+			PID:            pid,
+			Domain:         domain,
+			Port:           int(destination.Port),
+			Protocol:       "UDP",
+			FakeIP:         fakeIP,
+			RealIP:         realIP,
+			RuleID:         ruleID,
+			RuleLabel:      ruleLabel,
+			Target:         target,
+			SubRule:        subRule,
+			ResolutionPath: resolutionPath,
 		}, func() {
 			_ = pc.Close()
 			_ = remotePC.Close()

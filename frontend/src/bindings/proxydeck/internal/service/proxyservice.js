@@ -111,6 +111,17 @@ export function SaveProxy(node) {
 }
 
 /**
+ * SelectSubscriptionGroupMember switches the active member of a Clash select proxy-group inside a subscription.
+ * @param {string} subID
+ * @param {string} groupName
+ * @param {string} member
+ * @returns {$CancellablePromise<void>}
+ */
+export function SelectSubscriptionGroupMember(subID, groupName, member) {
+    return $Call.ByID(3229101335, subID, groupName, member);
+}
+
+/**
  * SetEventEmitter wires the frontend event emitter used for live latency progress.
  * @param {any} emit
  * @returns {$CancellablePromise<void>}
