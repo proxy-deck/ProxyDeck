@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
+	"proxydeck/internal/logger"
 	"proxydeck/internal/model"
 )
 
@@ -57,33 +59,43 @@ func (m *Manager) FetchWithTimeout(ctx context.Context, subURL, subID, subName s
 	if timeout <= 0 {
 		timeout = model.DefaultHTTPTimeout
 	}
+	redactedURL := logger.RedactURL(subURL)
+	start := time.Now()
+	slog.Info("subscription fetch started", "sub_id", subID, "name", subName, "url", redactedURL, "timeout", timeout.String())
+
 	fctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(fctx, http.MethodGet, subURL, nil)
 	if err != nil {
+		slog.Error("subscription request build failed", "sub_id", subID, "url", redactedURL, "error", err)
 		return nil, fmt.Errorf("invalid subscription url: %w", err)
 	}
-	req.Header.Set("User-Agent", "Clash/ProxyDeck")
+	req.Header.Set("User-Agent", "clash-verge/v2.2.3")
 	req.Header.Set("Accept", "application/yaml,text/plain,*/*")
 
 	resp, err := m.client.Do(req)
 	if err != nil {
+		slog.Error("subscription HTTP request failed", "sub_id", subID, "name", subName, "url", redactedURL, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 		return nil, fmt.Errorf("fetch subscription: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		slog.Error("subscription HTTP bad status", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("subscription HTTP %s", resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
+		slog.Error("subscription body read failed", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "error", err)
 		return nil, fmt.Errorf("read subscription body: %w", err)
 	}
 	nodes, err := ParseSubscription(body, subID, subName)
 	if err != nil {
+		slog.Error("subscription parse failed", "sub_id", subID, "name", subName, "url", redactedURL, "bytes", len(body), "error", err)
 		return nil, err
 	}
 	ui := ParseUserInfo(resp.Header.Get("Subscription-Userinfo"))
+	slog.Info("subscription fetch completed", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "bytes", len(body), "nodes", len(nodes), "duration_ms", time.Since(start).Milliseconds())
 	return &FetchResult{
 		Nodes:    nodes,
 		UserInfo: ui,

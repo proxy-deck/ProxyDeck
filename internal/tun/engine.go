@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"runtime"
@@ -343,7 +344,9 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	}
 
 	// Backup and switch system DNS on macOS.
-	_ = e.dnsBackup.applyTUN(dnsServerIP.String())
+	if err := e.dnsBackup.applyTUN(dnsServerIP.String()); err != nil {
+		slog.Warn("apply TUN system DNS warning", "dns_server", dnsServerIP.String(), "error", err)
+	}
 
 	e.cancel = cancel
 	e.tunDev = tunDev
@@ -353,6 +356,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	e.ifaceFinder = ifaceFinder
 	e.running = true
 	e.lastErr = ""
+	slog.Info("TUN engine started", "tun_name", ownTunName, "default_iface", defaultIfaceName, "cidr", inet4Prefix.String(), "dns_ip", dnsServerIP.String(), "mtu", mtu)
 	go e.pruneDeadProcessConnections(ctx)
 	return nil
 }
@@ -426,6 +430,9 @@ func (e *Engine) Stop() error {
 	e.running = false
 	if firstErr != nil {
 		e.lastErr = firstErr.Error()
+		slog.Error("TUN engine stopped with error", "error", firstErr)
+	} else {
+		slog.Info("TUN engine stopped")
 	}
 	return firstErr
 }
@@ -534,6 +541,7 @@ func (e *Engine) NewConnectionEx(ctx context.Context, conn net.Conn, source M.So
 		remote, err := dialer.DialContext(dctx, "tcp", dialAddr)
 		cancel()
 		if err != nil {
+			slog.Warn("TUN TCP dial failed", "process", procName, "pid", pid, "target", target, "dial_addr", dialAddr, "error", err)
 			closeErr = err
 			return
 		}
@@ -630,6 +638,7 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 
 		remotePC, err := dialer.ListenPacket(ctx, net.JoinHostPort(domain, strconv.Itoa(int(destination.Port))))
 		if err != nil {
+			slog.Warn("TUN UDP dial failed", "process", procName, "pid", pid, "target", target, "domain", domain, "port", destination.Port, "error", err)
 			closeErr = err
 			return
 		}

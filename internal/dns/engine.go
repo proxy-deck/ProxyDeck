@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 	"proxydeck/internal/router"
+	"proxydeck/internal/storage"
 )
 
 // Engine implements the 4-stage DNS pipeline:
@@ -35,6 +37,7 @@ type Engine struct {
 	registry     *proxy.Registry
 	systemDNSFn  func() string
 	logs         []model.DNSLogEntry
+	db           *storage.DB
 	logSeq       atomic.Int64
 }
 
@@ -50,7 +53,7 @@ func NewEngine(
 		pool, _ = NewFakeIPPool("198.18.0.1/16", 65535)
 	}
 	if logRetention <= 0 {
-		logRetention = 1000
+		logRetention = storage.DefaultLogMaxRows
 	}
 	return &Engine{
 		cfg:          cfg,
@@ -98,15 +101,33 @@ func (e *Engine) SetExcluded(patterns []string) {
 	e.excluded = append([]string(nil), patterns...)
 }
 
+// SetDB attaches a SQLite store for durable DNS log persistence and search.
+func (e *Engine) SetDB(db *storage.DB) {
+	e.mu.Lock()
+	e.db = db
+	limit := e.logRetention
+	e.mu.Unlock()
+	if db != nil && limit > 0 {
+		db.SetMaxLogs(limit)
+	}
+}
+
 func (e *Engine) SetLogRetention(limit int) {
 	if limit <= 0 {
-		limit = 1000
+		limit = storage.DefaultLogMaxRows
+	}
+	if limit > storage.DefaultLogMaxRows {
+		limit = storage.DefaultLogMaxRows
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.logRetention = limit
 	if len(e.logs) > limit {
 		e.logs = e.logs[:limit]
+	}
+	db := e.db
+	e.mu.Unlock()
+	if db != nil {
+		db.SetMaxLogs(limit)
 	}
 }
 
@@ -220,6 +241,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 	}
 	resp, err := e.doh.Query(ctx, dohServer.URL, rawQuery, dialer)
 	if err != nil {
+		slog.Warn("DNS DoH query failed", "domain", domain, "qtype", qtypeStr, "process", procName, "doh_url", dohServer.URL, "error", err)
 		return nil, err
 	}
 	replyIP := firstIPFromMsg(resp)
@@ -309,8 +331,16 @@ func (e *Engine) ClearCache() {
 	e.cache.Clear()
 }
 
-// ListLogs returns a copy of DNS request logs (newest first).
+// ListLogs returns a copy of recent DNS request logs (newest first).
 func (e *Engine) ListLogs() []model.DNSLogEntry {
+	e.mu.RLock()
+	db := e.db
+	e.mu.RUnlock()
+	if db != nil {
+		if page, err := db.QueryDNSLogs(model.DNSLogQuery{Limit: storage.DefaultLogPageLimit}); err == nil {
+			return page.Items
+		}
+	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	out := make([]model.DNSLogEntry, len(e.logs))
@@ -318,11 +348,43 @@ func (e *Engine) ListLogs() []model.DNSLogEntry {
 	return out
 }
 
-// ClearLogs clears the DNS request log buffer.
+// QueryLogs searches DNS logs from SQLite when attached, or filters the in-memory buffer.
+func (e *Engine) QueryLogs(q model.DNSLogQuery) model.DNSLogPage {
+	if q.Limit <= 0 {
+		q.Limit = storage.DefaultLogPageLimit
+	}
+	e.mu.RLock()
+	db := e.db
+	e.mu.RUnlock()
+	if db != nil {
+		if page, err := db.QueryDNSLogs(q); err == nil {
+			return page
+		}
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]model.DNSLogEntry, 0, min(len(e.logs), q.Limit))
+	for _, l := range e.logs {
+		if len(out) < q.Limit {
+			out = append(out, l)
+		}
+	}
+	return model.DNSLogPage{
+		Items:    out,
+		Total:    len(e.logs),
+		AllTotal: len(e.logs),
+	}
+}
+
+// ClearLogs clears the DNS request log buffer and SQLite table.
 func (e *Engine) ClearLogs() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.logs = nil
+	db := e.db
+	e.mu.Unlock()
+	if db != nil {
+		_ = db.ClearDNSLogs()
+	}
 }
 
 func (e *Engine) appendLog(proc string, pid int, domain, qtype, mode, replyIP, detail string, latencyMs int) {
@@ -342,10 +404,18 @@ func (e *Engine) appendLog(proc string, pid int, domain, qtype, mode, replyIP, d
 		LatencyMs: latencyMs,
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	memCap := e.logRetention
+	if memCap > storage.DefaultLogPageLimit {
+		memCap = storage.DefaultLogPageLimit
+	}
 	e.logs = append([]model.DNSLogEntry{entry}, e.logs...)
-	if len(e.logs) > e.logRetention {
-		e.logs = e.logs[:e.logRetention]
+	if len(e.logs) > memCap {
+		e.logs = e.logs[:memCap]
+	}
+	db := e.db
+	e.mu.Unlock()
+	if db != nil {
+		_ = db.InsertDNSLog(entry)
 	}
 }
 

@@ -25,6 +25,9 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 	if len(cfg.DNS.DohServers) != 4 {
 		t.Fatalf("expected 4 default DoH servers, got %d", len(cfg.DNS.DohServers))
 	}
+	if cfg.Settings.LatencyTestTimeoutSec != 5 {
+		t.Fatalf("expected default latency test timeout 5s, got %d", cfg.Settings.LatencyTestTimeoutSec)
+	}
 
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)
@@ -55,6 +58,7 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 			Enabled:   true,
 		})
 		c.Settings.ThemeMode = "dark"
+		c.Settings.LatencyTestTimeoutSec = 12
 		return nil
 	})
 	if err != nil {
@@ -71,6 +75,9 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 	}
 	if reloaded.Settings.ThemeMode != "dark" {
 		t.Fatalf("settings not persisted: %+v", reloaded.Settings)
+	}
+	if reloaded.Settings.LatencyTestTimeoutSec != 12 {
+		t.Fatalf("latencyTestTimeoutSec not persisted: %+v", reloaded.Settings)
 	}
 	if len(reloaded.Rules) != 2 || !model.IsCatchAllRule(reloaded.Rules[1]) {
 		t.Fatalf("catch-all rule not kept at bottom: %+v", reloaded.Rules)

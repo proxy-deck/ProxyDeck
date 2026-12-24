@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -87,8 +88,10 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 		return nil
 	})
 	if err != nil {
+		slog.Error("save rule failed", "rule_id", rule.ID, "name", rule.Name, "error", err)
 		return nil, err
 	}
+	slog.Info("rule saved", "rule_id", rule.ID, "name", rule.Name, "target", rule.Target, "is_new", isNew)
 	return s.applyRules(), nil
 }
 
@@ -108,8 +111,10 @@ func (s *RuleService) DeleteRule(id string) ([]model.RoutingRule, error) {
 		return nil
 	})
 	if err != nil {
+		slog.Error("delete rule failed", "rule_id", id, "error", err)
 		return nil, err
 	}
+	slog.Info("rule deleted", "rule_id", id)
 	return s.applyRules(), nil
 }
 
@@ -147,8 +152,10 @@ func (s *RuleService) ReorderRules(orderedIDs []string) ([]model.RoutingRule, er
 		return nil
 	})
 	if err != nil {
+		slog.Error("reorder rules failed", "error", err)
 		return nil, err
 	}
+	slog.Info("rules reordered", "count", len(orderedIDs))
 	return s.applyRules(), nil
 }
 
@@ -163,8 +170,10 @@ func (s *RuleService) ToggleRule(id string, enabled bool) ([]model.RoutingRule, 
 		return errors.New("未找到规则")
 	})
 	if err != nil {
+		slog.Error("toggle rule failed", "rule_id", id, "enabled", enabled, "error", err)
 		return nil, err
 	}
+	slog.Info("rule toggled", "rule_id", id, "enabled", enabled)
 	return s.applyRules(), nil
 }
 
@@ -179,8 +188,10 @@ func (s *RuleService) UpdateRuleTarget(id string, target string) ([]model.Routin
 		return errors.New("未找到规则")
 	})
 	if err != nil {
+		slog.Error("update rule target failed", "rule_id", id, "target", target, "error", err)
 		return nil, err
 	}
+	slog.Info("rule target updated", "rule_id", id, "target", target)
 	return s.applyRules(), nil
 }
 

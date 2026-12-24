@@ -116,6 +116,14 @@ export function ListStatic() {
 }
 
 /**
+ * @param {model$0.DNSLogQuery} q
+ * @returns {$CancellablePromise<model$0.DNSLogPage>}
+ */
+export function QueryLogs(q) {
+    return $Call.ByID(492181527, q);
+}
+
+/**
  * @param {string} pattern
  * @returns {$CancellablePromise<string[] | null>}
  */

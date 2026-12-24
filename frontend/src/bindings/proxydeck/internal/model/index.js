@@ -25,6 +25,16 @@ import * as $models from "./models.js";
  */
 
 /**
+ * ConnectionLogPage is the paginated/filtered result returned by connection log queries.
+ * @typedef {$models.ConnectionLogPage} ConnectionLogPage
+ */
+
+/**
+ * ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
+ * @typedef {$models.ConnectionLogQuery} ConnectionLogQuery
+ */
+
+/**
  * DNSCacheEntry represents a Fake-IP mapping or local DoH cache record.
  * @typedef {$models.DNSCacheEntry} DNSCacheEntry
  */
@@ -37,6 +47,16 @@ import * as $models from "./models.js";
 /**
  * DNSLogEntry represents a DNS query event log entry.
  * @typedef {$models.DNSLogEntry} DNSLogEntry
+ */
+
+/**
+ * DNSLogPage is the paginated/filtered result returned by DNS log queries.
+ * @typedef {$models.DNSLogPage} DNSLogPage
+ */
+
+/**
+ * DNSLogQuery specifies server-side filtering for SQLite DNS logs.
+ * @typedef {$models.DNSLogQuery} DNSLogQuery
  */
 
 /**

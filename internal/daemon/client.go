@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"proxydeck/internal/model"
@@ -45,17 +47,28 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 	return c.doJSONWithClient(c.httpClient, ctx, method, path, reqBody, respBody)
 }
 
+func isQuietIPCPath(path string) bool {
+	return path == "/v1/ping" || path == "/v1/telemetry" || strings.HasPrefix(path, "/v1/traffic") ||
+		path == "/v1/logs/conn/query" || path == "/v1/logs/dns/query" ||
+		path == "/v1/logs/conn" || path == "/v1/logs/dns" || path == "/v1/dns/cache"
+}
+
 func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, method, path string, reqBody any, respBody any) error {
+	start := time.Now()
+	quiet := isQuietIPCPath(path)
+
 	var bodyReader io.Reader
 	if reqBody != nil {
 		data, err := json.Marshal(reqBody)
 		if err != nil {
+			slog.Error("helper ipc marshal failed", "method", method, "path", path, "error", err)
 			return err
 		}
 		bodyReader = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://proxydeck-helper"+path, bodyReader)
 	if err != nil {
+		slog.Error("helper ipc request build failed", "method", method, "path", path, "error", err)
 		return err
 	}
 	if reqBody != nil {
@@ -63,6 +76,11 @@ func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, meth
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if quiet {
+			slog.Debug("helper ipc failed", "method", method, "path", path, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+		} else {
+			slog.Warn("helper ipc failed", "method", method, "path", path, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+		}
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -70,12 +88,22 @@ func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, meth
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var er ErrorResponse
 		if err := json.NewDecoder(resp.Body).Decode(&er); err == nil && er.Error != "" {
+			slog.Warn("helper ipc returned error", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds(), "error", er.Error)
 			return errors.New(er.Error)
 		}
+		slog.Warn("helper ipc returned bad status", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 		return fmt.Errorf("helper returned HTTP %s", resp.Status)
 	}
 	if respBody != nil {
-		return json.NewDecoder(resp.Body).Decode(respBody)
+		if err := json.NewDecoder(resp.Body).Decode(respBody); err != nil {
+			slog.Error("helper ipc decode failed", "method", method, "path", path, "status", resp.StatusCode, "error", err)
+			return err
+		}
+	}
+	if quiet {
+		slog.Debug("helper ipc ok", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+	} else {
+		slog.Info("helper ipc ok", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 	}
 	return nil
 }
@@ -166,6 +194,12 @@ func (c *Client) ListConnLogs(ctx context.Context) ([]model.ConnectionLog, error
 	return out, err
 }
 
+func (c *Client) QueryConnLogs(ctx context.Context, q model.ConnectionLogQuery) (model.ConnectionLogPage, error) {
+	var out model.ConnectionLogPage
+	err := c.doJSON(ctx, http.MethodPost, "/v1/logs/conn/query", q, &out)
+	return out, err
+}
+
 func (c *Client) ClearConnLogs(ctx context.Context) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/logs/conn/clear", nil, nil)
 }
@@ -193,6 +227,12 @@ func (c *Client) KillProcess(ctx context.Context, pid int) (int, error) {
 func (c *Client) ListDNSLogs(ctx context.Context) ([]model.DNSLogEntry, error) {
 	var out []model.DNSLogEntry
 	err := c.doJSON(ctx, http.MethodGet, "/v1/logs/dns", nil, &out)
+	return out, err
+}
+
+func (c *Client) QueryDNSLogs(ctx context.Context, q model.DNSLogQuery) (model.DNSLogPage, error) {
+	var out model.DNSLogPage
+	err := c.doJSON(ctx, http.MethodPost, "/v1/logs/dns/query", q, &out)
 	return out, err
 }
 

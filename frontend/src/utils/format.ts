@@ -17,6 +17,43 @@ export const formatDuration = (sec: number): string => {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
 };
 
+const SUPPORTED_PROTOCOLS = new Set([
+  'SOCKS5',
+  'SOCKS',
+  'HTTP',
+  'HTTPS',
+  'SSH',
+  'TROJAN',
+  'VMESS',
+  'VLESS',
+  'SS',
+  'SHADOWSOCKS',
+  'SSR',
+  'SHADOWSOCKSR',
+  'SNELL',
+  'HYSTERIA',
+  'HY',
+  'HYSTERIA2',
+  'HY2',
+  'ANYTLS',
+  'TUIC',
+  'WIREGUARD',
+  'WG',
+  'MIERU',
+  'SUDOKU',
+  'MASQUE',
+  'TRUSTTUNNEL',
+  'SHADOWQUIC',
+  'GOST-RELAY',
+  'OPENVPN',
+  'TAILSCALE',
+  'ZEROTIER',
+  'EASYTIER',
+]);
+
+export const isSupportedProtocol = (proto: string): boolean =>
+  SUPPORTED_PROTOCOLS.has((proto || '').toUpperCase());
+
 export const protocolColor = (proto: string): string => {
   const map: Record<string, string> = {
     SOCKS5: 'blue',
@@ -25,7 +62,10 @@ export const protocolColor = (proto: string): string => {
     SSH: 'purple',
     Trojan: 'volcano',
     VMess: 'geekblue',
+    VLESS: 'processing',
     SS: 'magenta',
+    Hysteria2: 'gold',
+    AnyTLS: 'lime',
   };
   return map[proto] || 'default';
 };
@@ -35,6 +75,33 @@ export const latencyColorClass = (ms: number): string => {
   if (ms < 100) return 'text-[#389e0d]';
   if (ms < 220) return 'text-[#d48806]';
   return 'text-[#cf1322]';
+};
+
+export const latencyErrorLabel = (errorText?: string): string => {
+  const raw = (errorText || '').trim();
+  if (!raw) return '失败';
+  const s = raw.toLowerCase();
+  if (s.includes('timeout') || s.includes('deadline exceeded')) return '超时';
+  if (s.includes('connection reset')) return '连接重置';
+  if (s.includes('connection refused')) return '拒绝连接';
+  if (s.includes('broken pipe') || /\beof\b/.test(s)) return '连接断开';
+  if (s.includes('no such host') || s.includes('lookup ')) return 'DNS 失败';
+  if (s.includes('x509') || s.includes('certificate') || s.includes('tls')) return 'TLS 错误';
+  if (
+    s.includes('unknown version') ||
+    s.includes('unsupported') ||
+    s.includes('malformed') ||
+    s.includes('invalid reply')
+  ) {
+    return '协议错误';
+  }
+  if (s.includes('authentication failed') || s.includes('unauthorized') || s.includes('forbidden')) {
+    return '认证失败';
+  }
+  if (s.includes('unreachable')) return '网络不可达';
+  const httpMatch = raw.match(/\bHTTP\s+(\d{3})\b/i);
+  if (httpMatch) return `HTTP ${httpMatch[1]}`;
+  return '失败';
 };
 
 export const isCatchAllRule = (rule?: RoutingRule): boolean =>

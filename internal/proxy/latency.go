@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -69,6 +70,7 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 		start := time.Now()
 		conn, err := d.DialContext(tctx, "tcp", target)
 		if err != nil {
+			slog.Warn("proxy latency probe failed", "method", "tcp", "proxy_id", d.ID(), "proxy_name", d.Name(), "target", target, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 			return model.LatencyResult{ID: d.ID(), Latency: -1, Status: "timeout", Error: err.Error()}
 		}
 		_ = conn.Close()
@@ -76,6 +78,7 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 		if ms < 1 {
 			ms = 1
 		}
+		slog.Debug("proxy latency probe ok", "method", "tcp", "proxy_id", d.ID(), "proxy_name", d.Name(), "target", target, "latency_ms", ms)
 		return model.LatencyResult{ID: d.ID(), Latency: ms, Status: "online"}
 	}
 
@@ -101,6 +104,7 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
+		slog.Warn("proxy latency probe failed", "method", "http", "proxy_id", d.ID(), "proxy_name", d.Name(), "url", testURL, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 		return model.LatencyResult{ID: d.ID(), Latency: -1, Status: "timeout", Error: err.Error()}
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
@@ -111,6 +115,7 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 		ms = 1
 	}
 	if resp.StatusCode >= 500 {
+		slog.Warn("proxy latency probe bad status", "method", "http", "proxy_id", d.ID(), "proxy_name", d.Name(), "url", testURL, "status", resp.StatusCode, "duration_ms", ms)
 		return model.LatencyResult{
 			ID:      d.ID(),
 			Latency: -1,
@@ -118,6 +123,7 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 			Error:   fmt.Sprintf("HTTP %d", resp.StatusCode),
 		}
 	}
+	slog.Debug("proxy latency probe ok", "method", "http", "proxy_id", d.ID(), "proxy_name", d.Name(), "url", testURL, "status", resp.StatusCode, "latency_ms", ms)
 	return model.LatencyResult{
 		ID:      d.ID(),
 		Latency: ms,
@@ -163,7 +169,11 @@ func TestBatchWithMethod(ctx context.Context, reg *Registry, ids []string, concu
 				id := ids[idx]
 				d, ok := reg.Get(id)
 				if !ok {
-					results[idx] = model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: "node not found"}
+					errMsg := "node not found"
+					if msg, hasErr := reg.BuildError(id); hasErr {
+						errMsg = msg
+					}
+					results[idx] = model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: errMsg}
 					continue
 				}
 				res := testLatencyWithMethod(ctx, d, method, testURL, timeout)

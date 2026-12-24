@@ -53,13 +53,13 @@ proxies:
 	if len(nodes) != 3 {
 		t.Fatalf("expected 3 nodes, got %d", len(nodes))
 	}
-	if nodes[0].Protocol != "Trojan" || nodes[0].Extra.SNI != "sni.example.com" {
+	if nodes[0].Protocol != "Trojan" || nodes[0].Extra.SNI != "sni.example.com" || !nodes[0].UDP {
 		t.Fatalf("unexpected trojan node: %+v", nodes[0])
 	}
-	if nodes[1].Protocol != "SS" || nodes[1].Extra.Cipher != "aes-256-gcm" {
+	if nodes[1].Protocol != "SS" || nodes[1].Extra.Cipher != "aes-256-gcm" || nodes[1].UDP {
 		t.Fatalf("unexpected ss node: %+v", nodes[1])
 	}
-	if nodes[2].Protocol != "VMess" || nodes[2].Extra.WSPath != "/ws" || nodes[2].Extra.WSHost != "ws.example.com" {
+	if nodes[2].Protocol != "VMess" || nodes[2].Extra.WSPath != "/ws" || nodes[2].Extra.WSHost != "ws.example.com" || nodes[2].UDP {
 		t.Fatalf("unexpected vmess node: %+v", nodes[2])
 	}
 }
@@ -77,5 +77,65 @@ func TestParseBase64URIList(t *testing.T) {
 	}
 	if nodes[0].Name != "Node1" || nodes[1].Protocol != "SOCKS5" || nodes[1].Username != "user" {
 		t.Fatalf("unexpected URI nodes: %+v", nodes)
+	}
+}
+
+func TestParseHysteria2AnyTLSAndUnsupported(t *testing.T) {
+	yml := `
+proxies:
+  - name: "HK HY2"
+    type: hysteria2
+    server: hy.example.com
+    port: 29105
+    password: secret
+    sni: sni.example.com
+    obfs: salamander
+    obfs-password: obfspw
+    udp: true
+  - name: "PH AnyTLS"
+    type: anytls
+    server: at.example.com
+    port: 443
+    password: secret
+    sni: at-sni.example.com
+    alpn: [h2, http/1.1]
+  - name: "SG TUIC"
+    type: tuic
+    server: tuic.example.com
+    port: 443
+  - name: "US VLESS"
+    type: vless
+    server: vl.example.com
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    tls: true
+    servername: vl-sni.example.com
+    flow: xtls-rprx-vision
+`
+	nodes, err := ParseSubscription([]byte(yml), "sub-3", "XSUS")
+	if err != nil {
+		t.Fatalf("ParseSubscription failed: %v", err)
+	}
+	if len(nodes) != 4 {
+		t.Fatalf("expected 4 nodes, got %d", len(nodes))
+	}
+	if nodes[0].Protocol != "Hysteria2" || nodes[0].Extra.Obfs != "salamander" || nodes[0].Extra.ObfsPassword != "obfspw" || nodes[0].Extra.SNI != "sni.example.com" {
+		t.Fatalf("unexpected hysteria2 node: %+v", nodes[0])
+	}
+	if nodes[1].Protocol != "AnyTLS" || nodes[1].Extra.SNI != "at-sni.example.com" || len(nodes[1].Extra.ALPN) != 2 {
+		t.Fatalf("unexpected anytls node: %+v", nodes[1])
+	}
+	if nodes[2].Protocol != "TUIC" || nodes[2].Remark == "" {
+		t.Fatalf("unexpected tuic node: %+v", nodes[2])
+	}
+	if nodes[3].Protocol != "VLESS" || nodes[3].Extra.Flow != "xtls-rprx-vision" || nodes[3].Extra.SNI != "vl-sni.example.com" {
+		t.Fatalf("unexpected vless node: %+v", nodes[3])
+	}
+	if nodes[0].Raw == "" || nodes[2].Raw == "" || nodes[3].Raw == "" {
+		t.Fatalf("expected raw definition saved on parsed nodes")
+	}
+	reparsed, ok := ReparseNodeRaw(nodes[3])
+	if !ok || reparsed.Extra == nil || reparsed.Extra.UUID != "11111111-1111-1111-1111-111111111111" {
+		t.Fatalf("ReparseNodeRaw failed: ok=%v node=%+v", ok, reparsed)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -66,8 +66,16 @@ func timeoutLatencyResult(id string, err error) model.LatencyResult {
 	return model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: errText}
 }
 
+func (s *ProxyService) latencyTestTimeout() time.Duration {
+	timeoutSec := s.store.Get().Settings.LatencyTestTimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = model.DefaultLatencyTestTimeoutSec
+	}
+	return time.Duration(timeoutSec) * time.Second
+}
+
 func (s *ProxyService) testOneLatency(id string, useHelper bool, method string, testURL string) model.LatencyResult {
-	timeout := model.DefaultHTTPTimeout
+	timeout := s.latencyTestTimeout()
 	if useHelper {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 		defer cancel()
@@ -201,12 +209,65 @@ func (s *ProxyService) StopGroupProber() {
 }
 
 func (s *ProxyService) RebuildRegistry() error {
+	s.reparseSavedRawNodes()
 	cfg := s.store.Get()
 	err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions)
 	if s.onChange != nil {
 		s.onChange()
 	}
 	return err
+}
+
+// reparseSavedRawNodes automatically upgrades previously unsupported nodes
+// when their saved Raw definition can now be parsed as a supported protocol.
+func needsRawReparse(p model.ProxyNode) bool {
+	if strings.TrimSpace(p.Raw) == "" {
+		return false
+	}
+	if strings.HasPrefix(p.Remark, "暂不支持") {
+		return true
+	}
+	if strings.Contains(p.Raw, "reality-opts") && (p.Extra == nil || p.Extra.RealityPublicKey == "") {
+		return true
+	}
+	if strings.Contains(p.Raw, "grpc-opts") && (p.Extra == nil || p.Extra.GRPCServiceName == "") {
+		return true
+	}
+	if strings.Contains(p.Raw, "client-fingerprint") && (p.Extra == nil || p.Extra.ClientFingerprint == "") {
+		return true
+	}
+	return false
+}
+
+func (s *ProxyService) reparseSavedRawNodes() {
+	cfg := s.store.Get()
+	var needUpdate bool
+	for _, p := range cfg.Proxies {
+		if !needsRawReparse(p) {
+			continue
+		}
+		reparsed, ok := subscription.ReparseNodeRaw(p)
+		if ok && (!strings.HasPrefix(reparsed.Remark, "暂不支持") ||
+			(reparsed.Extra != nil && (reparsed.Extra.RealityPublicKey != "" || reparsed.Extra.GRPCServiceName != "" || reparsed.Extra.ClientFingerprint != ""))) {
+			needUpdate = true
+			break
+		}
+	}
+	if !needUpdate {
+		return
+	}
+	_ = s.store.Update(func(c *model.Config) error {
+		for i, p := range c.Proxies {
+			if !needsRawReparse(p) {
+				continue
+			}
+			reparsed, ok := subscription.ReparseNodeRaw(p)
+			if ok {
+				c.Proxies[i] = reparsed
+			}
+		}
+		return nil
+	})
 }
 
 func (s *ProxyService) ResolveTargetLabel(targetID string) string {
@@ -295,6 +356,12 @@ func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) 
 				if node.LastTestedAt == 0 && p.LastTestedAt != 0 {
 					node.LastTestedAt = p.LastTestedAt
 				}
+				if node.LastError == "" && p.LastError != "" && node.Latency < 0 {
+					node.LastError = p.LastError
+				}
+				if node.Raw == "" && p.Raw != "" {
+					node.Raw = p.Raw
+				}
 				cfg.Proxies[i] = node
 				return nil
 			}
@@ -303,8 +370,10 @@ func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) 
 		return nil
 	})
 	if err != nil {
+		slog.Error("save proxy failed", "proxy_id", node.ID, "name", node.Name, "error", err)
 		return node, err
 	}
+	slog.Info("proxy saved", "proxy_id", node.ID, "name", node.Name, "protocol", node.Protocol, "host", node.Host, "port", node.Port, "is_new", isNew)
 	_ = s.RebuildRegistry()
 	return node, nil
 }
@@ -331,8 +400,10 @@ func (s *ProxyService) DeleteProxy(id string) error {
 		return nil
 	})
 	if err != nil {
+		slog.Error("delete proxy failed", "proxy_id", id, "error", err)
 		return err
 	}
+	slog.Info("proxy deleted", "proxy_id", id)
 	_ = s.RebuildRegistry()
 	return nil
 }
@@ -377,6 +448,11 @@ func (s *ProxyService) persistLatencies(results []model.LatencyResult) {
 			if r, ok := byID[cfg.Proxies[i].ID]; ok {
 				cfg.Proxies[i].Latency = r.Latency
 				cfg.Proxies[i].Status = r.Status
+				if r.Latency > 0 {
+					cfg.Proxies[i].LastError = ""
+				} else {
+					cfg.Proxies[i].LastError = r.Error
+				}
 				if r.LastTestedAt > 0 {
 					cfg.Proxies[i].LastTestedAt = r.LastTestedAt
 				} else {
@@ -386,7 +462,7 @@ func (s *ProxyService) persistLatencies(results []model.LatencyResult) {
 		}
 		return nil
 	}); err != nil {
-		log.Printf("persist proxy latencies: %v", err)
+		slog.Warn("persist proxy latencies failed", "error", err)
 	}
 }
 
@@ -399,6 +475,7 @@ func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyN
 		latency      int
 		status       string
 		lastTestedAt int64
+		lastError    string
 	}
 	byID := make(map[string]cachedState, len(existing))
 	byKey := make(map[string]cachedState, len(existing))
@@ -406,7 +483,7 @@ func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyN
 		if p.Latency == 0 {
 			continue
 		}
-		st := cachedState{latency: p.Latency, status: p.Status, lastTestedAt: p.LastTestedAt}
+		st := cachedState{latency: p.Latency, status: p.Status, lastTestedAt: p.LastTestedAt, lastError: p.LastError}
 		if p.ID != "" {
 			byID[p.ID] = st
 		}
@@ -426,6 +503,9 @@ func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyN
 			if st.lastTestedAt > 0 {
 				merged[i].LastTestedAt = st.lastTestedAt
 			}
+			if st.lastError != "" {
+				merged[i].LastError = st.lastError
+			}
 			continue
 		}
 		if st, ok := byKey[proxyMatchKey(merged[i])]; ok {
@@ -435,6 +515,9 @@ func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyN
 			}
 			if st.lastTestedAt > 0 {
 				merged[i].LastTestedAt = st.lastTestedAt
+			}
+			if st.lastError != "" {
+				merged[i].LastError = st.lastError
 			}
 		}
 	}
@@ -484,6 +567,7 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 	subID := fmt.Sprintf("sub-%d", time.Now().UnixNano())
 	fetched, err := s.fetchSubscription(context.Background(), urlStr, subID, name)
 	if err != nil {
+		slog.Error("add subscription fetch failed", "sub_id", subID, "name", name, "error", err)
 		return model.Subscription{}, err
 	}
 	sub := model.Subscription{
@@ -507,8 +591,10 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 		return nil
 	})
 	if err != nil {
+		slog.Error("add subscription save failed", "sub_id", subID, "name", name, "error", err)
 		return sub, err
 	}
+	slog.Info("subscription added", "sub_id", subID, "name", name, "nodes", sub.NodeCount)
 	_ = s.RebuildRegistry()
 	return sub, nil
 }
@@ -523,10 +609,12 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 		}
 	}
 	if target == nil {
+		slog.Warn("sync subscription not found", "sub_id", id)
 		return model.Subscription{}, errors.New("未找到对应订阅源")
 	}
 	fetched, err := s.fetchSubscription(context.Background(), target.URL, target.ID, target.Name)
 	if err != nil {
+		slog.Error("sync subscription failed", "sub_id", id, "name", target.Name, "error", err)
 		return *target, err
 	}
 	updated := *target
@@ -560,8 +648,10 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 		return nil
 	})
 	if err != nil {
+		slog.Error("sync subscription save failed", "sub_id", id, "name", target.Name, "error", err)
 		return updated, err
 	}
+	slog.Info("subscription synced", "sub_id", id, "name", target.Name, "nodes", updated.NodeCount)
 	_ = s.RebuildRegistry()
 	return updated, nil
 }
@@ -603,8 +693,10 @@ func (s *ProxyService) DeleteSubscription(id string) error {
 		return nil
 	})
 	if err != nil {
+		slog.Error("delete subscription failed", "sub_id", id, "error", err)
 		return err
 	}
+	slog.Info("subscription deleted", "sub_id", id)
 	_ = s.RebuildRegistry()
 	return nil
 }
@@ -655,8 +747,10 @@ func (s *ProxyService) SaveGroup(grp model.ProxyGroup) (model.ProxyGroup, error)
 		return nil
 	})
 	if err != nil {
+		slog.Error("save proxy group failed", "group_id", grp.ID, "name", grp.Name, "error", err)
 		return grp, err
 	}
+	slog.Info("proxy group saved", "group_id", grp.ID, "name", grp.Name, "mode", grp.Mode, "strategy", grp.Strategy, "members", len(grp.Members))
 	_ = s.RebuildRegistry()
 	return grp, nil
 }
@@ -673,8 +767,10 @@ func (s *ProxyService) DeleteGroup(id string) error {
 		return nil
 	})
 	if err != nil {
+		slog.Error("delete proxy group failed", "group_id", id, "error", err)
 		return err
 	}
+	slog.Info("proxy group deleted", "group_id", id)
 	_ = s.RebuildRegistry()
 	return nil
 }

@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"runtime"
 	"sync"
 	"time"
@@ -88,7 +88,9 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 
 // InstallHelper installs the privileged proxydeck-helper daemon (one-time admin prompt).
 func (s *AppService) InstallHelper() (model.RuntimeInfo, error) {
+	slog.Info("installing privileged helper daemon")
 	if err := daemon.Install(""); err != nil {
+		slog.Error("install helper daemon failed", "error", err)
 		return s.GetRuntimeInfo(), err
 	}
 	// Wait briefly for LaunchDaemon / Task Scheduler to bring up the socket.
@@ -100,17 +102,22 @@ func (s *AppService) InstallHelper() (model.RuntimeInfo, error) {
 			time.Sleep(150 * time.Millisecond)
 		}
 	}
-	return s.GetRuntimeInfo(), nil
+	info := s.GetRuntimeInfo()
+	slog.Info("helper daemon install finished", "installed", info.HelperInstalled, "running", info.HelperRunning)
+	return info, nil
 }
 
 // UninstallHelper stops TUN and removes the privileged proxydeck-helper daemon.
 func (s *AppService) UninstallHelper() (model.RuntimeInfo, error) {
+	slog.Info("uninstalling privileged helper daemon")
 	if s.helper != nil && s.helper.IsRunning() {
 		_, _ = s.helper.StopTUN(context.Background())
 	}
 	if err := daemon.Uninstall(); err != nil {
+		slog.Error("uninstall helper daemon failed", "error", err)
 		return s.GetRuntimeInfo(), err
 	}
+	slog.Info("helper daemon uninstalled")
 	return s.GetRuntimeInfo(), nil
 }
 
@@ -133,7 +140,16 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 		settings.TunMTU = 9000
 	}
 	if settings.LogRetention <= 0 {
-		settings.LogRetention = 1000
+		settings.LogRetention = 10000
+	}
+	if settings.LogRetention > 10000 {
+		settings.LogRetention = 10000
+	}
+	if settings.LatencyTestTimeoutSec <= 0 {
+		settings.LatencyTestTimeoutSec = model.DefaultLatencyTestTimeoutSec
+	}
+	if settings.LatencyTestTimeoutSec > 60 {
+		settings.LatencyTestTimeoutSec = 60
 	}
 	if err := s.store.Update(func(cfg *model.Config) error {
 		cfg.Settings = settings
@@ -143,8 +159,9 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	}
 	if err := sys.SetAutoStart(settings.AutoStart, ""); err != nil {
 		// Log non-fatal autostart error without failing settings save.
-		fmt.Printf("autostart update warning: %v\n", err)
+		slog.Warn("autostart update warning", "error", err)
 	}
+	slog.Info("settings saved", "tun_name", settings.TunName, "tun_mtu", settings.TunMTU, "auto_start", settings.AutoStart, "auto_start_tun", settings.AutoStartTun, "log_retention", settings.LogRetention)
 	s.dns.SetLogRetention(settings.LogRetention)
 	s.tracker.SetLogRetention(settings.LogRetention)
 	s.SyncHelperConfig()
@@ -152,6 +169,7 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 }
 
 func (s *AppService) ToggleTUN(enable bool) (model.RuntimeInfo, error) {
+	slog.Info("toggle TUN requested", "enable", enable)
 	// Prefer privileged helper daemon so the main GUI never needs root.
 	if s.helper != nil && s.helper.IsRunning() {
 		var err error
@@ -163,8 +181,10 @@ func (s *AppService) ToggleTUN(enable bool) (model.RuntimeInfo, error) {
 		s.mu.Lock()
 		if err != nil {
 			s.lastErr = err.Error()
+			slog.Error("toggle TUN via helper failed", "enable", enable, "error", err)
 		} else {
 			s.lastErr = ""
+			slog.Info("toggle TUN via helper succeeded", "enable", enable)
 		}
 		s.mu.Unlock()
 		return s.GetRuntimeInfo(), err

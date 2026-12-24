@@ -48,6 +48,7 @@
  * @property {number} logRetention
  * @property {string} latencyTestUrl
  * @property {string[] | null} latencyTestUrls
+ * @property {number} latencyTestTimeoutSec
  */
 
 /**
@@ -65,6 +66,24 @@
  * @property {string} [targetLabel]
  * @property {string} reasonType - RULE | FALLBACK
  * @property {string} reason
+ */
+
+/**
+ * ConnectionLogPage is the paginated/filtered result returned by connection log queries.
+ * @typedef {Object} ConnectionLogPage
+ * @property {ConnectionLog[] | null} items
+ * @property {number} total
+ * @property {number} allTotal
+ * @property {number} blockedCount
+ */
+
+/**
+ * ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
+ * @typedef {Object} ConnectionLogQuery
+ * @property {string} [search]
+ * @property {string} [action] - ALL | REJECT | ALLOW
+ * @property {string[] | null} [hiddenProcesses]
+ * @property {number} [limit]
  */
 
 /**
@@ -111,6 +130,22 @@
  */
 
 /**
+ * DNSLogPage is the paginated/filtered result returned by DNS log queries.
+ * @typedef {Object} DNSLogPage
+ * @property {DNSLogEntry[] | null} items
+ * @property {number} total
+ * @property {number} allTotal
+ */
+
+/**
+ * DNSLogQuery specifies server-side filtering for SQLite DNS logs.
+ * @typedef {Object} DNSLogQuery
+ * @property {string} [search]
+ * @property {string} [mode] - ALL | FAKE-IP | DOH | STATIC | EXCLUDED
+ * @property {number} [limit]
+ */
+
+/**
  * DohServer represents an upstream DoH endpoint.
  * @typedef {Object} DohServer
  * @property {string} id
@@ -143,6 +178,14 @@
  * @property {string} [wsPath]
  * @property {string} [wsHost]
  * @property {{ [_ in string]?: string } | null} [wsHeaders]
+ * @property {string} [obfs]
+ * @property {string} [obfsPassword]
+ * @property {string} [flow]
+ * @property {string} [clientFingerprint] - uTLS & REALITY options
+ * @property {string} [realityPublicKey]
+ * @property {string} [realityShortId]
+ * @property {boolean} [realitySupportMLKEM]
+ * @property {string} [grpcServiceName] - gRPC options
  */
 
 /**
@@ -177,8 +220,10 @@
  * @property {string} [subscriptionId]
  * @property {number} latency - ms; 0 = untested, -1 = timeout/error
  * @property {number} [lastTestedAt] - unix seconds of last latency test
+ * @property {string} [lastError] - failure reason from last latency test
  * @property {string} status - online | timeout | unknown
  * @property {string} [remark]
+ * @property {string} [raw] - verbatim source URI or Clash proxy YAML/JSON for future re-parsing
  * @property {ProxyExtra | null} [extra]
  */
 

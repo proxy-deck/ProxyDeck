@@ -67,3 +67,11 @@ export function ListActive() {
 export function ListLogs() {
     return $Call.ByID(884385896);
 }
+
+/**
+ * @param {model$0.ConnectionLogQuery} q
+ * @returns {$CancellablePromise<model$0.ConnectionLogPage>}
+ */
+export function QueryLogs(q) {
+    return $Call.ByID(3992630666, q);
+}

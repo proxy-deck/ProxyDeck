@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 
@@ -13,6 +12,7 @@ type Registry struct {
 	mu          sync.RWMutex
 	hooks       *OutboundHooks
 	dialers     map[string]Dialer
+	buildErrors map[string]string
 	latencies   map[string]int
 	direct      *DirectDialer
 	reject      *RejectDialer
@@ -27,6 +27,7 @@ func NewRegistry(hooks *OutboundHooks) *Registry {
 	r := &Registry{
 		hooks:       hooks,
 		dialers:     make(map[string]Dialer),
+		buildErrors: make(map[string]string),
 		latencies:   make(map[string]int),
 		direct:      NewDirectDialer(hooks),
 		reject:      NewRejectDialer(),
@@ -48,6 +49,7 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 	next := make(map[string]Dialer, len(nodes)+len(groups)+len(subs)+2)
 	next["DIRECT"] = r.direct
 	next["REJECT"] = r.reject
+	nextBuildErrors := make(map[string]string)
 	nextLat := make(map[string]int, len(nodes))
 	nextSubMembers := make(map[string][]string)
 	nextGroups := make(map[string]model.ProxyGroup, len(groups))
@@ -55,7 +57,8 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 	for _, n := range nodes {
 		d, err := buildNodeDialer(n, r.hooks)
 		if err != nil {
-			// Skip unbuildable node without breaking the rest of the registry.
+			// Record unbuildable node error without breaking the rest of the registry.
+			nextBuildErrors[n.ID] = err.Error()
 			continue
 		}
 		next[n.ID] = d
@@ -89,6 +92,7 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 	r.mu.Lock()
 	old := r.dialers
 	r.dialers = next
+	r.buildErrors = nextBuildErrors
 	r.latencies = nextLat
 	r.subMembers = nextSubMembers
 	r.groupLookup = nextGroups
@@ -115,6 +119,14 @@ func (r *Registry) Get(id string) (Dialer, bool) {
 	}
 	d, ok := r.dialers[id]
 	return d, ok
+}
+
+// BuildError returns the initialization error message if id failed to build during Rebuild.
+func (r *Registry) BuildError(id string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	msg, ok := r.buildErrors[id]
+	return msg, ok
 }
 
 // LatencyOf returns the latest recorded latency for a node ID.
@@ -151,19 +163,20 @@ func (r *Registry) Close() error {
 
 func buildNodeDialer(node model.ProxyNode, hooks *OutboundHooks) (Dialer, error) {
 	switch strings.ToUpper(node.Protocol) {
-	case "SOCKS5", "SOCKS":
-		return NewSOCKS5Dialer(node, hooks), nil
-	case "HTTP", "HTTPS":
-		return NewHTTPDialer(node, hooks), nil
 	case "SSH":
-		return NewSSHDialer(node, hooks), nil
-	case "TROJAN":
-		return NewTrojanDialer(node, hooks), nil
-	case "VMESS":
-		return NewVMessDialer(node, hooks)
-	case "SS", "SHADOWSOCKS":
-		return NewShadowsocksDialer(node, hooks)
+		// Keep ProxyDeck's native SSH dialer when PrivateKeyPath or non-Clash raw is used.
+		if node.PrivateKeyPath != "" || node.Raw == "" {
+			return NewSSHDialer(node, hooks), nil
+		}
+		return NewMihomoDialer(node, hooks)
+	case "DIRECT":
+		return NewDirectDialer(hooks), nil
+	case "REJECT":
+		return NewRejectDialer(), nil
 	default:
-		return nil, fmt.Errorf("unsupported proxy protocol: %s", node.Protocol)
+		// Route all Clash/mihomo protocols (SS, SSR, VMess, VLESS, Trojan, Hysteria, Hysteria2,
+		// TUIC, WireGuard, Snell, AnyTLS, Mieru, Sudoku, Masque, TrustTunnel, ShadowQuic,
+		// OpenVPN, Tailscale, ZeroTier, EasyTier, GostRelay, SOCKS5, HTTP, HTTPS, ...) through mihomo.
+		return NewMihomoDialer(node, hooks)
 	}
 }

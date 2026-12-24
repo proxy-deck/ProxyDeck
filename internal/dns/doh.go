@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	mdns "github.com/miekg/dns"
 
@@ -45,22 +47,32 @@ func (c *DoHClient) Query(ctx context.Context, dohURL string, rawQuery []byte, d
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
 
+	start := time.Now()
+	via := "DIRECT"
+	if dialer != nil {
+		via = dialer.Name()
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		slog.Warn("DoH HTTP request failed", "url", dohURL, "via", via, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 		return nil, fmt.Errorf("doh query %s: %w", dohURL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		slog.Warn("DoH HTTP bad status", "url", dohURL, "via", via, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("doh HTTP %s", resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
+		slog.Warn("DoH body read failed", "url", dohURL, "via", via, "status", resp.StatusCode, "error", err)
 		return nil, fmt.Errorf("doh read body: %w", err)
 	}
 	var msg mdns.Msg
 	if err := msg.Unpack(body); err != nil {
+		slog.Warn("DoH unpack failed", "url", dohURL, "via", via, "bytes", len(body), "error", err)
 		return nil, fmt.Errorf("doh unpack dns message: %w", err)
 	}
+	slog.Debug("DoH HTTP request completed", "url", dohURL, "via", via, "status", resp.StatusCode, "bytes", len(body), "duration_ms", time.Since(start).Milliseconds())
 	return &msg, nil
 }

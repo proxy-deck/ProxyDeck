@@ -9,9 +9,13 @@ import type {
   AddSubscriptionRequest,
   AppSettings,
   ConnectionLog,
+  ConnectionLogPage,
+  ConnectionLogQuery,
   DNSCacheEntry,
   DNSConfig,
   DNSLogEntry,
+  DNSLogPage,
+  DNSLogQuery,
   ProxyGroup,
   ProxyNode,
   RoutingRule,
@@ -112,6 +116,15 @@ export const api = {
     closeAll: () => ConnSvc.CloseAll(),
     killProcess: (pid: number) => ConnSvc.KillProcess(pid),
     listLogs: async (): Promise<ConnectionLog[]> => ((await ConnSvc.ListLogs()) || []) as unknown as ConnectionLog[],
+    queryLogs: async (q: ConnectionLogQuery): Promise<ConnectionLogPage> => {
+      const res = (await ConnSvc.QueryLogs(q as never)) as unknown as ConnectionLogPage;
+      return {
+        items: res?.items || [],
+        total: res?.total ?? 0,
+        allTotal: res?.allTotal ?? 0,
+        blockedCount: res?.blockedCount ?? 0,
+      };
+    },
     clearLogs: () => ConnSvc.ClearLogs(),
     getHistory: async (rangeKey: string): Promise<TrafficPoint[]> => ((await ConnSvc.GetTrafficHistory(rangeKey)) || []) as unknown as TrafficPoint[],
   },
@@ -121,6 +134,14 @@ export const api = {
     setMode: async (mode: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.SetMode(mode)) as unknown as DNSConfig),
     addDoh: async (name: string, url: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.AddDohServer(name, url)) as unknown as DNSConfig),
     listLogs: async (): Promise<DNSLogEntry[]> => ((await DNSSvc.ListLogs()) || []) as unknown as DNSLogEntry[],
+    queryLogs: async (q: DNSLogQuery): Promise<DNSLogPage> => {
+      const res = (await DNSSvc.QueryLogs(q as never)) as unknown as DNSLogPage;
+      return {
+        items: res?.items || [],
+        total: res?.total ?? 0,
+        allTotal: res?.allTotal ?? 0,
+      };
+    },
     clearLogs: () => DNSSvc.ClearLogs(),
     listCache: async (): Promise<DNSCacheEntry[]> => ((await DNSSvc.ListCache()) || []) as unknown as DNSCacheEntry[],
     editCache: (domain: string, ip: string, ttl: number) => DNSSvc.EditCacheEntry(domain, ip, ttl),

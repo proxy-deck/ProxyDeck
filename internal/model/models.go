@@ -16,6 +16,16 @@ type ProxyExtra struct {
 	WSPath         string            `json:"wsPath,omitempty"`
 	WSHost         string            `json:"wsHost,omitempty"`
 	WSHeaders      map[string]string `json:"wsHeaders,omitempty"`
+	Obfs           string            `json:"obfs,omitempty"`
+	ObfsPassword   string            `json:"obfsPassword,omitempty"`
+	Flow           string            `json:"flow,omitempty"`
+	// uTLS & REALITY options
+	ClientFingerprint   string `json:"clientFingerprint,omitempty"`
+	RealityPublicKey    string `json:"realityPublicKey,omitempty"`
+	RealityShortID      string `json:"realityShortId,omitempty"`
+	RealitySupportMLKEM bool   `json:"realitySupportMLKEM,omitempty"`
+	// gRPC options
+	GRPCServiceName string `json:"grpcServiceName,omitempty"`
 }
 
 // ProxyNode represents an upstream proxy server.
@@ -34,8 +44,10 @@ type ProxyNode struct {
 	SubscriptionID string      `json:"subscriptionId,omitempty"`
 	Latency        int         `json:"latency"`                  // ms; 0 = untested, -1 = timeout/error
 	LastTestedAt   int64       `json:"lastTestedAt,omitempty"` // unix seconds of last latency test
+	LastError      string      `json:"lastError,omitempty"`    // failure reason from last latency test
 	Status         string      `json:"status"`  // online | timeout | unknown
 	Remark         string      `json:"remark,omitempty"`
+	Raw            string      `json:"raw,omitempty"` // verbatim source URI or Clash proxy YAML/JSON for future re-parsing
 	Extra          *ProxyExtra `json:"extra,omitempty"`
 }
 
@@ -132,6 +144,22 @@ type ConnectionLog struct {
 	Reason      string `json:"reason"`
 }
 
+// ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
+type ConnectionLogQuery struct {
+	Search          string   `json:"search,omitempty"`
+	Action          string   `json:"action,omitempty"` // ALL | REJECT | ALLOW
+	HiddenProcesses []string `json:"hiddenProcesses,omitempty"`
+	Limit           int      `json:"limit,omitempty"`
+}
+
+// ConnectionLogPage is the paginated/filtered result returned by connection log queries.
+type ConnectionLogPage struct {
+	Items        []ConnectionLog `json:"items"`
+	Total        int             `json:"total"`
+	AllTotal     int             `json:"allTotal"`
+	BlockedCount int             `json:"blockedCount"`
+}
+
 // DohServer represents an upstream DoH endpoint.
 type DohServer struct {
 	ID   string `json:"id"`
@@ -179,6 +207,20 @@ type DNSLogEntry struct {
 	LatencyMs int    `json:"latencyMs"`
 }
 
+// DNSLogQuery specifies server-side filtering for SQLite DNS logs.
+type DNSLogQuery struct {
+	Search string `json:"search,omitempty"`
+	Mode   string `json:"mode,omitempty"` // ALL | FAKE-IP | DOH | STATIC | EXCLUDED
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// DNSLogPage is the paginated/filtered result returned by DNS log queries.
+type DNSLogPage struct {
+	Items    []DNSLogEntry `json:"items"`
+	Total    int           `json:"total"`
+	AllTotal int           `json:"allTotal"`
+}
+
 // StaticDNSRule maps a domain pattern to a fixed IP address.
 type StaticDNSRule struct {
 	ID      string `json:"id"`
@@ -200,8 +242,9 @@ type AppSettings struct {
 	TunName         string   `json:"tunName"`
 	TunMTU          int      `json:"tunMtu"`
 	LogRetention    int      `json:"logRetention"`
-	LatencyTestURL  string   `json:"latencyTestUrl"`
-	LatencyTestURLs []string `json:"latencyTestUrls"`
+	LatencyTestURL        string   `json:"latencyTestUrl"`
+	LatencyTestURLs       []string `json:"latencyTestUrls"`
+	LatencyTestTimeoutSec int      `json:"latencyTestTimeoutSec"`
 }
 
 // RuntimeInfo describes the current OS runtime, helper daemon, and TUN status.

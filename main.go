@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"embed"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,10 +15,12 @@ import (
 	"proxydeck/internal/config"
 	"proxydeck/internal/daemon"
 	"proxydeck/internal/dns"
+	"proxydeck/internal/logger"
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 	"proxydeck/internal/router"
 	"proxydeck/internal/service"
+	"proxydeck/internal/storage"
 	"proxydeck/internal/subscription"
 	"proxydeck/internal/sys"
 	"proxydeck/internal/tracker"
@@ -32,15 +34,29 @@ var assets embed.FS
 var appIcon []byte
 
 func main() {
-	store, err := config.NewStore("")
+	closeLog := logger.Init(logger.Options{Component: "app"})
+	defer closeLog()
+
+	slog.Info("ProxyDeck starting")
+
+	db, err := storage.Open("")
 	if err != nil {
-		log.Fatalf("init config store: %v", err)
+		slog.Error("init sqlite db failed", "error", err)
+		os.Exit(1)
+	}
+	slog.Info("sqlite database opened", "path", db.Path())
+	store, err := config.NewStoreWithDB(db)
+	if err != nil {
+		slog.Error("init config store failed", "error", err)
+		os.Exit(1)
 	}
 	cfg := store.Get()
 
 	hooks := proxy.NewOutboundHooks()
 	registry := proxy.NewRegistry(hooks)
-	_ = registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions)
+	if err := registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions); err != nil {
+		slog.Warn("initial proxy registry rebuild warning", "error", err)
+	}
 
 	subMgr := subscription.NewManagerWithDialer(hooks.DialContext)
 	proxySvc := service.NewProxyService(store, registry, subMgr)
@@ -48,9 +64,12 @@ func main() {
 	ruleEng := router.NewEngine(cfg.Rules, proxySvc.ResolveTargetLabel)
 	dnsEng, err := dns.NewEngine(cfg.DNS, cfg.StaticDNS, cfg.ExcludedDomains, cfg.Settings.LogRetention, registry)
 	if err != nil {
-		log.Fatalf("init dns engine: %v", err)
+		slog.Error("init dns engine failed", "error", err)
+		os.Exit(1)
 	}
+	dnsEng.SetDB(db)
 	trk := tracker.NewTracker(cfg.Settings.LogRetention)
+	trk.SetDB(db)
 	tunEng := tun.NewEngine(registry, ruleEng, dnsEng, trk, proxySvc.ResolveTargetLabel)
 	helperClient := daemon.NewClient("")
 	proxySvc.SetHelper(helperClient)
@@ -72,8 +91,9 @@ func main() {
 
 	// Auto-start TUN without root when the helper daemon is running (or when elevated directly).
 	if cfg.Settings.AutoStartTun && (helperClient.IsRunning() || sys.IsElevated()) {
+		slog.Info("auto-starting TUN")
 		if _, err := appSvc.ToggleTUN(true); err != nil {
-			log.Printf("auto-start TUN failed: %v", err)
+			slog.Error("auto-start TUN failed", "error", err)
 		}
 	}
 
@@ -95,11 +115,13 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		OnShutdown: func() {
+			slog.Info("ProxyDeck shutting down")
 			trk.Stop()
 			subMgr.Stop()
 			proxySvc.StopGroupProber()
 			_ = tunEng.Stop()
 			_ = registry.Close()
+			_ = db.Close()
 		},
 	})
 
@@ -194,6 +216,7 @@ func main() {
 
 	if err := app.Run(); err != nil {
 		_ = tunEng.Stop()
-		log.Fatal(err)
+		slog.Error("application exited with error", "error", err)
+		os.Exit(1)
 	}
 }

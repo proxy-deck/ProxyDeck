@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"proxydeck/internal/model"
+	"proxydeck/internal/storage"
 )
 
 type trackedEntry struct {
@@ -27,6 +28,7 @@ type Tracker struct {
 	conns        map[string]*trackedEntry
 	logs         []model.ConnectionLog
 	logRetention int
+	db           *storage.DB
 	seq          atomic.Int64
 	logSeq       atomic.Int64
 
@@ -47,7 +49,7 @@ type Tracker struct {
 
 func NewTracker(logRetention int) *Tracker {
 	if logRetention <= 0 {
-		logRetention = 1000
+		logRetention = storage.DefaultLogMaxRows
 	}
 	t := &Tracker{
 		conns:        make(map[string]*trackedEntry),
@@ -62,6 +64,17 @@ func NewTracker(logRetention int) *Tracker {
 	return t
 }
 
+// SetDB attaches a SQLite store for durable connection log persistence and search.
+func (t *Tracker) SetDB(db *storage.DB) {
+	t.mu.Lock()
+	t.db = db
+	limit := t.logRetention
+	t.mu.Unlock()
+	if db != nil && limit > 0 {
+		db.SetMaxLogs(limit)
+	}
+}
+
 func seedEmptySeries(now time.Time, count int, step time.Duration, layout string) []model.TrafficPoint {
 	out := make([]model.TrafficPoint, count)
 	for i := 0; i < count; i++ {
@@ -73,13 +86,20 @@ func seedEmptySeries(now time.Time, count int, step time.Duration, layout string
 
 func (t *Tracker) SetLogRetention(limit int) {
 	if limit <= 0 {
-		limit = 1000
+		limit = storage.DefaultLogMaxRows
+	}
+	if limit > storage.DefaultLogMaxRows {
+		limit = storage.DefaultLogMaxRows
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.logRetention = limit
 	if len(t.logs) > limit {
 		t.logs = t.logs[:limit]
+	}
+	db := t.db
+	t.mu.Unlock()
+	if db != nil {
+		db.SetMaxLogs(limit)
 	}
 }
 
@@ -334,7 +354,7 @@ func (t *Tracker) CloseAll() int {
 	return len(cancels)
 }
 
-// AddLog records a connection routing decision in the ring buffer (newest first).
+// AddLog records a connection routing decision in SQLite (when attached) and the ring buffer.
 func (t *Tracker) AddLog(entry model.ConnectionLog) {
 	if entry.ID == "" {
 		entry.ID = fmt.Sprintf("lg-%d", t.logSeq.Add(1))
@@ -343,15 +363,31 @@ func (t *Tracker) AddLog(entry model.ConnectionLog) {
 		entry.Time = time.Now().Format("15:04:05")
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	memCap := t.logRetention
+	if memCap > storage.DefaultLogPageLimit {
+		memCap = storage.DefaultLogPageLimit
+	}
 	t.logs = append([]model.ConnectionLog{entry}, t.logs...)
-	if len(t.logs) > t.logRetention {
-		t.logs = t.logs[:t.logRetention]
+	if len(t.logs) > memCap {
+		t.logs = t.logs[:memCap]
+	}
+	db := t.db
+	t.mu.Unlock()
+	if db != nil {
+		_ = db.InsertConnectionLog(entry)
 	}
 }
 
-// ListLogs returns a snapshot of connection logs.
+// ListLogs returns a snapshot of recent connection logs.
 func (t *Tracker) ListLogs() []model.ConnectionLog {
+	t.mu.RLock()
+	db := t.db
+	t.mu.RUnlock()
+	if db != nil {
+		if page, err := db.QueryConnectionLogs(model.ConnectionLogQuery{Limit: storage.DefaultLogPageLimit}); err == nil {
+			return page.Items
+		}
+	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	out := make([]model.ConnectionLog, len(t.logs))
@@ -359,11 +395,48 @@ func (t *Tracker) ListLogs() []model.ConnectionLog {
 	return out
 }
 
-// ClearLogs empties the connection log buffer.
+// QueryLogs searches connection logs from SQLite when attached, or filters the in-memory buffer.
+func (t *Tracker) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage {
+	if q.Limit <= 0 {
+		q.Limit = storage.DefaultLogPageLimit
+	}
+	t.mu.RLock()
+	db := t.db
+	t.mu.RUnlock()
+	if db != nil {
+		if page, err := db.QueryConnectionLogs(q); err == nil {
+			return page
+		}
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out := make([]model.ConnectionLog, 0, min(len(t.logs), q.Limit))
+	blocked := 0
+	for _, l := range t.logs {
+		if l.Action == "REJECT" {
+			blocked++
+		}
+		if len(out) < q.Limit {
+			out = append(out, l)
+		}
+	}
+	return model.ConnectionLogPage{
+		Items:        out,
+		Total:        len(t.logs),
+		AllTotal:     len(t.logs),
+		BlockedCount: blocked,
+	}
+}
+
+// ClearLogs empties the connection log buffer and SQLite table.
 func (t *Tracker) ClearLogs() {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.logs = nil
+	db := t.db
+	t.mu.Unlock()
+	if db != nil {
+		_ = db.ClearConnectionLogs()
+	}
 }
 
 // GetTrafficHistory returns the sampled series for "1m", "5m", "15m", or "1h".

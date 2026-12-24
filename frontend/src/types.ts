@@ -30,8 +30,10 @@ export interface ProxyNode {
   subscriptionId?: string;
   latency: number;
   lastTestedAt?: number;
+  lastError?: string;
   status: string;
   remark?: string;
+  raw?: string;
   extra?: ProxyExtra;
 }
 
@@ -121,6 +123,20 @@ export interface ConnectionLog {
   reason: string;
 }
 
+export interface ConnectionLogQuery {
+  search?: string;
+  action?: string;
+  hiddenProcesses?: string[];
+  limit?: number;
+}
+
+export interface ConnectionLogPage {
+  items: ConnectionLog[];
+  total: number;
+  allTotal: number;
+  blockedCount: number;
+}
+
 export interface DohServer {
   id: string;
   name: string;
@@ -164,6 +180,18 @@ export interface DNSLogEntry {
   latencyMs: number;
 }
 
+export interface DNSLogQuery {
+  search?: string;
+  mode?: string;
+  limit?: number;
+}
+
+export interface DNSLogPage {
+  items: DNSLogEntry[];
+  total: number;
+  allTotal: number;
+}
+
 export interface StaticDNSRule {
   id: string;
   domain: string;
@@ -185,6 +213,7 @@ export interface AppSettings {
   logRetention: number;
   latencyTestUrl: string;
   latencyTestUrls: string[];
+  latencyTestTimeoutSec: number;
 }
 
 export interface RuntimeInfo {

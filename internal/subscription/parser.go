@@ -123,6 +123,50 @@ func shortHash(s string) string {
 	return hex.EncodeToString(h[:3])
 }
 
+func marshalRawProxy(m map[string]any) string {
+	if b, err := json.Marshal(m); err == nil {
+		return string(b)
+	}
+	if b, err := yaml.Marshal(m); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return ""
+}
+
+// ReparseNodeRaw re-parses a node's saved Raw source string (Clash JSON/YAML or URI)
+// while preserving its ID, source metadata, and cached latency state.
+func ReparseNodeRaw(node model.ProxyNode) (model.ProxyNode, bool) {
+	raw := strings.TrimSpace(node.Raw)
+	if raw == "" {
+		return node, false
+	}
+	var parsed model.ProxyNode
+	var ok bool
+	if strings.HasPrefix(raw, "{") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err == nil {
+			parsed, ok = parseClashProxy(m, node.SubscriptionID, node.Source, 0)
+		}
+	} else if strings.Contains(raw, "://") {
+		parsed, ok = parseProxyURI(raw, node.SubscriptionID, node.Source, 0)
+	} else {
+		var m map[string]any
+		if err := yaml.Unmarshal([]byte(raw), &m); err == nil && len(m) > 0 {
+			parsed, ok = parseClashProxy(m, node.SubscriptionID, node.Source, 0)
+		}
+	}
+	if !ok {
+		return node, false
+	}
+	parsed.ID = node.ID
+	parsed.Raw = node.Raw
+	parsed.Latency = node.Latency
+	parsed.LastTestedAt = node.LastTestedAt
+	parsed.LastError = node.LastError
+	parsed.Status = node.Status
+	return parsed, true
+}
+
 func parseClashProxy(m map[string]any, subID, subName string, idx int) (model.ProxyNode, bool) {
 	typ := strings.ToLower(asString(m["type"]))
 	name := asString(m["name"])
@@ -135,10 +179,11 @@ func parseClashProxy(m map[string]any, subID, subName string, idx int) (model.Pr
 		name = fmt.Sprintf("%s-%d", strings.ToUpper(typ), idx+1)
 	}
 	extra := &model.ProxyExtra{
-		TLS:            asBool(m["tls"]),
-		SNI:            asString(m["servername"]),
-		SkipCertVerify: asBool(m["skip-cert-verify"]),
-		Network:        strings.ToLower(asString(m["network"])),
+		TLS:               asBool(m["tls"]),
+		SNI:               asString(m["servername"]),
+		SkipCertVerify:    asBool(m["skip-cert-verify"]),
+		Network:           strings.ToLower(asString(m["network"])),
+		ClientFingerprint: strings.ToLower(asString(m["client-fingerprint"])),
 	}
 	if extra.SNI == "" {
 		extra.SNI = asString(m["sni"])
@@ -163,18 +208,33 @@ func parseClashProxy(m map[string]any, subID, subName string, idx int) (model.Pr
 			}
 		}
 	}
+	if grpcOpts, ok := m["grpc-opts"].(map[string]any); ok {
+		extra.GRPCServiceName = asString(grpcOpts["grpc-service-name"])
+		if extra.Network == "" {
+			extra.Network = "grpc"
+		}
+	}
+	if realityOpts, ok := m["reality-opts"].(map[string]any); ok {
+		extra.RealityPublicKey = asString(realityOpts["public-key"])
+		extra.RealityShortID = asString(realityOpts["short-id"])
+		extra.RealitySupportMLKEM = asBool(realityOpts["support-x25519mlkem768"])
+		if extra.RealityPublicKey != "" {
+			extra.TLS = true
+		}
+	}
 
 	node := model.ProxyNode{
 		ID:             makeNodeID(subID, name, server, port, idx),
 		Name:           name,
 		Host:           server,
 		Port:           port,
-		UDP:            asBoolDefault(m["udp"], true),
+		UDP:            asBoolDefault(m["udp"], false),
 		Source:         subName,
 		SubscriptionID: subID,
 		Latency:        0,
 		Status:         "unknown",
 		Remark:         "Clash 订阅自动同步",
+		Raw:            marshalRawProxy(m),
 		Extra:          extra,
 	}
 
@@ -195,8 +255,23 @@ func parseClashProxy(m map[string]any, subID, subName string, idx int) (model.Pr
 		if extra.Security == "" {
 			extra.Security = "auto"
 		}
+	case "vless":
+		node.Protocol = "VLESS"
+		extra.UUID = asString(m["uuid"])
+		node.Password = extra.UUID
+		extra.Flow = asString(m["flow"])
 	case "trojan":
 		node.Protocol = "Trojan"
+		node.Password = asString(m["password"])
+		extra.TLS = true
+	case "hysteria2", "hy2":
+		node.Protocol = "Hysteria2"
+		node.Password = asString(m["password"])
+		extra.TLS = true
+		extra.Obfs = asString(m["obfs"])
+		extra.ObfsPassword = asString(m["obfs-password"])
+	case "anytls":
+		node.Protocol = "AnyTLS"
 		node.Password = asString(m["password"])
 		extra.TLS = true
 	case "socks5":
@@ -213,9 +288,42 @@ func parseClashProxy(m map[string]any, subID, subName string, idx int) (model.Pr
 		node.Password = asString(m["password"])
 		node.UDP = false
 	default:
-		return model.ProxyNode{}, false
+		if typ == "" {
+			return model.ProxyNode{}, false
+		}
+		node.Protocol = formatProtocolName(typ)
+		node.Password = asString(m["password"])
+		switch typ {
+		case "ssr", "snell", "hysteria", "wireguard", "tuic", "shadowquic", "gost-relay", "ssh", "mieru", "sudoku", "masque", "trusttunnel", "openvpn", "tailscale", "zerotier", "easytier":
+			// Fully supported via github.com/metacubex/mihomo/adapter.ParseProxy.
+		default:
+			node.Remark = fmt.Sprintf("暂不支持 %s 协议", node.Protocol)
+		}
 	}
 	return node, true
+}
+
+func formatProtocolName(typ string) string {
+	switch strings.ToLower(strings.TrimSpace(typ)) {
+	case "hysteria2", "hy2":
+		return "Hysteria2"
+	case "hysteria":
+		return "Hysteria"
+	case "anytls":
+		return "AnyTLS"
+	case "vless":
+		return "VLESS"
+	case "tuic":
+		return "TUIC"
+	case "wireguard", "wg":
+		return "WireGuard"
+	case "ssr":
+		return "SSR"
+	case "snell":
+		return "Snell"
+	default:
+		return strings.ToUpper(strings.TrimSpace(typ))
+	}
 }
 
 func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) {
@@ -260,6 +368,7 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			SubscriptionID: subID,
 			Status:         "unknown",
 			Remark:         "订阅链接导入",
+			Raw:            raw,
 			Extra:          extra,
 		}, true
 
@@ -301,6 +410,7 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			SubscriptionID: subID,
 			Status:         "unknown",
 			Remark:         "订阅链接导入",
+			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				TLS:      useTLS,
 				SNI:      asString(v["sni"]),
@@ -376,8 +486,134 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			SubscriptionID: subID,
 			Status:         "unknown",
 			Remark:         "订阅链接导入",
+			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				Cipher: cipher,
+			},
+		}, true
+
+	case strings.HasPrefix(raw, "vless://"):
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return model.ProxyNode{}, false
+		}
+		port, _ := strconv.Atoi(u.Port())
+		if port <= 0 {
+			port = 443
+		}
+		name := u.Fragment
+		if un, err := url.PathUnescape(name); err == nil && un != "" {
+			name = un
+		}
+		if name == "" {
+			name = u.Hostname()
+		}
+		q := u.Query()
+		sec := strings.ToLower(q.Get("security"))
+		useTLS := sec == "tls" || sec == "reality"
+		uuid := u.User.Username()
+		return model.ProxyNode{
+			ID:             makeNodeID(subID, name, u.Hostname(), port, idx),
+			Name:           name,
+			Protocol:       "VLESS",
+			Host:           u.Hostname(),
+			Port:           port,
+			Password:       uuid,
+			UDP:            true,
+			Source:         subName,
+			SubscriptionID: subID,
+			Status:         "unknown",
+			Remark:         "订阅链接导入",
+			Raw:            raw,
+			Extra: &model.ProxyExtra{
+				TLS:               useTLS,
+				SNI:               q.Get("sni"),
+				SkipCertVerify:    q.Get("allowInsecure") == "1" || strings.EqualFold(q.Get("allowInsecure"), "true"),
+				UUID:              uuid,
+				Flow:              q.Get("flow"),
+				Network:           strings.ToLower(q.Get("type")),
+				WSPath:            q.Get("path"),
+				WSHost:            q.Get("host"),
+				ClientFingerprint: strings.ToLower(q.Get("fp")),
+				RealityPublicKey:  q.Get("pbk"),
+				RealityShortID:    q.Get("sid"),
+				GRPCServiceName:   q.Get("serviceName"),
+			},
+		}, true
+
+	case strings.HasPrefix(raw, "hysteria2://"), strings.HasPrefix(raw, "hy2://"):
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return model.ProxyNode{}, false
+		}
+		port, _ := strconv.Atoi(u.Port())
+		if port <= 0 {
+			port = 443
+		}
+		name := u.Fragment
+		if un, err := url.PathUnescape(name); err == nil && un != "" {
+			name = un
+		}
+		if name == "" {
+			name = u.Hostname()
+		}
+		q := u.Query()
+		return model.ProxyNode{
+			ID:             makeNodeID(subID, name, u.Hostname(), port, idx),
+			Name:           name,
+			Protocol:       "Hysteria2",
+			Host:           u.Hostname(),
+			Port:           port,
+			Password:       u.User.Username(),
+			UDP:            true,
+			Source:         subName,
+			SubscriptionID: subID,
+			Status:         "unknown",
+			Remark:         "订阅链接导入",
+			Raw:            raw,
+			Extra: &model.ProxyExtra{
+				TLS:            true,
+				SNI:            q.Get("sni"),
+				SkipCertVerify: q.Get("insecure") == "1" || strings.EqualFold(q.Get("insecure"), "true"),
+				Obfs:           q.Get("obfs"),
+				ObfsPassword:   q.Get("obfs-password"),
+			},
+		}, true
+
+	case strings.HasPrefix(raw, "anytls://"):
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return model.ProxyNode{}, false
+		}
+		port, _ := strconv.Atoi(u.Port())
+		if port <= 0 {
+			port = 443
+		}
+		name := u.Fragment
+		if un, err := url.PathUnescape(name); err == nil && un != "" {
+			name = un
+		}
+		if name == "" {
+			name = u.Hostname()
+		}
+		q := u.Query()
+		return model.ProxyNode{
+			ID:             makeNodeID(subID, name, u.Hostname(), port, idx),
+			Name:           name,
+			Protocol:       "AnyTLS",
+			Host:           u.Hostname(),
+			Port:           port,
+			Password:       u.User.Username(),
+			UDP:            false,
+			Source:         subName,
+			SubscriptionID: subID,
+			Status:         "unknown",
+			Remark:         "订阅链接导入",
+			Raw:            raw,
+			Extra: &model.ProxyExtra{
+				TLS:            true,
+				SNI:            q.Get("sni"),
+				SkipCertVerify: q.Get("insecure") == "1" || strings.EqualFold(q.Get("insecure"), "true"),
 			},
 		}, true
 
@@ -424,7 +660,39 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			SubscriptionID: subID,
 			Status:         "unknown",
 			Remark:         "订阅链接导入",
+			Raw:            raw,
 			Extra:          &model.ProxyExtra{TLS: proto == "HTTPS"},
+		}, true
+	default:
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Hostname() == "" {
+			return model.ProxyNode{}, false
+		}
+		port, _ := strconv.Atoi(u.Port())
+		if port <= 0 {
+			port = 443
+		}
+		name := u.Fragment
+		if un, err := url.PathUnescape(name); err == nil && un != "" {
+			name = un
+		}
+		if name == "" {
+			name = u.Hostname()
+		}
+		proto := formatProtocolName(u.Scheme)
+		return model.ProxyNode{
+			ID:             makeNodeID(subID, name, u.Hostname(), port, idx),
+			Name:           name,
+			Protocol:       proto,
+			Host:           u.Hostname(),
+			Port:           port,
+			Password:       u.User.Username(),
+			UDP:            true,
+			Source:         subName,
+			SubscriptionID: subID,
+			Status:         "unknown",
+			Remark:         fmt.Sprintf("暂不支持 %s 协议", proto),
+			Raw:            raw,
 		}, true
 	}
 	return model.ProxyNode{}, false

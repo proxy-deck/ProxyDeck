@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 
 	"proxydeck/internal/daemon"
 	"proxydeck/internal/model"
@@ -30,6 +31,7 @@ func (s *ConnectionService) ListActive() []model.ActiveConnection {
 }
 
 func (s *ConnectionService) CloseConnection(id string) bool {
+	slog.Info("closing connection", "conn_id", id)
 	if s.helper != nil && s.helper.IsRunning() {
 		if ok, err := s.helper.CloseConnection(context.Background(), id); err == nil {
 			return ok
@@ -39,6 +41,7 @@ func (s *ConnectionService) CloseConnection(id string) bool {
 }
 
 func (s *ConnectionService) CloseAll() int {
+	slog.Info("closing all connections")
 	if s.helper != nil && s.helper.IsRunning() {
 		if n, err := s.helper.CloseAllConnections(context.Background()); err == nil {
 			return n
@@ -48,12 +51,14 @@ func (s *ConnectionService) CloseAll() int {
 }
 
 func (s *ConnectionService) KillProcess(pid int) (int, error) {
+	slog.Info("killing process connections", "pid", pid)
 	if s.helper != nil && s.helper.IsRunning() {
 		return s.helper.KillProcess(context.Background(), pid)
 	}
 	closed := s.tracker.CloseByPID(pid)
 	if pid > 0 {
 		if err := sys.KillProcess(pid); err != nil {
+			slog.Error("kill process failed", "pid", pid, "error", err)
 			return closed, err
 		}
 	}
@@ -67,6 +72,15 @@ func (s *ConnectionService) ListLogs() []model.ConnectionLog {
 		}
 	}
 	return s.tracker.ListLogs()
+}
+
+func (s *ConnectionService) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage {
+	if s.helper != nil && s.helper.IsRunning() {
+		if page, err := s.helper.QueryConnLogs(context.Background(), q); err == nil {
+			return page
+		}
+	}
+	return s.tracker.QueryLogs(q)
 }
 
 func (s *ConnectionService) ClearLogs() {

@@ -2,31 +2,48 @@ package main
 
 import (
 	"flag"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"proxydeck/internal/daemon"
+	"proxydeck/internal/logger"
 )
 
 func main() {
 	socketPath := flag.String("socket", daemon.DefaultSocketPath(), "Unix domain socket path for IPC")
+	logFile := flag.String("log-file", "", "Path to helper rotating log file")
 	flag.Parse()
+
+	resolvedLog := *logFile
+	if resolvedLog == "" {
+		resolvedLog = filepath.Join(filepath.Dir(*socketPath), "logs", "proxydeck-helper.log")
+	}
+	closeLog := logger.Init(logger.Options{
+		Component: "helper",
+		FilePath:  resolvedLog,
+	})
+	defer closeLog()
 
 	srv, err := daemon.NewServer(*socketPath)
 	if err != nil {
-		log.Fatalf("init helper server: %v", err)
+		slog.Error("init helper server failed", "socket", *socketPath, "error", err)
+		os.Exit(1)
 	}
 	if err := srv.Start(); err != nil {
-		log.Fatalf("start helper server: %v", err)
+		slog.Error("start helper server failed", "socket", *socketPath, "error", err)
+		os.Exit(1)
 	}
-	log.Printf("proxydeck-helper %s listening on %s (uid=%d)", daemon.HelperVersion, *socketPath, os.Geteuid())
+	slog.Info("proxydeck-helper started", "version", daemon.HelperVersion, "socket", *socketPath, "euid", os.Geteuid())
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
+	sig := <-sigCh
 
-	log.Println("proxydeck-helper shutting down, restoring network state...")
-	_ = srv.Stop()
+	slog.Info("proxydeck-helper shutting down, restoring network state", "signal", sig.String())
+	if err := srv.Stop(); err != nil {
+		slog.Error("helper stop returned error", "error", err)
+	}
 }

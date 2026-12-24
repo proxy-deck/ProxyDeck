@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 	"proxydeck/internal/router"
+	"proxydeck/internal/storage"
 	"proxydeck/internal/subscription"
 	"proxydeck/internal/sys"
 	"proxydeck/internal/tracker"
@@ -39,6 +41,7 @@ type Server struct {
 	dns      *dns.Engine
 	tracker  *tracker.Tracker
 	tun      *tun.Engine
+	db       *storage.DB
 
 	httpSrv  *http.Server
 	listener net.Listener
@@ -67,6 +70,15 @@ func NewServer(socketPath string) (*Server, error) {
 	}
 	s.dns = dnsEng
 	s.tracker = tracker.NewTracker(cfg.Settings.LogRetention)
+	dbPath := filepath.Join(filepath.Dir(socketPath), "proxydeck-helper.db")
+	if db, err := storage.Open(dbPath); err == nil {
+		s.db = db
+		s.dns.SetDB(db)
+		s.tracker.SetDB(db)
+		if storedCfg, ok, err := db.LoadConfig(); err == nil && ok {
+			_ = s.applyConfig(storedCfg)
+		}
+	}
 	s.tun = tun.NewEngine(reg, s.router, s.dns, s.tracker, s.resolveTargetLabel)
 
 	s.tracker.Start(s.tun.IsRunning, s.router.HitsSnapshot, func(snap model.TelemetrySnapshot) {
@@ -85,11 +97,13 @@ func NewServer(socketPath string) (*Server, error) {
 	mux.HandleFunc("GET /v1/telemetry", s.handleTelemetry)
 	mux.HandleFunc("GET /v1/traffic", s.handleTraffic)
 	mux.HandleFunc("GET /v1/logs/conn", s.handleConnLogs)
+	mux.HandleFunc("POST /v1/logs/conn/query", s.handleConnLogsQuery)
 	mux.HandleFunc("POST /v1/logs/conn/clear", s.handleConnLogsClear)
 	mux.HandleFunc("POST /v1/conn/close", s.handleConnClose)
 	mux.HandleFunc("POST /v1/conn/close-all", s.handleConnCloseAll)
 	mux.HandleFunc("POST /v1/conn/kill-pid", s.handleConnKillPID)
 	mux.HandleFunc("GET /v1/logs/dns", s.handleDNSLogs)
+	mux.HandleFunc("POST /v1/logs/dns/query", s.handleDNSLogsQuery)
 	mux.HandleFunc("POST /v1/logs/dns/clear", s.handleDNSLogsClear)
 	mux.HandleFunc("GET /v1/dns/cache", s.handleDNSCache)
 	mux.HandleFunc("POST /v1/dns/cache/edit", s.handleDNSCacheEdit)
@@ -97,7 +111,7 @@ func NewServer(socketPath string) (*Server, error) {
 	mux.HandleFunc("POST /v1/dns/cache/clear", s.handleDNSCacheClear)
 
 	s.httpSrv = &http.Server{
-		Handler: mux,
+		Handler: logRequestMiddleware(mux),
 		// No fixed Read/WriteTimeout: the GUI passes per-request timeouts for
 		// long-running operations (latency tests/subscription fetches), and
 		// r.Context() is canceled when the client disconnects.
@@ -139,6 +153,9 @@ func (s *Server) Stop() error {
 	s.tracker.Stop()
 	_ = s.tun.Stop()
 	_ = s.registry.Close()
+	if s.db != nil {
+		_ = s.db.Close()
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -170,6 +187,9 @@ func (s *Server) applyConfig(cfg model.Config) error {
 	s.dns.SetExcluded(cfg.ExcludedDomains)
 	s.dns.SetLogRetention(cfg.Settings.LogRetention)
 	s.tracker.SetLogRetention(cfg.Settings.LogRetention)
+	if s.db != nil {
+		_ = s.db.SaveConfig(cfg)
+	}
 	return nil
 }
 
@@ -214,6 +234,33 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func logRequestMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		dur := time.Since(start).Milliseconds()
+		switch {
+		case rec.status >= 400:
+			slog.Warn("helper http request failed", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", dur)
+		case isQuietIPCPath(r.URL.Path):
+			slog.Debug("helper http request", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", dur)
+		default:
+			slog.Info("helper http request", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", dur)
+		}
+	})
+}
+
 func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
 	lastErr := s.lastErr
@@ -237,6 +284,7 @@ func (s *Server) handleTUNStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.applyConfig(req.Config); err != nil {
+		slog.Error("helper TUN start applyConfig failed", "error", err)
 		s.mu.Lock()
 		s.lastErr = err.Error()
 		s.mu.Unlock()
@@ -244,12 +292,14 @@ func (s *Server) handleTUNStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.tun.Start(context.Background(), req.Config.Settings, req.Config.DNS); err != nil {
+		slog.Error("helper TUN start failed", "error", err)
 		s.mu.Lock()
 		s.lastErr = err.Error()
 		s.mu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
 		return
 	}
+	slog.Info("helper TUN started")
 	s.mu.Lock()
 	s.lastErr = ""
 	s.mu.Unlock()
@@ -258,12 +308,14 @@ func (s *Server) handleTUNStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTUNStop(w http.ResponseWriter, r *http.Request) {
 	if err := s.tun.Stop(); err != nil {
+		slog.Error("helper TUN stop failed", "error", err)
 		s.mu.Lock()
 		s.lastErr = err.Error()
 		s.mu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
 		return
 	}
+	slog.Info("helper TUN stopped")
 	s.mu.Lock()
 	s.lastErr = ""
 	s.mu.Unlock()
@@ -362,6 +414,15 @@ func (s *Server) handleConnLogs(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.tracker.ListLogs())
 }
 
+func (s *Server) handleConnLogsQuery(w http.ResponseWriter, r *http.Request) {
+	var q model.ConnectionLogQuery
+	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.tracker.QueryLogs(q))
+}
+
 func (s *Server) handleConnLogsClear(w http.ResponseWriter, _ *http.Request) {
 	s.tracker.ClearLogs()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -400,6 +461,15 @@ func (s *Server) handleConnKillPID(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDNSLogs(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.dns.ListLogs())
+}
+
+func (s *Server) handleDNSLogsQuery(w http.ResponseWriter, r *http.Request) {
+	var q model.DNSLogQuery
+	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.dns.QueryLogs(q))
 }
 
 func (s *Server) handleDNSLogsClear(w http.ResponseWriter, _ *http.Request) {

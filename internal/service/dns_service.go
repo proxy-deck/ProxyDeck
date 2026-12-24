@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -45,12 +46,18 @@ func (s *DNSService) GetConfig() model.DNSConfig {
 
 func (s *DNSService) SaveConfig(cfg model.DNSConfig) (model.DNSConfig, error) {
 	if err := s.engine.UpdateConfig(cfg); err != nil {
+		slog.Error("save dns config failed", "error", err)
 		return cfg, err
 	}
 	err := s.store.Update(func(root *model.Config) error {
 		root.DNS = cfg
 		return nil
 	})
+	if err != nil {
+		slog.Error("persist dns config failed", "error", err)
+	} else {
+		slog.Info("dns config saved", "mode", cfg.Mode, "selected_doh", cfg.SelectedDohID, "doh_proxy", cfg.DohProxyID, "fake_ip_cidr", cfg.FakeIPCidr)
+	}
 	s.notifyChange()
 	return s.store.Get().DNS, err
 }
@@ -66,11 +73,14 @@ func (s *DNSService) SetMode(mode string) (model.DNSConfig, error) {
 		return nil
 	})
 	if err != nil {
+		slog.Error("set dns mode failed", "mode", mode, "error", err)
 		return next, err
 	}
 	if err := s.engine.UpdateConfig(next); err != nil {
+		slog.Error("apply dns mode failed", "mode", mode, "error", err)
 		return next, err
 	}
+	slog.Info("dns mode changed", "mode", mode)
 	s.notifyChange()
 	return next, nil
 }
@@ -112,6 +122,15 @@ func (s *DNSService) ListLogs() []model.DNSLogEntry {
 	return s.engine.ListLogs()
 }
 
+func (s *DNSService) QueryLogs(q model.DNSLogQuery) model.DNSLogPage {
+	if s.helper != nil && s.helper.IsRunning() {
+		if page, err := s.helper.QueryDNSLogs(context.Background(), q); err == nil {
+			return page
+		}
+	}
+	return s.engine.QueryLogs(q)
+}
+
 func (s *DNSService) ClearLogs() {
 	if s.helper != nil && s.helper.IsRunning() {
 		_ = s.helper.ClearDNSLogs(context.Background())
@@ -147,6 +166,7 @@ func (s *DNSService) DeleteCacheEntry(domain string) {
 }
 
 func (s *DNSService) ClearCache() {
+	slog.Info("clearing DNS cache")
 	if s.helper != nil && s.helper.IsRunning() {
 		_ = s.helper.ClearDNSCache(context.Background())
 		return

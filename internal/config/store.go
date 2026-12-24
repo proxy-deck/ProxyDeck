@@ -11,12 +11,14 @@ import (
 	"sync"
 
 	"proxydeck/internal/model"
+	"proxydeck/internal/storage"
 )
 
 // Store handles thread-safe atomic persistence of the application configuration.
 type Store struct {
 	mu   sync.RWMutex
 	path string
+	db   *storage.DB
 	cfg  model.Config
 }
 
@@ -86,25 +88,69 @@ func DefaultConfig() model.Config {
 			CloseAction:    "tray",
 			TunName:        tunName,
 			TunMTU:         9000,
-			LogRetention:   1000,
+			LogRetention:   storage.DefaultLogMaxRows,
 			LatencyTestURL: "http://cp.cloudflare.com/generate_204",
 			LatencyTestURLs: []string{
 				"http://cp.cloudflare.com/generate_204",
 				"http://www.gstatic.com/generate_204",
 				"http://connect.rom.miui.com/generate_204",
 			},
+			LatencyTestTimeoutSec: model.DefaultLatencyTestTimeoutSec,
 		},
 	}
 }
 
+// NewStoreWithDB creates a config store backed by SQLite.
+// If the database has no config yet, it migrates legacy config.json from the same directory if present.
+func NewStoreWithDB(db *storage.DB) (*Store, error) {
+	if db == nil {
+		return nil, errors.New("sqlite db is nil")
+	}
+	s := &Store{
+		path: db.Path(),
+		db:   db,
+		cfg:  DefaultConfig(),
+	}
+	cfg, ok, err := db.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		s.cfg = cfg
+		s.normalizeLocked()
+		return s, nil
+	}
+	// Migrate legacy config.json if it exists alongside the SQLite database.
+	legacyPath := filepath.Join(filepath.Dir(db.Path()), "config.json")
+	if data, err := os.ReadFile(legacyPath); err == nil {
+		var legacyCfg model.Config
+		if json.Unmarshal(data, &legacyCfg) == nil {
+			s.cfg = legacyCfg
+		}
+	}
+	s.normalizeLocked()
+	if err := s.saveLocked(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 // NewStore loads configuration from path, or creates and saves DefaultConfig if absent.
+// When path is empty or ends with ".db", SQLite is used; explicit ".json" paths use JSON files.
 func NewStore(path string) (*Store, error) {
 	if path == "" {
-		var err error
-		path, err = DefaultPath()
+		db, err := storage.Open("")
 		if err != nil {
 			return nil, err
 		}
+		return NewStoreWithDB(db)
+	}
+	if strings.HasSuffix(strings.ToLower(path), ".db") {
+		db, err := storage.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		return NewStoreWithDB(db)
 	}
 	s := &Store{
 		path: path,
@@ -121,6 +167,11 @@ func NewStore(path string) (*Store, error) {
 	}
 	s.normalizeLocked()
 	return s, nil
+}
+
+// DB returns the backing SQLite database, or nil for JSON-only stores.
+func (s *Store) DB() *storage.DB {
+	return s.db
 }
 
 // Path returns the underlying config file path.
@@ -269,9 +320,15 @@ func (s *Store) normalizeLocked() {
 	if strings.TrimSpace(s.cfg.Settings.LatencyTestURL) == "" {
 		s.cfg.Settings.LatencyTestURL = s.cfg.Settings.LatencyTestURLs[0]
 	}
+	if s.cfg.Settings.LatencyTestTimeoutSec <= 0 {
+		s.cfg.Settings.LatencyTestTimeoutSec = def.Settings.LatencyTestTimeoutSec
+	}
 }
 
 func (s *Store) saveLocked() error {
+	if s.db != nil {
+		return s.db.SaveConfig(s.cfg)
+	}
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config dir %s: %w", dir, err)

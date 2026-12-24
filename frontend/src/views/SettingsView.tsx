@@ -395,19 +395,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
           <div>
-            <div className="mb-1.5 opacity-75">连接 / DNS 日志上限</div>
+            <div className="mb-1.5 opacity-75">连接 / DNS 日志上限（SQLite）</div>
             <Select
               className="w-full font-mono"
               value={settingsDraft.logRetention}
               onChange={(v) => setSettingsDraft({ ...settingsDraft, logRetention: v })}
               options={[
-                { value: 500, label: '500 条' },
                 { value: 1000, label: '1000 条' },
                 { value: 5000, label: '5000 条' },
+                { value: 10000, label: '10000 条（上限）' },
               ]}
             />
           </div>
-          <div className="sm:col-span-3">
+          <div>
+            <div className="mb-1.5 opacity-75">测速超时时间（秒）</div>
+            <InputNumber
+              min={1}
+              max={60}
+              className="w-full font-mono"
+              value={settingsDraft.latencyTestTimeoutSec || 5}
+              onChange={(v) =>
+                setSettingsDraft({
+                  ...settingsDraft,
+                  latencyTestTimeoutSec: Math.max(1, Math.min(60, Math.round(Number(v) || 5))),
+                })
+              }
+            />
+          </div>
+          <div className="sm:col-span-2">
             <div className="mb-1.5 opacity-75">
               测速 / 健康检测 URL 列表 <span className="opacity-60">（新建代理组时可从中下拉选择）</span>
             </div>
