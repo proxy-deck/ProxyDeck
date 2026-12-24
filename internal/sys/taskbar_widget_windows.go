@@ -51,6 +51,7 @@ const (
 	dtRight       = 0x00000002
 	dtVCenter     = 0x00000004
 	dtSingleLine  = 0x00000020
+	dtNoClip      = 0x00000100
 	dtNoPrefix    = 0x00000800
 
 	transparentBk = 1
@@ -634,19 +635,23 @@ func (w *TaskbarWidget) render(hwnd windows.Handle) {
 		return px * float64(dpi) / 96.0
 	}
 	padX := int32(math.Round(scale(4)))
-	padY := int32(math.Round(scale(3)))
 	iconSize := scale(15)
 	iconGap := int32(math.Round(scale(3)))
 	midY := w.curH / 2
+	maxRowH := max(int32(1), midY-int32(math.Round(scale(1))))
+	rowH := min(int32(math.Round(scale(16))), maxRowH)
+	upTop := midY - rowH
+	downBottom := midY + rowH
 	textRight := w.curW - padX - int32(math.Ceil(iconSize)) - iconGap
 
-	rcUp := rect{left: padX, top: padY, right: textRight, bottom: midY}
-	rcDown := rect{left: padX, top: midY, right: textRight, bottom: w.curH - padY}
+	rcUp := rect{left: padX, top: upTop, right: textRight, bottom: midY}
+	rcDown := rect{left: padX, top: midY, right: textRight, bottom: downBottom}
 
 	upPtr := &upLine[0]
 	downPtr := &downLine[0]
-	procDrawTextW.Call(memDC, uintptr(unsafe.Pointer(upPtr)), uintptr(len(upLine)-1), uintptr(unsafe.Pointer(&rcUp)), dtRight|dtVCenter|dtSingleLine|dtNoPrefix)
-	procDrawTextW.Call(memDC, uintptr(unsafe.Pointer(downPtr)), uintptr(len(downLine)-1), uintptr(unsafe.Pointer(&rcDown)), dtRight|dtVCenter|dtSingleLine|dtNoPrefix)
+	drawFlags := uintptr(dtRight | dtVCenter | dtSingleLine | dtNoClip | dtNoPrefix)
+	procDrawTextW.Call(memDC, uintptr(unsafe.Pointer(upPtr)), uintptr(len(upLine)-1), uintptr(unsafe.Pointer(&rcUp)), drawFlags)
+	procDrawTextW.Call(memDC, uintptr(unsafe.Pointer(downPtr)), uintptr(len(downLine)-1), uintptr(unsafe.Pointer(&rcDown)), drawFlags)
 
 	// Convert grayscale mask into premultiplied ARGB with theme-appropriate text color.
 	var tr, tg, tb uint32
@@ -674,8 +679,8 @@ func (w *TaskbarWidget) render(hwnd windows.Handle) {
 	// Render crisp vector ArrowUpRight (primary color) and ArrowDownLeft (#52c41a)
 	// matching the TitleBar telemetry icons, positioned to the right of the rate text.
 	iconX := float64(w.curW-padX) - iconSize
-	upIconY := float64(padY) + (float64(midY-padY)-iconSize)/2.0
-	downIconY := float64(midY) + (float64(w.curH-padY-midY)-iconSize)/2.0
+	upIconY := float64(upTop) + (float64(rowH)-iconSize)/2.0
+	downIconY := float64(midY) + (float64(rowH)-iconSize)/2.0
 
 	drawArrowUpRight(pixels, width, height, iconX, upIconY, iconSize,
 		w.primaryR.Load(), w.primaryG.Load(), w.primaryB.Load())
