@@ -70,13 +70,31 @@
  * @property {string} reason
  * @property {string} [subRule]
  * @property {string} [resolutionPath]
+ * @property {number} [count] - Count and FirstTime describe repeated events folded into this row when queried with aggregation (same process + matched rule).
+ * @property {string} [firstTime]
+ * @property {ConnectionLogDestination[] | null} [destinations]
+ */
+
+/**
+ * ConnectionLogDestination summarizes repeated events to one destination address
+ * within an aggregated connection log group.
+ * @typedef {Object} ConnectionLogDestination
+ * @property {string} domain
+ * @property {number} port
+ * @property {string} protocol
+ * @property {string} [ip]
+ * @property {string} [action]
+ * @property {string} [time]
+ * @property {string} [firstTime]
+ * @property {number} count
  */
 
 /**
  * ConnectionLogPage is the paginated/filtered result returned by connection log queries.
  * @typedef {Object} ConnectionLogPage
  * @property {ConnectionLog[] | null} items
- * @property {number} total
+ * @property {number} total - matched raw log rows
+ * @property {number} groupTotal - matched aggregated groups
  * @property {number} allTotal
  * @property {number} blockedCount
  */
@@ -286,6 +304,7 @@
  * @property {boolean} isElevated
  * @property {boolean} helperInstalled
  * @property {boolean} helperRunning
+ * @property {boolean} [helperOutdated]
  * @property {boolean} tunRunning
  * @property {string} [tunError]
  * @property {string} version

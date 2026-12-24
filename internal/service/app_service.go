@@ -59,12 +59,14 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 
 	helperInstalled := daemon.IsInstalled()
 	helperRunning := false
+	helperOutdated := false
 	tunRunning := s.tun != nil && s.tun.IsRunning()
 
 	if s.helper != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		if ping, err := s.helper.Ping(ctx); err == nil && ping.OK {
 			helperRunning = true
+			helperOutdated = ping.Version != daemon.HelperVersion
 			tunRunning = ping.TunRunning
 			if lastErr == "" {
 				lastErr = ping.LastError
@@ -80,6 +82,7 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 		IsElevated:      sys.IsElevated(),
 		HelperInstalled: helperInstalled,
 		HelperRunning:   helperRunning,
+		HelperOutdated:  helperOutdated,
 		TunRunning:      tunRunning,
 		TunError:        lastErr,
 		Version:         AppVersion,

@@ -3,6 +3,7 @@ package tracker
 import (
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -396,6 +397,7 @@ func (t *Tracker) ListLogs() []model.ConnectionLog {
 }
 
 // QueryLogs searches connection logs from SQLite when attached, or filters the in-memory buffer.
+// Both paths fold repeated events from the same process + destination into one row.
 func (t *Tracker) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage {
 	if q.Limit <= 0 {
 		q.Limit = storage.DefaultLogPageLimit
@@ -409,21 +411,57 @@ func (t *Tracker) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage 
 		}
 	}
 	t.mu.RLock()
-	defer t.mu.RUnlock()
-	out := make([]model.ConnectionLog, 0, min(len(t.logs), q.Limit))
+	logs := append([]model.ConnectionLog(nil), t.logs...)
+	t.mu.RUnlock()
+
 	blocked := 0
-	for _, l := range t.logs {
+	for _, l := range logs {
 		if l.Action == "REJECT" {
 			blocked++
 		}
-		if len(out) < q.Limit {
-			out = append(out, l)
+	}
+	hidden := make(map[string]struct{}, len(q.HiddenProcesses))
+	for _, proc := range q.HiddenProcesses {
+		hidden[proc] = struct{}{}
+	}
+	action := strings.ToUpper(strings.TrimSpace(q.Action))
+	search := strings.ToLower(strings.TrimSpace(q.Search))
+	filtered := make([]model.ConnectionLog, 0, len(logs))
+	for _, l := range logs {
+		if _, skip := hidden[l.Process]; skip {
+			continue
 		}
+		if action == "REJECT" && l.Action != "REJECT" {
+			continue
+		}
+		if action == "ALLOW" && l.Action == "REJECT" {
+			continue
+		}
+		if search != "" {
+			haystacks := []string{l.Process, l.Domain, l.Reason, l.IP}
+			matched := false
+			for _, s := range haystacks {
+				if strings.Contains(strings.ToLower(s), search) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		filtered = append(filtered, l)
+	}
+	groups := model.AggregateConnectionLogs(filtered)
+	groupTotal := len(groups)
+	if len(groups) > q.Limit {
+		groups = groups[:q.Limit]
 	}
 	return model.ConnectionLogPage{
-		Items:        out,
-		Total:        len(t.logs),
-		AllTotal:     len(t.logs),
+		Items:        groups,
+		Total:        len(filtered),
+		GroupTotal:   groupTotal,
+		AllTotal:     len(logs),
 		BlockedCount: blocked,
 	}
 }

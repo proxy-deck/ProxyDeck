@@ -157,10 +157,6 @@ func main() {
 		},
 	})
 
-	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
-		win.OpenDevTools()
-	})
-
 	proxySvc.SetEventEmitter(func(name string, data any) {
 		app.Event.Emit(name, data)
 	})

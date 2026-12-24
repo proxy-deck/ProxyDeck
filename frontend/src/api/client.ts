@@ -126,6 +126,7 @@ export const api = {
       return {
         items: res?.items || [],
         total: res?.total ?? 0,
+        groupTotal: res?.groupTotal ?? 0,
         allTotal: res?.allTotal ?? 0,
         blockedCount: res?.blockedCount ?? 0,
       };

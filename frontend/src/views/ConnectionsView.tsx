@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Cpu,
   EyeOff,
@@ -24,7 +26,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { ActiveConnection, ConnectionLog, ConnectionLogQuery, TrafficPoint } from '../types';
+import type {
+  ActiveConnection,
+  ConnectionLog,
+  ConnectionLogDestination,
+  ConnectionLogQuery,
+  TrafficPoint,
+} from '../types';
 import { formatBytes, formatDuration } from '../utils/format';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
@@ -34,6 +42,44 @@ type ConnectionSortKey = 'process' | 'destination' | 'rule' | 'target' | 'durati
 type LogSortKey = 'time' | 'process' | 'destination' | 'action' | 'reason';
 
 const MAX_VISIBLE_LOGS = 100;
+
+type LogTableRow =
+  | { kind: 'group'; key: string; log: ConnectionLog; expanded: boolean }
+  | { kind: 'dest'; key: string; groupKey: string; log: ConnectionLog; dest: ConnectionLogDestination };
+
+interface ActiveConnGroup {
+  key: string;
+  process: string;
+  items: ActiveConnection[];
+  pids: number[];
+  protocols: string[];
+  destinations: string[];
+  ruleLabels: string[];
+  targets: string[];
+  topDestination: ActiveConnection;
+  upBytes: number;
+  downBytes: number;
+  maxDuration: number;
+  minDuration: number;
+}
+
+type ConnTableRow =
+  | { kind: 'group'; key: string; group: ActiveConnGroup; expanded: boolean }
+  | { kind: 'conn'; key: string; conn: ActiveConnection };
+
+/** Stable identity for a folded log group: same process matched by the same rule + action. */
+const logGroupKey = (log: ConnectionLog) =>
+  `${log.process}\u0000${log.action}\u0000${log.reasonType}\u0000${log.reason}`;
+
+const ActionTag: React.FC<{ action: string }> = ({ action }) => {
+  if (action === 'REJECT') {
+    return <Tag color="red" style={{ margin: 0 }}>REJECT · 阻断</Tag>;
+  }
+  if (action === 'DIRECT') {
+    return <Tag color="green" style={{ margin: 0 }}>DIRECT · 直连</Tag>;
+  }
+  return <Tag color="blue" style={{ margin: 0 }}>PROXY · 代理</Tag>;
+};
 
 const ProcessCopyButton: React.FC<{ text: string }> = ({ text }) => (
   <CopyButton text={text} label="复制进程名" />
@@ -60,6 +106,7 @@ interface ConnectionsViewProps {
   resolveTargetColor: (id: string) => string;
   logs: ConnectionLog[];
   totalLogCount: number;
+  groupTotal: number;
   allTotalLogCount: number;
   blockedCount: number;
   onLogQueryChange: (q: ConnectionLogQuery) => void;
@@ -88,6 +135,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   resolveTargetColor,
   logs,
   totalLogCount,
+  groupTotal,
   allTotalLogCount,
   blockedCount,
   onLogQueryChange,
@@ -102,11 +150,31 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const [hiddenProcesses, setHiddenProcesses] = useState<Set<string>>(() => new Set());
   // Default: shortest duration first, so newly established connections appear at the top.
   const { sort, onSort } = useTableSort<ConnectionSortKey>('duration', 'asc');
+  const [expandedConnGroups, setExpandedConnGroups] = useState<Set<string>>(() => new Set());
+
+  const toggleConnGroup = useCallback((key: string) => {
+    setExpandedConnGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
 
   const [logSearch, setLogSearch] = useState('');
   const [logActionFilter, setLogActionFilter] = useState('ALL');
   const [hiddenLogProcesses, setHiddenLogProcesses] = useState<Set<string>>(() => new Set());
   const logSort = useTableSort<LogSortKey>('time', 'desc');
+  const [expandedLogGroups, setExpandedLogGroups] = useState<Set<string>>(() => new Set());
+
+  const toggleLogGroup = useCallback((key: string) => {
+    setExpandedLogGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
 
   // Notify parent to query SQLite across all stored logs when filters change.
   useEffect(() => {
@@ -133,6 +201,32 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const clearHiddenLogProcesses = () => {
     setHiddenLogProcesses(new Set());
   };
+
+  // Fire quick-add actions on mouse down so a row shifting mid-click (live logs refresh)
+  // cannot swallow the activation. Plain clicks (keyboard activation) are deduped below.
+  const lastQuickAddPointerRef = useRef(0);
+  const triggerQuickAdd = useCallback(
+    (log: ConnectionLog, mode: 'PROCESS' | 'DOMAIN') => {
+      lastQuickAddPointerRef.current = performance.now();
+      onQuickAddLogRule(log, mode);
+    },
+    [onQuickAddLogRule]
+  );
+  const handleQuickAddMouseDown = useCallback(
+    (log: ConnectionLog, mode: 'PROCESS' | 'DOMAIN') => (e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      triggerQuickAdd(log, mode);
+    },
+    [triggerQuickAdd]
+  );
+  const handleQuickAddClick = useCallback(
+    (log: ConnectionLog, mode: 'PROCESS' | 'DOMAIN') => () => {
+      if (performance.now() - lastQuickAddPointerRef.current < 500) return;
+      triggerQuickAdd(log, mode);
+    },
+    [triggerQuickAdd]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -206,7 +300,96 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     [onSort]
   );
 
-  const columns = useMemo<ColumnDef<ActiveConnection, unknown>[]>(
+  // Fold active connections from the same process into one expandable group row.
+  const connGroups = useMemo<ActiveConnGroup[]>(() => {
+    const map = new Map<string, ActiveConnection[]>();
+    for (const c of sorted) {
+      const list = map.get(c.process);
+      if (list) list.push(c);
+      else map.set(c.process, [c]);
+    }
+    const groups: ActiveConnGroup[] = [];
+    map.forEach((items, process) => {
+      const pids = Array.from(new Set(items.map((c) => c.pid))).sort((a, b) => a - b);
+      const protocols = Array.from(new Set(items.map((c) => c.protocol)));
+      const destinations = Array.from(new Set(items.map((c) => `${c.domain}:${c.port}`)));
+      const ruleLabels = Array.from(new Set(items.map((c) => c.ruleLabel || '—')));
+      const targets = Array.from(new Set(items.map((c) => c.target)));
+      let top = items[0];
+      let upBytes = 0;
+      let downBytes = 0;
+      let maxDuration = 0;
+      let minDuration = Number.MAX_SAFE_INTEGER;
+      for (const c of items) {
+        upBytes += c.upBytes;
+        downBytes += c.downBytes;
+        maxDuration = Math.max(maxDuration, c.durationSec);
+        minDuration = Math.min(minDuration, c.durationSec);
+        if (c.upBytes + c.downBytes > top.upBytes + top.downBytes) top = c;
+      }
+      groups.push({
+        key: process,
+        process,
+        items,
+        pids,
+        protocols,
+        destinations,
+        ruleLabels,
+        targets,
+        topDestination: top,
+        upBytes,
+        downBytes,
+        maxDuration,
+        minDuration,
+      });
+    });
+    return groups;
+  }, [sorted]);
+
+  const sortedConnGroups = useMemo(
+    () =>
+      sortRows<ActiveConnGroup, ConnectionSortKey>(
+        connGroups,
+        sort,
+        (g, key) => {
+          switch (key) {
+            case 'process':
+              return g.process;
+            case 'destination':
+              return `${g.topDestination.domain}:${String(g.topDestination.port).padStart(5, '0')}`;
+            case 'rule':
+              return g.ruleLabels[0] || '';
+            case 'target':
+              return resolveTargetLabel(g.topDestination.target);
+            case 'duration':
+              return g.minDuration;
+            case 'traffic':
+              return g.upBytes + g.downBytes;
+          }
+        },
+        (a, b) => {
+          const dt = b.upBytes + b.downBytes - (a.upBytes + a.downBytes);
+          if (dt !== 0) return dt;
+          return enNumericCollator.compare(a.process, b.process);
+        }
+      ),
+    [connGroups, sort, resolveTargetLabel]
+  );
+
+  const visibleConnRows = useMemo<ConnTableRow[]>(() => {
+    const rows: ConnTableRow[] = [];
+    for (const g of sortedConnGroups) {
+      const expanded = expandedConnGroups.has(g.key);
+      rows.push({ kind: 'group', key: `g:${g.key}`, group: g, expanded });
+      if (!expanded) continue;
+      for (const conn of g.items) {
+        rows.push({ kind: 'conn', key: `c:${conn.id}`, conn });
+      }
+    }
+    return rows;
+  }, [sortedConnGroups, expandedConnGroups]);
+
+  const columns = useMemo<ColumnDef<ConnTableRow, unknown>[]>(
     () => [
       {
         id: 'process',
@@ -215,10 +398,58 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          if (item.kind === 'group') {
+            const g = item.group;
+            const pidLabel = g.pids.join(' / ');
+            return (
+              <div className="min-w-0 w-full">
+                <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
+                  <span className="inline-flex items-center justify-center shrink-0 opacity-60" aria-hidden>
+                    {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate" title={g.process}>
+                    {g.process}
+                  </span>
+                  <ProcessCopyButton text={g.process} />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      hideProcess(g.process);
+                    }}
+                    title={`隐藏进程「${g.process}」`}
+                    aria-label={`隐藏进程 ${g.process}`}
+                    className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
+                    style={{ color: 'inherit', background: 'none', border: 0 }}
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5 pl-5 min-w-0">
+                  <span className="text-[11px] opacity-60 tabular-nums truncate" title={`PID ${pidLabel}`}>
+                    {g.items.length} 个连接 · PID {pidLabel}
+                  </span>
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    {g.protocols.map((p) => (
+                      <Tag
+                        key={p}
+                        color={p === 'TCP' ? 'blue' : 'purple'}
+                        style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
+                      >
+                        {p}
+                      </Tag>
+                    ))}
+                  </span>
+                </div>
+              </div>
+            );
+          }
+          const c = item.conn;
           return (
-            <div className="min-w-0 w-full">
+            <div className="min-w-0 w-full pl-2">
               <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
+                <span className="opacity-30 select-none text-[11px] leading-none shrink-0">└</span>
                 <Cpu className="w-3.5 h-3.5 opacity-50 shrink-0" />
                 <span className="min-w-0 flex-1 truncate" title={c.process}>
                   {c.process}
@@ -238,7 +469,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   <EyeOff className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="flex items-center gap-1.5 mt-0.5">
+              <div className="flex items-center gap-1.5 mt-0.5 pl-5">
                 <span className="text-[11px] opacity-60 tabular-nums">PID {c.pid}</span>
                 <Tag
                   color={c.protocol === 'TCP' ? 'blue' : 'purple'}
@@ -258,9 +489,27 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 140,
         enableSorting: true,
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          if (item.kind === 'group') {
+            const g = item.group;
+            const top = g.topDestination;
+            return (
+              <div className="min-w-0 w-full">
+                <div className="flex items-center gap-1.5 min-w-0 text-xs">
+                  <span className="font-medium whitespace-nowrap shrink-0">{g.destinations.length} 个目标</span>
+                  <span className="font-mono text-[11px] opacity-60 truncate" title={`${top.domain}:${top.port}`}>
+                    {top.domain}:{top.port}
+                  </span>
+                </div>
+                <div className="text-[11px] opacity-50 mt-0.5 truncate">
+                  {item.expanded ? '点击收起各连接明细' : `点击展开查看每个连接（共 ${g.items.length} 个）`}
+                </div>
+              </div>
+            );
+          }
+          const c = item.conn;
           return (
-            <div className="min-w-0 w-full">
+            <div className="min-w-0 w-full pl-2">
               <div className="font-mono text-xs truncate" title={`${c.domain}:${c.port}`}>
                 {c.domain}:{c.port}
               </div>
@@ -278,9 +527,22 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 80,
         enableSorting: true,
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          if (item.kind === 'group') {
+            const g = item.group;
+            const label =
+              g.ruleLabels.length > 1 ? `${g.ruleLabels[0]} 等 ${g.ruleLabels.length} 个规则` : g.ruleLabels[0] || '—';
+            return (
+              <div className="min-w-0 w-full">
+                <div className="font-mono text-xs opacity-75 truncate w-full" title={g.ruleLabels.join(' / ')}>
+                  {label}
+                </div>
+              </div>
+            );
+          }
+          const c = item.conn;
           return (
-            <div className="min-w-0 w-full">
+            <div className="min-w-0 w-full pl-2">
               <div
                 className="font-mono text-xs opacity-75 truncate w-full"
                 title={c.resolutionPath ? `${c.ruleLabel} · ${c.resolutionPath}` : c.ruleLabel}
@@ -303,14 +565,27 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 80,
         enableSorting: true,
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          const group = item.kind === 'group' ? item.group : null;
+          const target = item.kind === 'group' ? item.group.topDestination.target : item.conn.target;
+          const extra = group ? group.targets.length - 1 : 0;
           return (
-            <Tag
-              color={resolveTargetColor(c.target)}
-              style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            >
-              {resolveTargetLabel(c.target)}
-            </Tag>
+            <div className={`flex items-center gap-1 min-w-0 ${item.kind === 'conn' ? 'pl-2' : ''}`}>
+              <Tag
+                color={resolveTargetColor(target)}
+                style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {resolveTargetLabel(target)}
+              </Tag>
+              {group && extra > 0 && (
+                <span
+                  className="text-[10px] opacity-60 whitespace-nowrap shrink-0"
+                  title={group.targets.map((t) => resolveTargetLabel(t)).join(' / ')}
+                >
+                  +{extra}
+                </span>
+              )}
+            </div>
           );
         },
       },
@@ -321,9 +596,22 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 72,
         enableSorting: true,
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          if (item.kind === 'group') {
+            const g = item.group;
+            return (
+              <span
+                className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap"
+                title={`最长 ${formatDuration(g.maxDuration)} / 最短 ${formatDuration(g.minDuration)}`}
+              >
+                <Clock className="w-3 h-3 opacity-60" />
+                最长 {formatDuration(g.maxDuration)}
+              </span>
+            );
+          }
+          const c = item.conn;
           return (
-            <span className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap pl-2">
               <Clock className="w-3 h-3 opacity-60" />
               {formatDuration(c.durationSec)}
             </span>
@@ -338,11 +626,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         enableSorting: true,
         meta: { align: 'right' },
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          const up = item.kind === 'group' ? item.group.upBytes : item.conn.upBytes;
+          const down = item.kind === 'group' ? item.group.downBytes : item.conn.downBytes;
           return (
-            <div className="tabular-nums text-xs whitespace-nowrap text-right">
-              <div style={{ color: primaryColor }}>↑ {formatBytes(c.upBytes)}</div>
-              <div className="text-[#389e0d]">↓ {formatBytes(c.downBytes)}</div>
+            <div
+              className="tabular-nums text-xs whitespace-nowrap text-right"
+              title={item.kind === 'group' ? `${item.group.items.length} 个连接合计` : undefined}
+            >
+              <div style={{ color: primaryColor }}>↑ {formatBytes(up)}</div>
+              <div className="text-[#389e0d]">↓ {formatBytes(down)}</div>
             </div>
           );
         },
@@ -356,9 +649,43 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         enableResizing: false,
         meta: { align: 'right' },
         cell: ({ row }) => {
-          const c = row.original;
+          const item = row.original;
+          if (item.kind === 'group') {
+            const g = item.group;
+            if (g.pids.length !== 1) {
+              return (
+                <div className="inline-flex items-center justify-end w-full text-[10px] opacity-45 whitespace-nowrap">
+                  {g.pids.length} 个 PID
+                </div>
+              );
+            }
+            const pid = g.pids[0];
+            return (
+              <div className="inline-flex items-center justify-end w-full" onClick={(e) => e.stopPropagation()}>
+                <Tooltip title={`结束进程 ${g.process} (PID ${pid})`}>
+                  <Button
+                    type="text"
+                    danger
+                    size="small"
+                    icon={<Power className="w-4 h-4" />}
+                    onClick={() => {
+                      modal.confirm({
+                        title: `结束进程 ${g.process} (PID ${pid})？`,
+                        content: `将断开该进程的 ${g.items.length} 个活跃连接`,
+                        okText: '结束进程',
+                        okButtonProps: { danger: true },
+                        cancelText: '取消',
+                        onOk: () => onKillProcess(g.items[0]),
+                      });
+                    }}
+                  />
+                </Tooltip>
+              </div>
+            );
+          }
+          const c = item.conn;
           return (
-            <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            <div className="inline-flex items-center gap-1 pl-2" onClick={(e) => e.stopPropagation()}>
               <Tooltip title="断开此连接">
                 <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConn(c.id)} />
               </Tooltip>
@@ -389,9 +716,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   );
 
   const getConnRowStyle = useCallback(
-    (c: ActiveConnection): React.CSSProperties | undefined =>
-      selected?.id === c.id ? { backgroundColor: `${token.colorPrimary}12` } : undefined,
-    [selected?.id, token.colorPrimary]
+    (row: ConnTableRow): React.CSSProperties | undefined => {
+      if (row.kind === 'group') return undefined;
+      const c = row.conn;
+      if (selected?.id === c.id) return { backgroundColor: `${token.colorPrimary}12` };
+      return { backgroundColor: token.colorFillQuaternary };
+    },
+    [selected?.id, token.colorPrimary, token.colorFillQuaternary]
   );
 
   const sortedLogs = useMemo(
@@ -405,8 +736,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               return l.time;
             case 'process':
               return `${l.process}:${String(l.pid).padStart(8, '0')}`;
-            case 'destination':
-              return `${l.domain}:${String(l.port).padStart(5, '0')}`;
+            case 'destination': {
+              const top = l.destinations?.[0];
+              return top
+                ? `${top.domain}:${String(top.port).padStart(5, '0')}`
+                : `${l.domain}:${String(l.port).padStart(5, '0')}`;
+            }
             case 'action':
               return l.action;
             case 'reason':
@@ -420,6 +755,31 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
   const visibleLogs = useMemo(() => sortedLogs.slice(0, MAX_VISIBLE_LOGS), [sortedLogs]);
 
+  // Flatten visible groups + expanded destination rows into the virtual table's row list.
+  const visibleLogRows = useMemo<LogTableRow[]>(() => {
+    const rows: LogTableRow[] = [];
+    for (const log of visibleLogs) {
+      const gk = logGroupKey(log);
+      const expanded = expandedLogGroups.has(gk);
+      rows.push({ kind: 'group', key: `g:${gk}`, log, expanded });
+      if (!expanded) continue;
+      const dests = [...(log.destinations || [])].sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        return (b.time || '').localeCompare(a.time || '');
+      });
+      for (const dest of dests) {
+        rows.push({
+          kind: 'dest',
+          key: `d:${gk}:${dest.domain}:${dest.port}:${dest.protocol}`,
+          groupKey: gk,
+          log,
+          dest,
+        });
+      }
+    }
+    return rows;
+  }, [visibleLogs, expandedLogGroups]);
+
   const logTableSorting = useMemo<SortingState>(
     () => [{ id: logSort.sort.key, desc: logSort.sort.dir === 'desc' }],
     [logSort.sort.key, logSort.sort.dir]
@@ -432,17 +792,61 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     [logSort]
   );
 
-  const logColumns = useMemo<ColumnDef<ConnectionLog, unknown>[]>(
+  const logColumns = useMemo<ColumnDef<LogTableRow, unknown>[]>(
     () => [
       {
         id: 'time',
         header: '时间',
-        size: 96,
-        minSize: 72,
+        size: 112,
+        minSize: 96,
         enableSorting: true,
-        cell: ({ row }) => (
-          <span className="font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{row.original.time}</span>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.kind === 'dest') {
+            const d = item.dest;
+            return (
+              <div className="flex items-center gap-1 min-w-0 pl-2">
+                <span className="opacity-30 select-none text-[11px] leading-none shrink-0">└</span>
+                <div
+                  className="flex flex-col min-w-0"
+                  title={`该目标地址共 ${d.count} 次，首次出现 ${d.firstTime || d.time || ''}`}
+                >
+                  <span className="font-mono text-xs opacity-70 tabular-nums whitespace-nowrap">{d.time}</span>
+                  <span
+                    className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
+                    style={{ color: token.colorPrimary }}
+                  >
+                    ×{d.count} 次
+                  </span>
+                </div>
+              </div>
+            );
+          }
+          const log = item.log;
+          const count = log.count ?? 1;
+          const firstTime = log.firstTime || log.time;
+          return (
+            <div
+              className="flex items-center gap-1 min-w-0"
+              title={count > 1 ? `已合并 ${count} 条同进程、同命中规则日志，首次出现 ${firstTime}` : '点击展开/收起各域名次数'}
+            >
+              <span className="inline-flex items-center justify-center shrink-0 opacity-55" aria-hidden>
+                {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </span>
+              <div className="flex flex-col min-w-0">
+                <span className="font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{log.time}</span>
+                {count > 1 && (
+                  <span
+                    className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
+                    style={{ color: token.colorPrimary }}
+                  >
+                    ×{count} 次
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        },
       },
       {
         id: 'process',
@@ -451,7 +855,23 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 100,
         enableSorting: true,
         cell: ({ row }) => {
-          const log = row.original;
+          const item = row.original;
+          if (item.kind === 'dest') {
+            return (
+              <div className="flex items-center gap-1.5 min-w-0 w-full pl-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-xs opacity-55" title={item.log.process}>
+                  {item.log.process}
+                </span>
+                <Tag
+                  color={item.dest.protocol === 'TCP' ? 'blue' : 'purple'}
+                  style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
+                >
+                  {item.dest.protocol}
+                </Tag>
+              </div>
+            );
+          }
+          const log = item.log;
           return (
             <div className="min-w-0 w-full">
               <div className="flex items-center gap-1.5 min-w-0 font-mono text-xs font-medium">
@@ -489,13 +909,50 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => {
-          const log = row.original;
+          const item = row.original;
+          if (item.kind === 'dest') {
+            const d = item.dest;
+            return (
+              <div className="min-w-0 w-full pl-2">
+                <div className="font-mono text-xs truncate" title={`${d.domain}:${d.port}`}>
+                  {d.domain}:{d.port}
+                </div>
+                <div className="text-[11px] font-mono opacity-60 truncate" title={d.ip}>
+                  {d.ip}
+                </div>
+              </div>
+            );
+          }
+          const log = item.log;
+          const dests = log.destinations || [];
+          const top = dests[0];
+          if (!top) {
+            return (
+              <div className="min-w-0 w-full">
+                <div className="font-mono text-xs truncate" title={`${log.domain}:${log.port}`}>
+                  {log.domain}:{log.port}
+                </div>
+                <div className="text-[11px] font-mono opacity-60 truncate" title={log.ip}>
+                  {log.ip}
+                </div>
+              </div>
+            );
+          }
+          const total = dests.reduce((sum, d) => sum + d.count, 0);
           return (
             <div className="min-w-0 w-full">
-              <div className="font-mono text-xs truncate" title={`${log.domain}:${log.port}`}>
-                {log.domain}:{log.port}
+              <div className="flex items-center gap-1.5 min-w-0 text-xs">
+                <span className="font-medium whitespace-nowrap shrink-0">{dests.length} 个目标</span>
+                <span
+                  className="font-mono text-[11px] opacity-60 truncate"
+                  title={`${top.domain}:${top.port}（×${top.count}）`}
+                >
+                  {top.domain}:{top.port} ×{top.count}
+                </span>
               </div>
-              <div className="text-[11px] font-mono opacity-60 truncate" title={log.ip}>{log.ip}</div>
+              <div className="text-[11px] opacity-50 mt-0.5 truncate">
+                {item.expanded ? '点击收起域名明细' : `点击展开查看各域名次数（共 ${total} 次）`}
+              </div>
             </div>
           );
         },
@@ -507,14 +964,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 84,
         enableSorting: true,
         cell: ({ row }) => {
-          const log = row.original;
-          if (log.action === 'REJECT') {
-            return <Tag color="red" style={{ margin: 0 }}>REJECT · 阻断</Tag>;
-          }
-          if (log.action === 'DIRECT') {
-            return <Tag color="green" style={{ margin: 0 }}>DIRECT · 直连</Tag>;
-          }
-          return <Tag color="blue" style={{ margin: 0 }}>PROXY · 代理</Tag>;
+          const item = row.original;
+          const action = item.kind === 'dest' ? item.dest.action || item.log.action : item.log.action;
+          return <ActionTag action={action} />;
         },
       },
       {
@@ -524,18 +976,20 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => {
-          const log = row.original;
+          const item = row.original;
+          const log = item.log;
+          const isChild = item.kind === 'dest';
           const isRejected = log.action === 'REJECT';
           return (
-            <div className="flex items-center gap-1.5 text-xs min-w-0 w-full">
+            <div className={`flex items-center gap-1.5 text-xs min-w-0 w-full ${isChild ? 'pl-2' : ''}`}>
               {log.reasonType === 'FALLBACK' && (
                 <Tag color="orange" style={{ margin: 0, flexShrink: 0 }}>
                   Fallback
                 </Tag>
               )}
               <span
-                className={`truncate ${isRejected ? 'text-[#cf1322]' : ''}`}
-                style={!isRejected ? { color: token.colorTextSecondary } : undefined}
+                className={`truncate ${isRejected && !isChild ? 'text-[#cf1322]' : ''}`}
+                style={!isRejected || isChild ? { color: token.colorTextSecondary } : undefined}
                 title={log.reason}
               >
                 {log.reason}
@@ -547,39 +1001,56 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       {
         id: 'quickAdd',
         header: '一键加规则',
-        size: 156,
-        minSize: 140,
+        size: 132,
+        minSize: 120,
         enableSorting: false,
         enableResizing: false,
         meta: { align: 'right' },
         cell: ({ row }) => {
-          const log = row.original;
-          const isRejected = log.action === 'REJECT';
+          const item = row.original;
+          if (item.kind === 'dest') {
+            const d = item.dest;
+            const destLog: ConnectionLog = { ...item.log, domain: d.domain, port: d.port };
+            return (
+              <div className="inline-flex items-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                <Button
+                  size="small"
+                  icon={<Plus className="w-3 h-3" />}
+                  onMouseDown={handleQuickAddMouseDown(destLog, 'DOMAIN')}
+                  onClick={handleQuickAddClick(destLog, 'DOMAIN')}
+                >
+                  按域名
+                </Button>
+              </div>
+            );
+          }
+          const log = item.log;
           return (
-            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <div className="inline-flex items-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
               <Button
                 size="small"
-                type={isRejected ? 'primary' : 'default'}
                 icon={<Plus className="w-3 h-3" />}
-                onClick={() => onQuickAddLogRule(log, 'PROCESS')}
+                onMouseDown={handleQuickAddMouseDown(log, 'PROCESS')}
+                onClick={handleQuickAddClick(log, 'PROCESS')}
               >
                 按进程
-              </Button>
-              <Button size="small" onClick={() => onQuickAddLogRule(log, 'DOMAIN')}>
-                按域名
               </Button>
             </div>
           );
         },
       },
     ],
-    [onQuickAddLogRule, token.colorTextSecondary]
+    [handleQuickAddClick, handleQuickAddMouseDown, token.colorPrimary, token.colorTextSecondary]
   );
 
   const getLogRowStyle = useCallback(
-    (log: ConnectionLog): React.CSSProperties | undefined =>
-      log.action === 'REJECT' ? { backgroundColor: 'rgba(255,77,79,0.06)' } : undefined,
-    []
+    (row: LogTableRow): React.CSSProperties | undefined => {
+      if (row.kind === 'dest') {
+        return { backgroundColor: token.colorFillQuaternary };
+      }
+      return row.log.action === 'REJECT' ? { backgroundColor: 'rgba(255,77,79,0.06)' } : undefined;
+    },
+    [token.colorFillQuaternary]
   );
 
   return (
@@ -722,9 +1193,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 {
                   key: 'logs',
                   label:
-                    totalLogCount > MAX_VISIBLE_LOGS
-                      ? `连接日志 (显示 ${visibleLogs.length} / ${totalLogCount})`
-                      : `连接日志 (${allTotalLogCount})`,
+                    groupTotal > MAX_VISIBLE_LOGS
+                      ? `连接日志 (显示 ${visibleLogs.length} / ${groupTotal} 组 · ${totalLogCount} 条)`
+                      : `连接日志 (${groupTotal} 组 · ${totalLogCount} 条)`,
                 },
               ] as const
             ).map((tab) => {
@@ -825,17 +1296,20 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
         {subTab === 'active' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <VirtualDataTable<ActiveConnection>
+            <VirtualDataTable<ConnTableRow>
               tableId="connections"
-              data={sorted}
+              data={visibleConnRows}
               columns={columns}
-              getRowKey={(c) => c.id}
+              getRowKey={(row) => row.key}
               estimateRowHeight={() => 54}
               sorting={tableSorting}
               onSortChange={handleSortChange}
               flexColumnId="destination"
               stickyRightColumnId="actions"
-              onRowClick={(c) => setSelected(c)}
+              onRowClick={(row) => {
+                if (row.kind === 'group') toggleConnGroup(row.group.key);
+                else setSelected(row.conn);
+              }}
               getRowStyle={getConnRowStyle}
               emptyContent={<Empty description="当前没有活跃连接（开启 TUN 后将自动实时采集）" />}
             />
@@ -844,22 +1318,28 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
         {subTab === 'logs' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <VirtualDataTable<ConnectionLog>
+            <VirtualDataTable<LogTableRow>
               tableId="logs"
-              data={visibleLogs}
+              data={visibleLogRows}
               columns={logColumns}
-              getRowKey={(log) => log.id}
+              getRowKey={(row) => row.key}
               estimateRowHeight={() => 54}
               sorting={logTableSorting}
               onSortChange={handleLogSortChange}
               flexColumnId="reason"
               stickyRightColumnId="quickAdd"
+              onRowClick={(row) => {
+                if (row.kind === 'group') toggleLogGroup(logGroupKey(row.log));
+              }}
+              getRowProps={(row) => (row.kind === 'dest' ? { style: { cursor: 'default' } } : undefined)}
               getRowStyle={getLogRowStyle}
               emptyContent={<Empty description="当前没有符合筛选条件的连接日志" />}
               footer={
-                totalLogCount > MAX_VISIBLE_LOGS
-                  ? `仅显示前 ${MAX_VISIBLE_LOGS} 条（SQLite 共匹配 ${totalLogCount} 条），可通过搜索或筛选查询全部日志`
-                  : undefined
+                groupTotal > MAX_VISIBLE_LOGS
+                  ? `仅显示前 ${MAX_VISIBLE_LOGS} 组（共匹配 ${groupTotal} 组 / ${totalLogCount} 条日志），同进程同命中规则已合并，可通过搜索或筛选缩小范围`
+                  : totalLogCount > 0
+                    ? `同进程同命中规则的日志已合并为组（共 ${groupTotal} 组 / ${totalLogCount} 条），点击组行可展开查看各目标域名次数`
+                    : undefined
               }
             />
           </div>

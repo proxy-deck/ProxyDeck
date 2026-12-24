@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
@@ -24,7 +23,7 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const HelperVersion = "1.0.0"
+const HelperVersion = "1.0.2"
 
 // Server runs the privileged TUN/gVisor/DNS/proxy core and serves control requests
 // over a local Unix domain socket.
@@ -109,13 +108,7 @@ func (s *Server) Start() error {
 	if err != nil {
 		return fmt.Errorf("listen unix %s: %w", s.socketPath, err)
 	}
-	// Allow logged-in desktop users (macOS staff group gid=20) to connect without root.
-	if runtime.GOOS == "darwin" {
-		_ = os.Chown(s.socketPath, 0, 20)
-		_ = os.Chmod(s.socketPath, 0o660)
-	} else {
-		_ = os.Chmod(s.socketPath, 0o660)
-	}
+	setSocketPermissions(s.socketPath)
 
 	s.mu.Lock()
 	s.listener = ln

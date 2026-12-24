@@ -46,7 +46,7 @@ const ProxyDeckShell: React.FC<{
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [connections, setConnections] = useState<ActiveConnection[]>([]);
   const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
-  const [connLogMeta, setConnLogMeta] = useState({ total: 0, allTotal: 0, blockedCount: 0 });
+  const [connLogMeta, setConnLogMeta] = useState({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0 });
   const [connLogQuery, setConnLogQuery] = useState<ConnectionLogQuery>({ limit: 100 });
   const [dnsConfig, setDnsConfig] = useState<DNSConfig>(DEFAULT_DNS);
   const [dnsLogs, setDnsLogs] = useState<DNSLogEntry[]>([]);
@@ -70,6 +70,7 @@ const ProxyDeckShell: React.FC<{
   const [livePaused, setLivePaused] = useState(false);
   const [presetRuleDraft, setPresetRuleDraft] = useState<Partial<RoutingRule> | null>(null);
   const [highlightedRuleId, setHighlightedRuleId] = useState<string | null>(null);
+  const clearHighlightedRule = useCallback(() => setHighlightedRuleId(null), []);
 
   const loadAll = useCallback(async () => {
     if (!isWailsRuntime()) return;
@@ -103,7 +104,7 @@ const ProxyDeckShell: React.FC<{
       setTrafficHistory(hist);
       setConnections(conns);
       setConnLogs(cLogs.items);
-      setConnLogMeta({ total: cLogs.total, allTotal: cLogs.allTotal, blockedCount: cLogs.blockedCount });
+      setConnLogMeta({ total: cLogs.total, groupTotal: cLogs.groupTotal ?? 0, allTotal: cLogs.allTotal, blockedCount: cLogs.blockedCount });
       setDnsLogs(dLogs.items);
       setDnsLogMeta({ total: dLogs.total, allTotal: dLogs.allTotal });
       setDnsCache(dCache);
@@ -184,7 +185,7 @@ const ProxyDeckShell: React.FC<{
           .then((page) => {
             if (!cancelled) {
               setConnLogs(page.items);
-              setConnLogMeta({ total: page.total, allTotal: page.allTotal, blockedCount: page.blockedCount });
+              setConnLogMeta({ total: page.total, groupTotal: page.groupTotal ?? 0, allTotal: page.allTotal, blockedCount: page.blockedCount });
             }
           })
           .catch(() => {});
@@ -559,7 +560,7 @@ const ProxyDeckShell: React.FC<{
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
             highlightedRuleId={highlightedRuleId}
-            onClearHighlightedRule={() => setHighlightedRuleId(null)}
+            onClearHighlightedRule={clearHighlightedRule}
             onSaveRule={async (rule) => {
               if (isWailsRuntime()) {
                 setRules(await api.rule.save(rule));
@@ -655,13 +656,14 @@ const ProxyDeckShell: React.FC<{
             resolveTargetColor={resolveTargetColor}
             logs={connLogs}
             totalLogCount={connLogMeta.total}
+            groupTotal={connLogMeta.groupTotal}
             allTotalLogCount={connLogMeta.allTotal}
             blockedCount={connLogMeta.blockedCount}
             onLogQueryChange={setConnLogQuery}
             onClearLogs={async () => {
               if (isWailsRuntime()) await api.conn.clearLogs();
               setConnLogs([]);
-              setConnLogMeta({ total: 0, allTotal: 0, blockedCount: 0 });
+              setConnLogMeta({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0 });
               message.info('已清空连接日志');
             }}
             onQuickAddLogRule={(log, mode) => {

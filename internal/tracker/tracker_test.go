@@ -43,3 +43,43 @@ func TestTrackerLifecycleAndClose(t *testing.T) {
 		t.Fatalf("expected retention cap 5, got %d", len(trk.ListLogs()))
 	}
 }
+
+func TestTrackerQueryLogsAggregatesRepeats(t *testing.T) {
+	trk := NewTracker(10)
+	trk.AddLog(model.ConnectionLog{Time: "10:00:01", Process: "claude.exe", PID: 1, Domain: "api.anthropic.com", Port: 443, Action: "REJECT", Reason: "rule"})
+	trk.AddLog(model.ConnectionLog{Time: "10:00:02", Process: "claude.exe", PID: 2, Domain: "api.anthropic.com", Port: 443, Action: "REJECT", Reason: "rule"})
+	trk.AddLog(model.ConnectionLog{Time: "10:00:03", Process: "chrome.exe", PID: 3, Domain: "api.anthropic.com", Port: 443, Action: "PROXY", Reason: "rule"})
+	trk.AddLog(model.ConnectionLog{Time: "10:00:04", Process: "claude.exe", PID: 4, Domain: "downloads.claude.ai", Port: 443, Action: "REJECT", Reason: "rule"})
+
+	page := trk.QueryLogs(model.ConnectionLogQuery{Limit: 100})
+	if page.Total != 4 || page.AllTotal != 4 || page.GroupTotal != 2 || len(page.Items) != 2 {
+		t.Fatalf("unexpected aggregated page: %+v", page)
+	}
+	if page.Items[0].Process != "claude.exe" || page.Items[1].Process != "chrome.exe" {
+		t.Fatalf("expected newest group first, got %+v / %+v", page.Items[0], page.Items[1])
+	}
+	group := page.Items[0]
+	if group.Count != 3 || group.Time != "10:00:04" || group.FirstTime != "10:00:01" || group.PID != 4 {
+		t.Fatalf("unexpected aggregated group: %+v", group)
+	}
+	if len(group.Destinations) != 2 {
+		t.Fatalf("expected 2 destinations, got %+v", group.Destinations)
+	}
+	top := group.Destinations[0]
+	if top.Domain != "api.anthropic.com" || top.Count != 2 || top.Time != "10:00:02" || top.FirstTime != "10:00:01" {
+		t.Fatalf("unexpected top destination: %+v", top)
+	}
+	if group.Destinations[1].Domain != "downloads.claude.ai" || group.Destinations[1].Count != 1 {
+		t.Fatalf("unexpected second destination: %+v", group.Destinations[1])
+	}
+
+	filtered := trk.QueryLogs(model.ConnectionLogQuery{Action: "REJECT", Limit: 100})
+	if filtered.Total != 3 || filtered.GroupTotal != 1 || len(filtered.Items) != 1 || filtered.Items[0].Count != 3 {
+		t.Fatalf("unexpected filtered aggregated page: %+v", filtered)
+	}
+
+	limited := trk.QueryLogs(model.ConnectionLogQuery{Limit: 1})
+	if limited.GroupTotal != 2 || len(limited.Items) != 1 {
+		t.Fatalf("unexpected limited aggregated page: %+v", limited)
+	}
+}

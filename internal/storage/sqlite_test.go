@@ -244,3 +244,73 @@ func TestSQLiteForeignKeyAndLogPruning(t *testing.T) {
 		t.Fatalf("unexpected dns query result: %+v", dnsPage)
 	}
 }
+
+func TestQueryConnectionLogsAggregatesByProcessAndRule(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "aggregate.db")
+	db, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	seed := []model.ConnectionLog{
+		{ID: "lg-1", Time: "10:00:01", Process: "claude.exe", PID: 100, Domain: "api.anthropic.com", Port: 443, Protocol: "TCP", IP: "198.18.0.128", Action: "REJECT", ReasonType: "RULE", Reason: "命中规则 #5 Claude"},
+		{ID: "lg-2", Time: "10:00:02", Process: "claude.exe", PID: 101, Domain: "api.anthropic.com", Port: 443, Protocol: "TCP", IP: "198.18.0.128", Action: "REJECT", ReasonType: "RULE", Reason: "命中规则 #5 Claude"},
+		{ID: "lg-3", Time: "10:00:03", Process: "claude.exe", PID: 101, Domain: "api.anthropic.com", Port: 443, Protocol: "TCP", IP: "198.18.0.128", Action: "REJECT", ReasonType: "RULE", Reason: "命中规则 #5 Claude"},
+		{ID: "lg-4", Time: "10:00:04", Process: "claude.exe", PID: 100, Domain: "downloads.claude.ai", Port: 443, Protocol: "TCP", IP: "198.18.0.122", Action: "REJECT", ReasonType: "RULE", Reason: "命中规则 #5 Claude"},
+		{ID: "lg-5", Time: "10:00:05", Process: "chrome.exe", PID: 200, Domain: "api.anthropic.com", Port: 443, Protocol: "TCP", IP: "198.18.0.128", Action: "REJECT", ReasonType: "RULE", Reason: "命中规则 #5 Claude"},
+		{ID: "lg-6", Time: "10:00:06", Process: "claude.exe", PID: 100, Domain: "api.anthropic.com", Port: 8443, Protocol: "TCP", IP: "198.18.0.128", Action: "PROXY", ReasonType: "RULE", Reason: "命中规则 #6 默认"},
+	}
+	for _, entry := range seed {
+		if err := db.InsertConnectionLog(entry); err != nil {
+			t.Fatalf("InsertConnectionLog %s: %v", entry.ID, err)
+		}
+	}
+
+	page, err := db.QueryConnectionLogs(model.ConnectionLogQuery{Limit: 100})
+	if err != nil {
+		t.Fatalf("QueryConnectionLogs: %v", err)
+	}
+	if page.Total != 6 || page.AllTotal != 6 || page.GroupTotal != 3 || len(page.Items) != 3 {
+		t.Fatalf("unexpected aggregation totals: %+v", page)
+	}
+	if page.Items[0].ID != "lg-6" || page.Items[1].ID != "lg-5" {
+		t.Fatalf("unexpected first rows order: %s, %s", page.Items[0].ID, page.Items[1].ID)
+	}
+	group := page.Items[2]
+	if group.ID != "lg-4" || group.Count != 4 || group.Time != "10:00:04" || group.FirstTime != "10:00:01" || group.PID != 100 {
+		t.Fatalf("unexpected aggregated group row: %+v", group)
+	}
+	if len(group.Destinations) != 2 {
+		t.Fatalf("expected 2 destinations in group, got %+v", group.Destinations)
+	}
+	top := group.Destinations[0]
+	if top.Domain != "api.anthropic.com" || top.Port != 443 || top.Count != 3 || top.Time != "10:00:03" || top.FirstTime != "10:00:01" || top.Action != "REJECT" {
+		t.Fatalf("unexpected top destination: %+v", top)
+	}
+	second := group.Destinations[1]
+	if second.Domain != "downloads.claude.ai" || second.Port != 443 || second.Count != 1 || second.FirstTime != "10:00:04" {
+		t.Fatalf("unexpected second destination: %+v", second)
+	}
+	for i := 0; i < 2; i++ {
+		if page.Items[i].Count != 1 || page.Items[i].FirstTime != page.Items[i].Time {
+			t.Fatalf("expected single-event group to keep count 1: %+v", page.Items[i])
+		}
+	}
+
+	limited, err := db.QueryConnectionLogs(model.ConnectionLogQuery{Limit: 2})
+	if err != nil {
+		t.Fatalf("QueryConnectionLogs limited: %v", err)
+	}
+	if limited.GroupTotal != 3 || limited.Total != 6 || len(limited.Items) != 2 {
+		t.Fatalf("unexpected limited aggregation result: %+v", limited)
+	}
+
+	rejected, err := db.QueryConnectionLogs(model.ConnectionLogQuery{Action: "REJECT", Limit: 100})
+	if err != nil {
+		t.Fatalf("QueryConnectionLogs rejected: %v", err)
+	}
+	if rejected.GroupTotal != 2 || rejected.Total != 5 {
+		t.Fatalf("unexpected rejected aggregation result: %+v", rejected)
+	}
+}

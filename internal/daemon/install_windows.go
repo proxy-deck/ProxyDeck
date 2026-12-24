@@ -3,11 +3,14 @@
 package daemon
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 )
 
 const taskName = "ProxyDeckHelper"
@@ -30,11 +33,14 @@ func Install(sourceBinPath string) error {
 	targetDir := `C:\ProgramData\ProxyDeck`
 	targetBin := filepath.Join(targetDir, "proxydeck-helper.exe")
 	psScript := fmt.Sprintf(
-		`New-Item -ItemType Directory -Force -Path '%s' | Out-Null; `+
+		`schtasks /End /TN '%s' 2>$null; `+
+			`Stop-Process -Name 'proxydeck-helper' -Force -ErrorAction SilentlyContinue; `+
+			`Start-Sleep -Milliseconds 300; `+
+			`New-Item -ItemType Directory -Force -Path '%s' | Out-Null; `+
 			`Copy-Item -Force '%s' '%s'; `+
 			`schtasks /Create /F /SC ONSTART /RL HIGHEST /TN '%s' /TR '"%s" --socket "%s"' | Out-Null; `+
 			`schtasks /Run /TN '%s' | Out-Null`,
-		targetDir, sourceBinPath, targetBin, taskName, targetBin, DefaultSocketPath(), taskName,
+		taskName, targetDir, sourceBinPath, targetBin, taskName, targetBin, DefaultSocketPath(), taskName,
 	)
 	return runWithWindowsUAC(psScript)
 }
@@ -51,15 +57,24 @@ func Uninstall() error {
 }
 
 func runWithWindowsUAC(psCmd string) error {
-	escaped := strings.ReplaceAll(psCmd, `"`, `\"`)
+	encoded := encodePowerShellCommand(psCmd)
 	cmd := exec.Command("powershell", "-NoProfile", "-Command",
-		fmt.Sprintf(`Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -Command "%s"'`, escaped),
+		fmt.Sprintf(`Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-EncodedCommand','%s'`, encoded),
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("管理员授权或安装失败：%s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return nil
+}
+
+func encodePowerShellCommand(script string) string {
+	u16 := utf16.Encode([]rune(script))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[i*2:], v)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
 }
 
 func findSiblingHelper() (string, error) {

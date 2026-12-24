@@ -188,7 +188,7 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 		where = "WHERE " + strings.Join(clauses, " AND ")
 	}
 
-	var total int
+	var total, groupTotal int
 	if where == "" {
 		total = allTotal
 	} else {
@@ -196,32 +196,110 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 			return model.ConnectionLogPage{}, fmt.Errorf("count connection logs: %w", err)
 		}
 	}
+	if err := d.sqlDB.QueryRow(
+		"SELECT COUNT(*) FROM (SELECT 1 FROM connection_logs " + where + " GROUP BY process, action, reason_type, reason)",
+		args...,
+	).Scan(&groupTotal); err != nil {
+		return model.ConnectionLogPage{}, fmt.Errorf("count aggregated connection logs: %w", err)
+	}
 
+	// Fold repeated events from the same process matched by the same rule into one group:
+	// the newest event supplies the displayed fields, alongside the folded count.
 	queryArgs := append(append([]any{}, args...), limit)
 	rows, err := d.sqlDB.Query(
-		`SELECT id, time, process, pid, domain, port, protocol, ip, action, target_label, reason_type, reason
-		 FROM connection_logs `+where+` ORDER BY seq DESC LIMIT ?`,
+		`WITH filtered AS (
+			SELECT seq, id, time, process, pid, domain, port, protocol, ip, action, target_label, reason_type, reason
+			FROM connection_logs `+where+`
+		), ranked AS (
+			SELECT *,
+				ROW_NUMBER() OVER (PARTITION BY process, action, reason_type, reason ORDER BY seq DESC) AS rn,
+				COUNT(*) OVER (PARTITION BY process, action, reason_type, reason) AS group_count,
+				FIRST_VALUE(time) OVER (PARTITION BY process, action, reason_type, reason ORDER BY seq ASC) AS first_time
+			FROM filtered
+		)
+		SELECT id, time, process, pid, domain, port, protocol, ip, action, target_label, reason_type, reason, group_count, first_time
+		FROM ranked
+		WHERE rn = 1
+		ORDER BY seq DESC
+		LIMIT ?`,
 		queryArgs...,
 	)
 	if err != nil {
 		return model.ConnectionLogPage{}, fmt.Errorf("query connection logs: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	items := make([]model.ConnectionLog, 0, limit)
 	for rows.Next() {
 		var e model.ConnectionLog
-		if err := rows.Scan(&e.ID, &e.Time, &e.Process, &e.PID, &e.Domain, &e.Port, &e.Protocol, &e.IP, &e.Action, &e.TargetLabel, &e.ReasonType, &e.Reason); err != nil {
+		if err := rows.Scan(&e.ID, &e.Time, &e.Process, &e.PID, &e.Domain, &e.Port, &e.Protocol, &e.IP, &e.Action, &e.TargetLabel, &e.ReasonType, &e.Reason, &e.Count, &e.FirstTime); err != nil {
+			_ = rows.Close()
 			return model.ConnectionLogPage{}, fmt.Errorf("scan connection log: %w", err)
 		}
 		items = append(items, e)
 	}
 	if err := rows.Err(); err != nil {
+		_ = rows.Close()
 		return model.ConnectionLogPage{}, err
 	}
+	if err := rows.Close(); err != nil {
+		return model.ConnectionLogPage{}, err
+	}
+
+	// Per-destination breakdown for the groups on this page (used by expandable rows).
+	if len(items) > 0 {
+		itemByKey := make(map[model.ConnectionLogGroupKey]int, len(items))
+		for i := range items {
+			itemByKey[model.ConnectionLogGroupKey{
+				Process:    items[i].Process,
+				Action:     items[i].Action,
+				ReasonType: items[i].ReasonType,
+				Reason:     items[i].Reason,
+			}] = i
+		}
+		destArgs := append([]any{}, args...)
+		destRows, err := d.sqlDB.Query(
+			`WITH filtered AS (
+				SELECT seq, time, process, domain, port, protocol, ip, action, reason_type, reason
+				FROM connection_logs `+where+`
+			), ranked AS (
+				SELECT *,
+					ROW_NUMBER() OVER (PARTITION BY process, action, reason_type, reason, domain, port, protocol ORDER BY seq DESC) AS rn,
+					COUNT(*) OVER (PARTITION BY process, action, reason_type, reason, domain, port, protocol) AS dest_count,
+					FIRST_VALUE(time) OVER (PARTITION BY process, action, reason_type, reason, domain, port, protocol ORDER BY seq ASC) AS first_time
+				FROM filtered
+			)
+			SELECT process, action, reason_type, reason, domain, port, protocol, ip, time, first_time, dest_count
+			FROM ranked
+			WHERE rn = 1
+			ORDER BY dest_count DESC, seq DESC`,
+			destArgs...,
+		)
+		if err != nil {
+			return model.ConnectionLogPage{}, fmt.Errorf("query connection log destinations: %w", err)
+		}
+		for destRows.Next() {
+			var key model.ConnectionLogGroupKey
+			var dest model.ConnectionLogDestination
+			if err := destRows.Scan(&key.Process, &key.Action, &key.ReasonType, &key.Reason, &dest.Domain, &dest.Port, &dest.Protocol, &dest.IP, &dest.Time, &dest.FirstTime, &dest.Count); err != nil {
+				_ = destRows.Close()
+				return model.ConnectionLogPage{}, fmt.Errorf("scan connection log destination: %w", err)
+			}
+			if idx, ok := itemByKey[key]; ok {
+				dest.Action = key.Action
+				items[idx].Destinations = append(items[idx].Destinations, dest)
+			}
+		}
+		if err := destRows.Err(); err != nil {
+			_ = destRows.Close()
+			return model.ConnectionLogPage{}, err
+		}
+		_ = destRows.Close()
+	}
+
 	return model.ConnectionLogPage{
 		Items:        items,
 		Total:        total,
+		GroupTotal:   groupTotal,
 		AllTotal:     allTotal,
 		BlockedCount: blockedCount,
 	}, nil

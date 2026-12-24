@@ -102,6 +102,32 @@ export function VirtualDataTable<T>({
 
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(() => loadColumnSizing(storageKey));
 
+  // Freeze incoming data while the pointer is pressed inside the table so live
+  // refreshes cannot shift rows out from under an in-progress click.
+  const [pressSnapshot, setPressSnapshot] = useState<T[] | null>(null);
+  const effectiveData = pressSnapshot ?? data;
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || pressSnapshot !== null) return;
+      setPressSnapshot(data);
+    },
+    [data, pressSnapshot]
+  );
+
+  useEffect(() => {
+    if (pressSnapshot === null) return;
+    const release = () => setPressSnapshot(null);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('blur', release);
+    };
+  }, [pressSnapshot]);
+
   // Track entering & exiting rows to animate additions, removals, and position shifts smoothly across all tables.
   const getRowKeyRef = useRef(getRowKey);
   getRowKeyRef.current = getRowKey;
@@ -125,7 +151,7 @@ export function VirtualDataTable<T>({
     const keyFn = getRowKeyRef.current;
     const groupFn = isGroupRowRef.current;
     const nextMap = new Map<string, { item: T; index: number }>();
-    data.forEach((item, index) => {
+    effectiveData.forEach((item, index) => {
       nextMap.set(keyFn(item), { item, index });
     });
 
@@ -203,21 +229,21 @@ export function VirtualDataTable<T>({
       }, EXIT_DURATION_MS + 20);
       exitTimersRef.current.push(timer);
     }
-  }, [data, tableId]);
+  }, [effectiveData, tableId]);
 
   const { displayData, exitingKeySet } = useMemo(() => {
     if (exitingRows.length === 0) {
-      return { displayData: data, exitingKeySet: new Set<string>() };
+      return { displayData: effectiveData, exitingKeySet: new Set<string>() };
     }
     const keyFn = getRowKeyRef.current;
-    const liveKeys = new Set(data.map((item) => keyFn(item)));
+    const liveKeys = new Set(effectiveData.map((item) => keyFn(item)));
     const activeExiting = exitingRows
       .filter((r) => !liveKeys.has(r.key))
       .sort((a, b) => a.index - b.index);
     if (activeExiting.length === 0) {
-      return { displayData: data, exitingKeySet: new Set<string>() };
+      return { displayData: effectiveData, exitingKeySet: new Set<string>() };
     }
-    const merged = [...data];
+    const merged = [...effectiveData];
     const keySet = new Set<string>();
     activeExiting.forEach((r) => {
       keySet.add(r.key);
@@ -225,7 +251,7 @@ export function VirtualDataTable<T>({
       merged.splice(insertAt, 0, r.item);
     });
     return { displayData: merged, exitingKeySet: keySet };
-  }, [data, exitingRows]);
+  }, [effectiveData, exitingRows]);
 
   useEffect(() => {
     saveColumnSizing(storageKey, columnSizing);
@@ -376,6 +402,7 @@ export function VirtualDataTable<T>({
   return (
     <div
       ref={scrollRef}
+      onPointerDown={handlePointerDown}
       className={`flex-1 min-h-0 overflow-auto relative w-full ${className}`}
       style={{ backgroundColor: token.colorBgContainer }}
     >
@@ -484,12 +511,11 @@ export function VirtualDataTable<T>({
                       height: virtualRow.size,
                       transform: isStickyGroup ? undefined : `translateY(${virtualRow.start}px)`,
                       zIndex: isStickyGroup ? 15 : 2,
-                      backgroundColor: token.colorBgContainer,
-                      backgroundImage: `linear-gradient(${token.colorFillQuaternary}, ${token.colorFillQuaternary})`,
+                      backgroundColor: token.colorFillQuaternary,
                       borderBottom: `1px solid ${token.colorBorderSecondary}`,
                       boxShadow: isStickyGroup ? '0 2px 8px rgba(0, 0, 0, 0.08)' : undefined,
                     }}
-                    className="flex items-center px-4"
+                    className="vdt-hoverable flex items-center px-4"
                   >
                     {renderGroupRow(original, { isSticky: isStickyGroup, scrollToGroupTop })}
                   </div>
@@ -501,6 +527,10 @@ export function VirtualDataTable<T>({
               const rowKey = row.id;
               const isExiting = exitingKeySet.has(rowKey);
               const isEntering = !isExiting && enteringKeys.has(rowKey);
+              const rowBg =
+                (extraProps?.style?.backgroundColor as string | undefined) ??
+                (customStyle?.backgroundColor as string | undefined) ??
+                token.colorBgContainer;
               return (
                 <div
                   key={rowKey}
@@ -510,20 +540,23 @@ export function VirtualDataTable<T>({
                     extraProps?.onClick?.(e);
                     if (onRowClick) onRowClick(original);
                   }}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: virtualRow.size,
-                    transform: `translateY(${virtualRow.start}px)`,
-                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                    backgroundColor: token.colorBgContainer,
-                    cursor: isExiting ? 'default' : onRowClick ? 'pointer' : undefined,
-                    ...customStyle,
-                    ...extraProps?.style,
-                  }}
-                  className={`vdt-row group flex items-center hover:bg-black/[0.025] dark:hover:bg-white/[0.03]${
+                  style={
+                    {
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: virtualRow.size,
+                      transform: `translateY(${virtualRow.start}px)`,
+                      borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                      backgroundColor: rowBg,
+                      cursor: isExiting ? 'default' : onRowClick ? 'pointer' : undefined,
+                      ...customStyle,
+                      ...extraProps?.style,
+                      '--vdt-row-bg': rowBg,
+                    } as React.CSSProperties
+                  }
+                  className={`vdt-row vdt-hoverable group flex items-center${
                     isExiting ? ' vdt-row-exit' : isEntering ? ' vdt-row-enter' : ''
                   }${extraProps?.className ? ` ${extraProps.className}` : ''}`}
                 >
@@ -538,6 +571,8 @@ export function VirtualDataTable<T>({
                         key={cell.id}
                         style={getCellStyle(colId, size, false)}
                         className={`flex items-center px-3 h-full min-w-0 overflow-hidden ${
+                          colId === stickyRightColumnId ? 'vdt-sticky-cell ' : ''
+                        }${
                           align === 'right'
                             ? 'justify-end'
                             : align === 'center'

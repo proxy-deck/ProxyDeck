@@ -78,9 +78,38 @@ body.is-resizing-columns * {
   transform: rotate(-90deg);
 }
 
+/* Hover tint for table rows: layered as a background-image so it works on top of
+   any inline background-color (selection, highlight, reject, group rows, etc.). */
+@property --vdt-hover-tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(0, 0, 0, 0);
+}
+
+.vdt-hoverable {
+  background-image: linear-gradient(var(--vdt-hover-tint), var(--vdt-hover-tint));
+  transition: --vdt-hover-tint 140ms ease;
+}
+
+.vdt-hoverable:hover {
+  --vdt-hover-tint: rgba(0, 0, 0, 0.035);
+}
+
+:root[data-theme='dark'] .vdt-hoverable:hover {
+  --vdt-hover-tint: rgba(255, 255, 255, 0.055);
+}
+
+/* Sticky column cells need an opaque base, then row background + hover tint stacked on top. */
+.vdt-sticky-cell {
+  background-image:
+    linear-gradient(var(--vdt-hover-tint), var(--vdt-hover-tint)),
+    linear-gradient(var(--vdt-row-bg, transparent), var(--vdt-row-bg, transparent));
+}
+
 /* Smooth VirtualDataTable row enter / exit / glide animations */
 .vdt-row {
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease,
+    --vdt-hover-tint 140ms ease;
 }
 
 @keyframes vdt-row-enter {

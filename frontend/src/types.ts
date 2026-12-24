@@ -173,6 +173,23 @@ export interface ConnectionLog {
   reason: string;
   subRule?: string;
   resolutionPath?: string;
+  /** Number of repeated events (same process + matched rule) folded into this row. */
+  count?: number;
+  /** Earliest event time within the folded group. */
+  firstTime?: string;
+  /** Per-destination breakdown within the folded group (for expandable rows). */
+  destinations?: ConnectionLogDestination[];
+}
+
+export interface ConnectionLogDestination {
+  domain: string;
+  port: number;
+  protocol: string;
+  ip?: string;
+  action?: string;
+  time?: string;
+  firstTime?: string;
+  count: number;
 }
 
 export interface ConnectionLogQuery {
@@ -185,6 +202,7 @@ export interface ConnectionLogQuery {
 export interface ConnectionLogPage {
   items: ConnectionLog[];
   total: number;
+  groupTotal: number;
   allTotal: number;
   blockedCount: number;
 }
@@ -273,6 +291,7 @@ export interface RuntimeInfo {
   isElevated: boolean;
   helperInstalled?: boolean;
   helperRunning?: boolean;
+  helperOutdated?: boolean;
   tunRunning: boolean;
   tunError?: string;
   version: string;

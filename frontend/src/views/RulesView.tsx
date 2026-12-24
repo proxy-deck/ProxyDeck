@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Database,
   Edit3,
+  FlaskConical,
   GripVertical,
   Layers,
   Lock,
@@ -580,112 +581,195 @@ export const RulesView: React.FC<RulesViewProps> = ({
             default: return token.colorPrimary;
           }
         };
-        const matchedAccent = simResult?.matched && simResult.rule
-          ? targetAccent(resolveTargetColor(simResult.rule.target))
+        const matched = Boolean(simResult?.matched && simResult.rule);
+        const rule = simResult?.rule;
+        const finalTarget = simResult?.finalTarget || rule?.target || '';
+        const verdictLabel = simResult?.targetLabel || (finalTarget ? resolveTargetLabel(finalTarget) : '');
+        const verdictAccent = matched
+          ? targetAccent(resolveTargetColor(finalTarget))
           : token.colorTextTertiary;
+        const inputBoxStyle: React.CSSProperties = {
+          borderColor: token.colorBorderSecondary,
+          backgroundColor: token.colorFillQuaternary,
+        };
         return (
           <div
-            className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0 rounded-[8px] px-3 py-2 border"
+            className="shrink-0 rounded-[10px] border overflow-hidden"
             style={{
               backgroundColor: token.colorBgElevated,
               borderColor: token.colorBorderSecondary,
               boxShadow: token.boxShadowTertiary,
             }}
           >
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 sm:gap-0 flex-1 min-w-0">
-              <div className="flex items-center gap-1.5 flex-1 min-w-0 px-1">
-                <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
-                  进程
-                </span>
-                <Input
-                  variant="borderless"
-                  size="small"
-                  value={testProc}
-                  onChange={(e) => setTestProc(e.target.value)}
-                  placeholder="chrome.exe"
-                  allowClear
-                  className="font-mono text-xs flex-1"
-                  style={{ paddingLeft: 2, paddingRight: 2 }}
-                />
-              </div>
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <span
+                className="inline-flex items-center gap-1.5 text-xs font-semibold shrink-0"
+                style={{ color: token.colorText }}
+              >
+                <FlaskConical className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
+                命中测试
+              </span>
               <div
-                className="hidden sm:block w-px h-3.5 mx-2 shrink-0"
+                className="hidden sm:block w-px h-3.5 mx-0.5 shrink-0"
                 style={{ backgroundColor: token.colorBorderSecondary }}
               />
-              <div className="flex items-center gap-1.5 flex-1 min-w-0 px-1">
-                <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
-                  域名
-                </span>
-                <Input
-                  variant="borderless"
-                  size="small"
-                  value={testDomain}
-                  onChange={(e) => setTestDomain(e.target.value)}
-                  placeholder="example.com"
-                  allowClear
-                  className="font-mono text-xs flex-1"
-                  style={{ paddingLeft: 2, paddingRight: 2 }}
-                />
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                <label
+                  className="flex items-center gap-1.5 flex-1 basis-[200px] max-w-[340px] min-w-[170px] rounded-md px-2 h-8 border cursor-text"
+                  style={inputBoxStyle}
+                >
+                  <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
+                    进程
+                  </span>
+                  <Input
+                    variant="borderless"
+                    size="small"
+                    value={testProc}
+                    onChange={(e) => setTestProc(e.target.value)}
+                    placeholder="chrome.exe"
+                    allowClear
+                    className="font-mono text-xs flex-1 min-w-0"
+                    style={{ padding: 0, backgroundColor: 'transparent' }}
+                  />
+                </label>
+                <label
+                  className="flex items-center gap-1.5 flex-1 basis-[200px] max-w-[340px] min-w-[170px] rounded-md px-2 h-8 border cursor-text"
+                  style={inputBoxStyle}
+                >
+                  <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
+                    域名
+                  </span>
+                  <Input
+                    variant="borderless"
+                    size="small"
+                    value={testDomain}
+                    onChange={(e) => setTestDomain(e.target.value)}
+                    placeholder="example.com"
+                    allowClear
+                    className="font-mono text-xs flex-1 min-w-0"
+                    style={{ padding: 0, backgroundColor: 'transparent' }}
+                  />
+                </label>
               </div>
-            </div>
-
-            <div
-              className="hidden lg:block w-px h-3.5 shrink-0"
-              style={{ backgroundColor: token.colorBorderSecondary }}
-            />
-
-            <div className="flex items-center gap-2 text-xs shrink-0 min-w-0 pl-1 lg:pl-0">
-              {simResult?.matched && simResult.rule ? (
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="tabular-nums shrink-0" style={{ color: token.colorTextSecondary }}>
-                    命中{' '}
-                    <span className="font-mono font-medium" style={{ color: token.colorPrimary }}>
-                      #{simResult.index}
-                    </span>
-                  </span>
-                  <span
-                    className="font-medium truncate max-w-[140px]"
-                    style={{ color: token.colorText }}
-                    title={`${getRuleName(simResult.rule)} (${simResult.rule.processes.length > 0 ? simResult.rule.processes.join(', ') : '不限进程'} · ${simResult.rule.dests.join(', ')})`}
-                  >
-                    {getRuleName(simResult.rule)}
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
-                  {simResult.subRule && (
-                    <>
-                      <span
-                        className="font-mono text-[11px] truncate max-w-[200px]"
-                        style={{ color: token.colorTextSecondary }}
-                        title={simResult.subRule}
-                      >
-                        {simResult.subRule}
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
-                    </>
-                  )}
-                  <span
-                    className="inline-flex items-center gap-1.5 font-medium shrink-0"
-                    style={{ color: matchedAccent }}
-                    title={simResult.resolutionPath || simResult.targetLabel}
-                  >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: matchedAccent }}
-                    />
-                    {simResult.resolutionPath || simResult.targetLabel || resolveTargetLabel(simResult.rule.target)}
-                  </span>
-                </div>
-              ) : (
-                <span style={{ color: token.colorTextTertiary }}>未命中启用规则</span>
-              )}
               <Button
                 type="text"
                 size="small"
                 icon={<X className="w-3.5 h-3.5" />}
                 onClick={() => setSimOpen(false)}
                 title="关闭命中测试"
+                className="ml-auto shrink-0"
                 style={{ color: token.colorTextTertiary }}
               />
+            </div>
+
+            <div
+              className="flex flex-col gap-1.5 px-3 py-2 border-t text-xs"
+              style={{
+                borderColor: token.colorBorderSecondary,
+                backgroundColor: matched ? `${verdictAccent}0A` : token.colorFillQuaternary,
+              }}
+            >
+              {matched && rule ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      <span className="font-medium" style={{ color: token.colorTextSecondary }}>
+                        命中
+                      </span>
+                      <span
+                        className="font-mono font-semibold rounded px-1.5 py-px text-[11px] tabular-nums"
+                        style={{
+                          color: token.colorPrimary,
+                          backgroundColor: `${token.colorPrimary}14`,
+                        }}
+                      >
+                        #{simResult.index}
+                      </span>
+                    </span>
+                    <span
+                      className="font-semibold truncate max-w-[260px]"
+                      style={{ color: token.colorText }}
+                      title={`${getRuleName(rule)} (${rule.processes.length > 0 ? rule.processes.join(', ') : '不限进程'} · ${rule.dests.join(', ')})`}
+                    >
+                      {getRuleName(rule)}
+                    </span>
+                    {simResult.subRule && (
+                      <>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
+                        <code
+                          className="font-mono text-[11px] rounded px-1.5 py-0.5 break-all max-w-full leading-snug select-text"
+                          style={{
+                            color: token.colorTextSecondary,
+                            backgroundColor: token.colorFillTertiary,
+                          }}
+                        >
+                          {simResult.subRule}
+                        </code>
+                      </>
+                    )}
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold shrink-0"
+                      style={{
+                        color: verdictAccent,
+                        borderColor: `${verdictAccent}55`,
+                        backgroundColor: `${verdictAccent}14`,
+                      }}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: verdictAccent }}
+                      />
+                      {verdictLabel}
+                    </span>
+                    {simResult.overridden && (
+                      <Tag color="orange" style={{ margin: 0, lineHeight: '18px' }}>
+                        覆写
+                      </Tag>
+                    )}
+                  </div>
+                  {simResult.resolutionPath && (
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span
+                        className="shrink-0 text-[11px]"
+                        style={{ color: token.colorTextTertiary }}
+                      >
+                        解析路径
+                      </span>
+                      <span
+                        className="font-mono text-[11px] break-all leading-relaxed select-text"
+                        style={{ color: token.colorTextSecondary }}
+                      >
+                        {simResult.resolutionPath}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : simResult ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span style={{ color: token.colorTextSecondary }}>未命中任何启用规则</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold shrink-0"
+                    style={{
+                      color: token.colorSuccess,
+                      borderColor: `${token.colorSuccess}55`,
+                      backgroundColor: `${token.colorSuccess}14`,
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: token.colorSuccess }}
+                    />
+                    DIRECT · 直连
+                  </span>
+                  <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
+                    兜底直连
+                  </span>
+                </div>
+              ) : (
+                <span style={{ color: token.colorTextTertiary }}>正在匹配…</span>
+              )}
             </div>
           </div>
         );

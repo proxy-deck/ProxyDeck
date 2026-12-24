@@ -421,29 +421,23 @@ func (e *Engine) resolveDecision(
 	}
 
 	// Preserve DIRECT / REJECT semantics in both follow and override modes.
-	upper := strings.ToUpper(strings.TrimSpace(subTarget))
-	if upper == "DIRECT" {
-		return MatchDecision{
-			Matched:        true,
-			Index:          idx1,
-			Rule:           r,
-			Target:         "DIRECT",
-			TargetLabel:    formatLabel("DIRECT"),
-			SubRule:        rawSubRule,
-			SubTarget:      "DIRECT",
-			ResolutionPath: subMeta.Name + " · DIRECT",
+	// A matched target can be a Clash proxy-group that itself resolves to DIRECT/REJECT
+	// (e.g. "全球直连" defaults to DIRECT, "全球拦截" defaults to REJECT); resolve the
+	// group chain so those keep their built-in semantics instead of being overridden.
+	if special, via, ok := resolveSubSpecialTarget(subMeta, subTarget); ok {
+		path := subMeta.Name + " · " + special
+		if len(via) > 0 {
+			path = subMeta.Name + " · " + strings.Join(via, " → ") + " → " + special
 		}
-	}
-	if upper == "REJECT" || upper == "REJECT-DROP" {
 		return MatchDecision{
 			Matched:        true,
 			Index:          idx1,
 			Rule:           r,
-			Target:         "REJECT",
-			TargetLabel:    formatLabel("REJECT"),
+			Target:         special,
+			TargetLabel:    formatLabel(special),
 			SubRule:        rawSubRule,
 			SubTarget:      subTarget,
-			ResolutionPath: subMeta.Name + " · REJECT",
+			ResolutionPath: path,
 		}
 	}
 
@@ -475,6 +469,91 @@ func (e *Engine) resolveDecision(
 		SubRule:        rawSubRule,
 		SubTarget:      subTarget,
 		ResolutionPath: path,
+	}
+}
+
+const maxSubGroupResolveDepth = 16
+
+func builtinSpecialTarget(name string) string {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "DIRECT":
+		return "DIRECT"
+	case "REJECT", "REJECT-DROP":
+		return "REJECT"
+	}
+	return ""
+}
+
+func findSubProxyGroup(sub model.Subscription, name string) (model.SubscriptionProxyGroup, bool) {
+	for _, g := range sub.ProxyGroups {
+		if g.Name == name {
+			return g, true
+		}
+	}
+	return model.SubscriptionProxyGroup{}, false
+}
+
+// resolveSubSpecialTarget reports whether target, as evaluated by subscription sub,
+// deterministically resolves to the built-in DIRECT or REJECT policy.
+// It mirrors the registry's dialer semantics: select groups default to their first
+// member (or the explicit selection), fallback groups use their first member, and
+// dynamic groups (url-test / load-balance) only resolve statically when every member
+// resolves to the same built-in policy. Nested group references are followed.
+func resolveSubSpecialTarget(sub model.Subscription, target string) (special string, via []string, ok bool) {
+	return resolveSubSpecialTargetRec(sub, strings.TrimSpace(target), map[string]bool{}, nil)
+}
+
+func resolveSubSpecialTargetRec(
+	sub model.Subscription,
+	target string,
+	seen map[string]bool,
+	trail []string,
+) (string, []string, bool) {
+	if s := builtinSpecialTarget(target); s != "" {
+		return s, trail, true
+	}
+	if target == "" || seen[target] || len(trail) >= maxSubGroupResolveDepth {
+		return "", nil, false
+	}
+	g, found := findSubProxyGroup(sub, target)
+	if !found || len(g.Proxies) == 0 {
+		return "", nil, false
+	}
+	seen[target] = true
+	defer delete(seen, target)
+	trail = append(trail, g.Name)
+
+	switch strings.ToLower(strings.TrimSpace(g.Type)) {
+	case "select":
+		member := strings.TrimSpace(g.Selected)
+		if member == "" {
+			member = g.Proxies[0]
+		}
+		return resolveSubSpecialTargetRec(sub, member, seen, trail)
+	case "fallback":
+		// FallbackDialer returns on the first successful member, so only the first
+		// member can deterministically decide the built-in result.
+		return resolveSubSpecialTargetRec(sub, g.Proxies[0], seen, trail)
+	case "url-test", "load-balance":
+		all := ""
+		for _, member := range g.Proxies {
+			s, _, memberOK := resolveSubSpecialTargetRec(sub, member, seen, trail)
+			if !memberOK {
+				return "", nil, false
+			}
+			if all == "" {
+				all = s
+			} else if all != s {
+				return "", nil, false
+			}
+		}
+		if all != "" {
+			return all, trail, true
+		}
+		return "", nil, false
+	default:
+		// Unknown dynamic group types (relay/chain, etc.) are not statically resolvable.
+		return "", nil, false
 	}
 }
 

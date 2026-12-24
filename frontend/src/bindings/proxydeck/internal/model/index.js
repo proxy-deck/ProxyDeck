@@ -25,6 +25,12 @@ import * as $models from "./models.js";
  */
 
 /**
+ * ConnectionLogDestination summarizes repeated events to one destination address
+ * within an aggregated connection log group.
+ * @typedef {$models.ConnectionLogDestination} ConnectionLogDestination
+ */
+
+/**
  * ConnectionLogPage is the paginated/filtered result returned by connection log queries.
  * @typedef {$models.ConnectionLogPage} ConnectionLogPage
  */

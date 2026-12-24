@@ -152,7 +152,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="font-medium flex items-center gap-2">
                 <span>特权后台守护服务（Helper）</span>
                 {runtimeInfo.helperRunning ? (
-                  <Tag color="green" style={{ margin: 0 }}>运行中（免密模式）</Tag>
+                  runtimeInfo.helperOutdated ? (
+                    <Tag color="orange" style={{ margin: 0 }}>版本过旧，需更新</Tag>
+                  ) : (
+                    <Tag color="green" style={{ margin: 0 }}>运行中（免密模式）</Tag>
+                  )
                 ) : runtimeInfo.helperInstalled ? (
                   <Tag color="orange" style={{ margin: 0 }}>已安装未运行</Tag>
                 ) : (
@@ -160,7 +164,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </div>
               <div className="opacity-60 mt-0.5">
-                主程序以普通权限运行；安装一次守护服务后，系统开机自启与开关 TUN 均不再需要输入密码
+                {runtimeInfo.helperRunning && runtimeInfo.helperOutdated
+                  ? '当前运行的后台服务版本与程序不一致，请点击右侧「重新安装 / 更新」应用最新修复（会短暂重启 TUN）'
+                  : '主程序以普通权限运行；安装一次守护服务后，系统开机自启与开关 TUN 均不再需要输入密码'}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">

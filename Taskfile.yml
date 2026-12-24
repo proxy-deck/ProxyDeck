@@ -5,7 +5,7 @@ vars:
   BIN_DIR: "bin"
   BUILD_TAGS: "with_gvisor"
   GOPROXY: "https://goproxy.cn,direct"
-  FRONTEND_DEVSERVER_URL: '{{.FRONTEND_DEVSERVER_URL | default "http://localhost:9245"}}'
+  FRONTEND_DEVSERVER_URL: '{{.FRONTEND_DEVSERVER_URL | default "http://127.0.0.1:9245"}}'
 
 tasks:
   build:
@@ -14,17 +14,17 @@ tasks:
       - common:generate:bindings
       - common:build:frontend
     cmds:
-      - mkdir -p "{{.BIN_DIR}}"
-      - go build -tags "{{.BUILD_TAGS}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
-      - go build -tags "{{.BUILD_TAGS}}" -o "{{.BIN_DIR}}/proxydeck-helper" ./cmd/proxydeck-helper
+      - '{{if eq OS "windows"}}cmd /c if not exist "{{.BIN_DIR}}" mkdir "{{.BIN_DIR}}"{{else}}mkdir -p "{{.BIN_DIR}}"{{end}}'
+      - go build -tags "{{.BUILD_TAGS}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}{{exeExt}}" .
+      - go build -tags "{{.BUILD_TAGS}}"{{if eq OS "windows"}} -ldflags "-H=windowsgui"{{end}} -o "{{.BIN_DIR}}/proxydeck-helper{{exeExt}}" ./cmd/proxydeck-helper
     env:
       GOPROXY: "{{.GOPROXY}}"
-      CGO_ENABLED: "1"
+      CGO_ENABLED: '{{if eq OS "windows"}}0{{else}}1{{end}}'
 
   run:
     summary: Run ProxyDeck in dev mode
     cmds:
-      - '"./{{.BIN_DIR}}/{{.APP_NAME}}"'
+      - '"./{{.BIN_DIR}}/{{.APP_NAME}}{{exeExt}}"'
     env:
       FRONTEND_DEVSERVER_URL: "{{.FRONTEND_DEVSERVER_URL}}"
 
@@ -33,12 +33,12 @@ tasks:
     deps:
       - common:generate:bindings
     cmds:
-      - mkdir -p "{{.BIN_DIR}}"
-      - go build -tags "{{.BUILD_TAGS}},private_mac_apis" -buildvcs=false -gcflags=all="-l" -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
-      - go build -tags "{{.BUILD_TAGS}}" -buildvcs=false -o "{{.BIN_DIR}}/proxydeck-helper" ./cmd/proxydeck-helper
+      - '{{if eq OS "windows"}}cmd /c if not exist "{{.BIN_DIR}}" mkdir "{{.BIN_DIR}}"{{else}}mkdir -p "{{.BIN_DIR}}"{{end}}'
+      - go build -tags "{{.BUILD_TAGS}}{{if eq OS "darwin"}},private_mac_apis{{end}}" -buildvcs=false -gcflags=all="-l" -o "{{.BIN_DIR}}/{{.APP_NAME}}{{exeExt}}" .
+      - go build -tags "{{.BUILD_TAGS}}" -buildvcs=false{{if eq OS "windows"}} -ldflags "-H=windowsgui"{{end}} -o "{{.BIN_DIR}}/proxydeck-helper{{exeExt}}" ./cmd/proxydeck-helper
     env:
       GOPROXY: "{{.GOPROXY}}"
-      CGO_ENABLED: "1"
+      CGO_ENABLED: '{{if eq OS "windows"}}0{{else}}1{{end}}'
 
   common:generate:bindings:
     summary: Generate Wails v3 bindings for frontend

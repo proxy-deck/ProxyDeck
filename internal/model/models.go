@@ -1,6 +1,9 @@
 package model
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // ProxyExtra holds extended protocol-specific options (Clash YAML / URI params).
 type ProxyExtra struct {
@@ -203,6 +206,100 @@ type ConnectionLog struct {
 	Reason         string `json:"reason"`
 	SubRule        string `json:"subRule,omitempty"`
 	ResolutionPath string `json:"resolutionPath,omitempty"`
+	// Count and FirstTime describe repeated events folded into this row when
+	// queried with aggregation (same process + matched rule).
+	Count        int                         `json:"count,omitempty"`
+	FirstTime    string                      `json:"firstTime,omitempty"`
+	Destinations []ConnectionLogDestination  `json:"destinations,omitempty"`
+}
+
+// ConnectionLogDestination summarizes repeated events to one destination address
+// within an aggregated connection log group.
+type ConnectionLogDestination struct {
+	Domain    string `json:"domain"`
+	Port      int    `json:"port"`
+	Protocol  string `json:"protocol"`
+	IP        string `json:"ip,omitempty"`
+	Action    string `json:"action,omitempty"`
+	Time      string `json:"time,omitempty"`
+	FirstTime string `json:"firstTime,omitempty"`
+	Count     int    `json:"count"`
+}
+
+// ConnectionLogGroupKey is the aggregation bucket for connection logs:
+// the same process matched by the same rule (with the same action).
+type ConnectionLogGroupKey struct {
+	Process    string
+	Action     string
+	ReasonType string
+	Reason     string
+}
+
+// ConnectionLogDestinationKey identifies one destination address inside a group.
+type ConnectionLogDestinationKey struct {
+	Domain   string
+	Port     int
+	Protocol string
+}
+
+// AggregateConnectionLogs folds logs sharing a process, action, and matched rule
+// into a single group row. Input must be ordered newest first; each group keeps the
+// newest entry's fields (time, pid, domain, ...) while Count/FirstTime summarize the
+// folded events and Destinations lists per-destination counts.
+func AggregateConnectionLogs(logs []ConnectionLog) []ConnectionLog {
+	out := make([]ConnectionLog, 0, len(logs))
+	groupIndex := make(map[ConnectionLogGroupKey]int, len(logs))
+	destIndex := make(map[ConnectionLogGroupKey]map[ConnectionLogDestinationKey]int, len(logs))
+	newDest := func(entry ConnectionLog) ConnectionLogDestination {
+		return ConnectionLogDestination{
+			Domain:    entry.Domain,
+			Port:      entry.Port,
+			Protocol:  entry.Protocol,
+			IP:        entry.IP,
+			Action:    entry.Action,
+			Time:      entry.Time,
+			FirstTime: entry.Time,
+			Count:     1,
+		}
+	}
+	for _, entry := range logs {
+		key := ConnectionLogGroupKey{Process: entry.Process, Action: entry.Action, ReasonType: entry.ReasonType, Reason: entry.Reason}
+		idx, ok := groupIndex[key]
+		if !ok {
+			entry.Count = 1
+			entry.FirstTime = entry.Time
+			dest := newDest(entry)
+			entry.Destinations = []ConnectionLogDestination{dest}
+			groupIndex[key] = len(out)
+			destIndex[key] = map[ConnectionLogDestinationKey]int{
+				{Domain: entry.Domain, Port: entry.Port, Protocol: entry.Protocol}: 0,
+			}
+			out = append(out, entry)
+			continue
+		}
+		row := &out[idx]
+		row.Count++
+		row.FirstTime = entry.Time
+		dests := destIndex[key]
+		dk := ConnectionLogDestinationKey{Domain: entry.Domain, Port: entry.Port, Protocol: entry.Protocol}
+		if di, exists := dests[dk]; exists {
+			row.Destinations[di].Count++
+			row.Destinations[di].FirstTime = entry.Time
+		} else {
+			dests[dk] = len(row.Destinations)
+			row.Destinations = append(row.Destinations, newDest(entry))
+		}
+	}
+	for i := range out {
+		dests := out[i].Destinations
+		sort.SliceStable(dests, func(a, b int) bool {
+			if dests[a].Count != dests[b].Count {
+				return dests[a].Count > dests[b].Count
+			}
+			return dests[a].Time > dests[b].Time
+		})
+	}
+	return out
 }
 
 // ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
@@ -216,7 +313,8 @@ type ConnectionLogQuery struct {
 // ConnectionLogPage is the paginated/filtered result returned by connection log queries.
 type ConnectionLogPage struct {
 	Items        []ConnectionLog `json:"items"`
-	Total        int             `json:"total"`
+	Total        int             `json:"total"`      // matched raw log rows
+	GroupTotal   int             `json:"groupTotal"` // matched aggregated groups
 	AllTotal     int             `json:"allTotal"`
 	BlockedCount int             `json:"blockedCount"`
 }
@@ -314,6 +412,7 @@ type RuntimeInfo struct {
 	IsElevated      bool   `json:"isElevated"`
 	HelperInstalled bool   `json:"helperInstalled"`
 	HelperRunning   bool   `json:"helperRunning"`
+	HelperOutdated  bool   `json:"helperOutdated,omitempty"`
 	TunRunning      bool   `json:"tunRunning"`
 	TunError        string `json:"tunError,omitempty"`
 	Version         string `json:"version"`

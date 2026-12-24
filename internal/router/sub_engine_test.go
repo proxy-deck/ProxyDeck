@@ -35,12 +35,62 @@ func TestTwoStageSubscriptionPolicyRouting(t *testing.T) {
 				Type:    "url-test",
 				Proxies: []string{"US-01"},
 			},
+			{
+				// Mirrors real airport configs: select group defaulting to its first member DIRECT.
+				Name:    "🎯 全球直连",
+				Type:    "select",
+				Proxies: []string{"DIRECT", "JP-01"},
+			},
+			{
+				Name:    "🛑 全球拦截",
+				Type:    "select",
+				Proxies: []string{"REJECT", "JP-01"},
+			},
+			{
+				Name:     "直连转接",
+				Type:     "select",
+				Selected: "🎯 全球直连",
+				Proxies:  []string{"🎯 全球直连", "JP-01"},
+			},
+			{
+				Name:    "自动直连组",
+				Type:    "url-test",
+				Proxies: []string{"DIRECT"},
+			},
+			{
+				Name:    "混合自动组",
+				Type:    "url-test",
+				Proxies: []string{"DIRECT", "JP-01"},
+			},
+			{
+				Name:    "故障直连",
+				Type:    "fallback",
+				Proxies: []string{"DIRECT", "JP-01"},
+			},
+			{
+				Name:    "故障混合",
+				Type:    "fallback",
+				Proxies: []string{"JP-01", "DIRECT"},
+			},
+			{
+				Name:    "节点直连",
+				Type:    "select",
+				Proxies: []string{"JP-01", "DIRECT"},
+			},
 		},
 		Rules: []string{
 			"DOMAIN-SUFFIX,baidu.com,DIRECT",
 			"DOMAIN-KEYWORD,doubleclick,REJECT",
 			"DOMAIN-SUFFIX,github.com,组A",
 			"AND,((DOMAIN-SUFFIX,openai.com),(DST-PORT,443)),组B",
+			"DOMAIN-SUFFIX,qq.com,🎯 全球直连",
+			"DOMAIN-SUFFIX,ads.example,🛑 全球拦截",
+			"DOMAIN-SUFFIX,nested.example,直连转接",
+			"DOMAIN-SUFFIX,all-dir.example,自动直连组",
+			"DOMAIN-SUFFIX,mix-auto.example,混合自动组",
+			"DOMAIN-SUFFIX,fallback-dir.example,故障直连",
+			"DOMAIN-SUFFIX,fallback-mix.example,故障混合",
+			"DOMAIN-SUFFIX,node-first.example,节点直连",
 			"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
 			"MATCH,组A",
 		},
@@ -154,5 +204,52 @@ func TestTwoStageSubscriptionPolicyRouting(t *testing.T) {
 	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "github.com", DstPort: 443, Network: "tcp"})
 	if dec.Target != "n-ov" || !dec.Overridden || dec.SubTarget != "组A" {
 		t.Fatalf("expected override to n-ov, got %+v", dec)
+	}
+
+	// 9. Override mode -> proxy-group that defaults to DIRECT stays DIRECT (not overridden).
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "www.qq.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.Overridden || dec.SubTarget != "🎯 全球直连" {
+		t.Fatalf("expected group defaulting to DIRECT preserved, got %+v", dec)
+	}
+	if dec.ResolutionPath != "订阅A · 🎯 全球直连 → DIRECT" {
+		t.Fatalf("unexpected DIRECT resolution path: %q", dec.ResolutionPath)
+	}
+
+	// 10. Override mode -> nested group resolving to DIRECT stays DIRECT.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "nested.example", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.Overridden {
+		t.Fatalf("expected nested DIRECT group preserved, got %+v", dec)
+	}
+
+	// 11. Override mode -> proxy-group defaulting to REJECT stays REJECT.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "ads.example", DstPort: 443, Network: "tcp"})
+	if dec.Target != "REJECT" || dec.Overridden || dec.SubTarget != "🛑 全球拦截" {
+		t.Fatalf("expected group defaulting to REJECT preserved, got %+v", dec)
+	}
+
+	// 12. Dynamic group where every member resolves to DIRECT stays DIRECT.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "all-dir.example", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.Overridden {
+		t.Fatalf("expected all-DIRECT url-test preserved, got %+v", dec)
+	}
+
+	// 13. Fallback group whose first member is DIRECT stays DIRECT.
+	dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: "fallback-dir.example", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.Overridden {
+		t.Fatalf("expected fallback-first-DIRECT preserved, got %+v", dec)
+	}
+
+	// 14. Ambiguous dynamic groups are still overridden.
+	for _, dom := range []string{"mix-auto.example", "fallback-mix.example", "node-first.example"} {
+		dec = eng.MatchFull(MatchMeta{Process: "msedge.exe", Domain: dom, DstPort: 443, Network: "tcp"})
+		if dec.Target != "n-ov" || !dec.Overridden {
+			t.Fatalf("expected %s overridden to n-ov, got %+v", dom, dec)
+		}
+	}
+
+	// 15. Follow mode also resolves a DIRECT-defaulting group to DIRECT.
+	dec = eng.MatchFull(MatchMeta{Process: "chrome.exe", Domain: "www.qq.com", DstPort: 443, Network: "tcp"})
+	if dec.Target != "DIRECT" || dec.Overridden {
+		t.Fatalf("expected DIRECT-defaulting group resolved to DIRECT in follow mode, got %+v", dec)
 	}
 }
