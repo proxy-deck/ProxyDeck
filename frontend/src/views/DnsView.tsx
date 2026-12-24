@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, theme } from 'antd';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
-import { Database, Edit3, Plus, Radio, Search, Settings, Trash2 } from 'lucide-react';
+import { Database, Edit3, Plus, Radio, Search, Trash2 } from 'lucide-react';
 import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, StaticDNSRule } from '../types';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
@@ -22,7 +22,6 @@ interface DnsViewProps {
   staticDns: StaticDNSRule[];
   excludedDomains: string[];
   onSetMode: (mode: 'fake-ip' | 'local-doh') => Promise<void>;
-  onOpenSettings: () => void;
   onClearLogs: () => Promise<void>;
   onEditCache: (domain: string, ip: string, ttl: number) => Promise<void>;
   onDeleteCache: (domain: string) => Promise<void>;
@@ -44,7 +43,6 @@ export const DnsView: React.FC<DnsViewProps> = ({
   staticDns,
   excludedDomains,
   onSetMode,
-  onOpenSettings,
   onClearLogs,
   onEditCache,
   onDeleteCache,
@@ -222,15 +220,25 @@ export const DnsView: React.FC<DnsViewProps> = ({
       {
         id: 'process',
         header: '请求进程 / PID',
-        size: 150,
-        minSize: 96,
+        size: 196,
+        minSize: 120,
         enableSorting: true,
         cell: ({ row }) => {
           const log = row.original;
           return (
-            <div className="min-w-0 w-full">
-              <div className="font-mono text-xs font-medium truncate" title={log.process}>{log.process}</div>
-              <div className="text-[11px] opacity-60 tabular-nums whitespace-nowrap">PID {log.pid}</div>
+            <div className="flex items-center gap-1.5 min-w-0 w-full">
+              <span
+                className="font-mono text-xs font-medium truncate min-w-0"
+                title={log.process}
+              >
+                {log.process}
+              </span>
+              <Tag
+                className="font-mono tabular-nums shrink-0"
+                style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5, height: 18 }}
+              >
+                {log.pid}
+              </Tag>
             </div>
           );
         },
@@ -463,18 +471,13 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-            DNS 拦截与解析引擎
-          </h1>
-          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-            在 TUN 拦截层接管系统 DNS 查询，切换工作模式或查看请求日志与缓存
-          </p>
-        </div>
-        <Button icon={<Settings className="w-3.5 h-3.5" />} onClick={onOpenSettings}>
-          模式详细配置
-        </Button>
+      <div className="shrink-0">
+        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+          DNS 拦截与解析引擎
+        </h1>
+        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+          在 TUN 拦截层接管系统 DNS 查询，切换工作模式或查看请求日志与缓存
+        </p>
       </div>
 
       {/* Mode Cards */}
@@ -587,57 +590,57 @@ export const DnsView: React.FC<DnsViewProps> = ({
             })}
           </div>
 
-          {subTab === 'logs' && (
-            <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
-              <Input
-                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-                value={logSearch}
-                onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="搜索进程、域名或 IP..."
-                allowClear
-                className="w-48"
-              />
-              <Select
-                value={logModeFilter}
-                onChange={setLogModeFilter}
-                className="w-32"
-                options={[
-                  { value: 'ALL', label: '全部方式' },
-                  { value: 'FAKE-IP', label: 'Fake-IP' },
-                  { value: 'DOH', label: 'DoH / 缓存' },
-                  { value: 'STATIC', label: '固定解析' },
-                  { value: 'EXCLUDED', label: '排除直连' },
-                ]}
-              />
-              <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsLogAllTotal === 0} onClick={onClearLogs}>
-                清空日志
-              </Button>
-            </div>
-          )}
+          <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
+            {subTab === 'logs' && (
+              <>
+                <Input
+                  prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder="搜索进程、域名或 IP..."
+                  allowClear
+                  className="w-48"
+                />
+                <Select
+                  value={logModeFilter}
+                  onChange={setLogModeFilter}
+                  className="w-32"
+                  options={[
+                    { value: 'ALL', label: '全部方式' },
+                    { value: 'FAKE-IP', label: 'Fake-IP' },
+                    { value: 'DOH', label: 'DoH / 缓存' },
+                    { value: 'STATIC', label: '固定解析' },
+                    { value: 'EXCLUDED', label: '排除直连' },
+                  ]}
+                />
+                <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsLogAllTotal === 0} onClick={onClearLogs}>
+                  清空日志
+                </Button>
+              </>
+            )}
 
-          {subTab === 'cache' && (
-            <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
-              <Input
-                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-                value={cacheSearch}
-                onChange={(e) => setCacheSearch(e.target.value)}
-                placeholder="搜索域名或 IP..."
-                allowClear
-                className="w-44"
-              />
-              <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsCache.length === 0} onClick={onClearCache}>
-                清空缓存
-              </Button>
-            </div>
-          )}
+            {subTab === 'cache' && (
+              <>
+                <Input
+                  prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+                  value={cacheSearch}
+                  onChange={(e) => setCacheSearch(e.target.value)}
+                  placeholder="搜索域名或 IP..."
+                  allowClear
+                  className="w-44"
+                />
+                <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsCache.length === 0} onClick={onClearCache}>
+                  清空缓存
+                </Button>
+              </>
+            )}
 
-          {subTab === 'static' && (
-            <div className="py-2 shrink-0">
+            {subTab === 'static' && (
               <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setStaticOpen(true)}>
                 新增固定解析
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Sub-Tab 0: DNS Request Logs */}
@@ -648,7 +651,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
               data={sortedLogs}
               columns={logColumns}
               getRowKey={(l) => l.id}
-              estimateRowHeight={() => 50}
+              estimateRowHeight={() => 40}
               sorting={logSorting}
               onSortChange={handleLogSortChange}
               flexColumnId="detail"

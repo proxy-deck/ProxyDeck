@@ -6,7 +6,6 @@ import { TitleBar } from './components/TitleBar';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RulesView } from './views/RulesView';
 import { ConnectionsView } from './views/ConnectionsView';
-import { LogsView } from './views/LogsView';
 import { DnsView } from './views/DnsView';
 import { SettingsView } from './views/SettingsView';
 import type {
@@ -217,10 +216,10 @@ const ProxyDeckShell: React.FC<{
   // Keep connection/DNS logs (queried from SQLite) and DNS cache live while their pages are visible.
   useEffect(() => {
     if (!isWailsRuntime()) return;
-    if (activeNav !== 'logs' && activeNav !== 'dns') return;
+    if (activeNav !== 'connections' && activeNav !== 'dns') return;
     let cancelled = false;
     const refresh = () => {
-      if (activeNav === 'logs') {
+      if (activeNav === 'connections') {
         api.conn
           .queryLogs(connLogQuery)
           .then((page) => {
@@ -658,23 +657,18 @@ const ProxyDeckShell: React.FC<{
             }}
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
-          />
-        )}
-
-        {activeNav === 'logs' && (
-          <LogsView
             logs={connLogs}
-            totalCount={connLogMeta.total}
-            allTotalCount={connLogMeta.allTotal}
+            totalLogCount={connLogMeta.total}
+            allTotalLogCount={connLogMeta.allTotal}
             blockedCount={connLogMeta.blockedCount}
-            onQueryChange={setConnLogQuery}
+            onLogQueryChange={setConnLogQuery}
             onClearLogs={async () => {
               if (isWailsRuntime()) await api.conn.clearLogs();
               setConnLogs([]);
               setConnLogMeta({ total: 0, allTotal: 0, blockedCount: 0 });
               message.info('已清空连接日志');
             }}
-            onQuickAddRule={(log, mode) => {
+            onQuickAddLogRule={(log, mode) => {
               setPresetRuleDraft({
                 name:
                   mode === 'DOMAIN'
@@ -709,7 +703,6 @@ const ProxyDeckShell: React.FC<{
               }
               message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
             }}
-            onOpenSettings={() => setActiveNav('settings')}
             onClearLogs={async () => {
               if (isWailsRuntime()) await api.dns.clearLogs();
               setDnsLogs([]);

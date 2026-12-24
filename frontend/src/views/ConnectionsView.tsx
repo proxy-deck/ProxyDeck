@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Tag, Tooltip, theme } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
@@ -11,8 +11,10 @@ import {
   EyeOff,
   Pause,
   Play,
+  Plus,
   Power,
   Search,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import {
@@ -24,12 +26,15 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { ActiveConnection, TrafficPoint } from '../types';
+import type { ActiveConnection, ConnectionLog, ConnectionLogQuery, TrafficPoint } from '../types';
 import { formatBytes, formatDuration } from '../utils/format';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 
 type ConnectionSortKey = 'process' | 'destination' | 'rule' | 'target' | 'duration' | 'traffic';
+type LogSortKey = 'time' | 'process' | 'destination' | 'action' | 'reason';
+
+const MAX_VISIBLE_LOGS = 100;
 
 const copyTextToClipboard = (text: string) => {
   const textarea = document.createElement('textarea');
@@ -73,11 +78,6 @@ const ProcessCopyButton: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-interface EndedConnectionGhost {
-  conn: ActiveConnection;
-  expiresAt: number;
-}
-
 interface ConnectionsViewProps {
   connections: ActiveConnection[];
   dnsMode: string;
@@ -97,6 +97,13 @@ interface ConnectionsViewProps {
   onQuickAddRule: (conn: ActiveConnection) => void;
   resolveTargetLabel: (id: string) => string;
   resolveTargetColor: (id: string) => string;
+  logs: ConnectionLog[];
+  totalLogCount: number;
+  allTotalLogCount: number;
+  blockedCount: number;
+  onLogQueryChange: (q: ConnectionLogQuery) => void;
+  onClearLogs: () => Promise<void>;
+  onQuickAddLogRule: (log: ConnectionLog, mode: 'PROCESS' | 'DOMAIN') => void;
 }
 
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
@@ -118,110 +125,56 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   onQuickAddRule,
   resolveTargetLabel,
   resolveTargetColor,
+  logs,
+  totalLogCount,
+  allTotalLogCount,
+  blockedCount,
+  onLogQueryChange,
+  onClearLogs,
+  onQuickAddLogRule,
 }) => {
   const { token } = theme.useToken();
+  const [subTab, setSubTab] = useState<'active' | 'logs'>('active');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ActiveConnection | null>(null);
   const [hiddenProcesses, setHiddenProcesses] = useState<Set<string>>(() => new Set());
-  const [newUntil, setNewUntil] = useState<Record<string, number>>({});
-  const [endedGhosts, setEndedGhosts] = useState<EndedConnectionGhost[]>([]);
-  const [now, setNow] = useState(() => Date.now());
-  const prevIdsRef = useRef<Set<string> | null>(null);
-  const prevMapRef = useRef<Map<string, ActiveConnection>>(new Map());
-  const mountedAtRef = useRef(Date.now());
   // Default: shortest duration first, so newly established connections appear at the top.
   const { sort, onSort } = useTableSort<ConnectionSortKey>('duration', 'asc');
 
+  const [logSearch, setLogSearch] = useState('');
+  const [logActionFilter, setLogActionFilter] = useState('ALL');
+  const [hiddenLogProcesses, setHiddenLogProcesses] = useState<Set<string>>(() => new Set());
+  const logSort = useTableSort<LogSortKey>('time', 'desc');
+
+  // Notify parent to query SQLite across all stored logs when filters change.
   useEffect(() => {
-    const nowTs = Date.now();
-    const currentMap = new Map(connections.map((c) => [c.id, c]));
-    const prevIds = prevIdsRef.current;
-    if (prevIds === null) {
-      prevIdsRef.current = new Set(currentMap.keys());
-      prevMapRef.current = currentMap;
-      return;
-    }
-
-    const allowHighlight = nowTs - mountedAtRef.current > 1200;
-    const added = connections.filter((c) => !prevIds.has(c.id));
-    if (allowHighlight && added.length > 0) {
-      setNewUntil((prev) => {
-        const next: Record<string, number> = {};
-        Object.entries(prev).forEach(([id, exp]) => {
-          if (exp > nowTs) next[id] = exp;
-        });
-        added.forEach((c) => {
-          next[c.id] = nowTs + 3000;
-        });
-        return next;
+    const timer = window.setTimeout(() => {
+      onLogQueryChange({
+        search: logSearch.trim(),
+        action: logActionFilter,
+        hiddenProcesses: Array.from(hiddenLogProcesses),
+        limit: MAX_VISIBLE_LOGS,
       });
-      setNow(nowTs);
-    }
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [logSearch, logActionFilter, hiddenLogProcesses, onLogQueryChange]);
 
-    const ended: ActiveConnection[] = [];
-    prevIds.forEach((id) => {
-      if (!currentMap.has(id)) {
-        const ghost = prevMapRef.current.get(id);
-        if (ghost) ended.push(ghost);
-      }
+  const hideLogProcess = (processName: string) => {
+    setHiddenLogProcesses((prev) => {
+      if (prev.has(processName)) return prev;
+      const next = new Set(prev);
+      next.add(processName);
+      return next;
     });
-    if (ended.length > 0) {
-      setEndedGhosts((prev) => {
-        const kept = prev.filter((g) => g.expiresAt > nowTs && !currentMap.has(g.conn.id));
-        const existing = new Set(kept.map((g) => g.conn.id));
-        ended.forEach((conn) => {
-          if (!existing.has(conn.id)) {
-            kept.push({ conn, expiresAt: nowTs + 3000 });
-          }
-        });
-        return kept;
-      });
-      setNow(nowTs);
-    } else {
-      setEndedGhosts((prev) => {
-        const kept = prev.filter((g) => g.expiresAt > nowTs && !currentMap.has(g.conn.id));
-        return kept.length === prev.length ? prev : kept;
-      });
-    }
+  };
 
-    prevIdsRef.current = new Set(currentMap.keys());
-    prevMapRef.current = currentMap;
-  }, [connections]);
-
-  const hasTransient = endedGhosts.length > 0 || Object.keys(newUntil).length > 0;
-  useEffect(() => {
-    if (!hasTransient) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasTransient]);
-
-  useEffect(() => {
-    setEndedGhosts((prev) => {
-      const next = prev.filter((g) => g.expiresAt > now);
-      return next.length === prev.length ? prev : next;
-    });
-    setNewUntil((prev) => {
-      let changed = false;
-      const next: Record<string, number> = {};
-      Object.entries(prev).forEach(([id, exp]) => {
-        if (exp > now) next[id] = exp;
-        else changed = true;
-      });
-      return changed ? next : prev;
-    });
-  }, [now]);
-
-  const liveIds = useMemo(() => new Set(connections.map((c) => c.id)), [connections]);
-  const visibleEnded = useMemo(
-    () => endedGhosts.filter((g) => g.expiresAt > now && !liveIds.has(g.conn.id)),
-    [endedGhosts, now, liveIds]
-  );
-  const endedIds = useMemo(() => new Set(visibleEnded.map((g) => g.conn.id)), [visibleEnded]);
+  const clearHiddenLogProcesses = () => {
+    setHiddenLogProcesses(new Set());
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const source = [...connections, ...visibleEnded.map((g) => g.conn)];
-    return source.filter((c) => {
+    return connections.filter((c) => {
       if (hiddenProcesses.has(c.process)) return false;
       const okQ =
         !q ||
@@ -231,7 +184,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         c.realIp.includes(q);
       return okQ;
     });
-  }, [connections, visibleEnded, search, hiddenProcesses]);
+  }, [connections, search, hiddenProcesses]);
 
   const hideProcess = (processName: string) => {
     setHiddenProcesses((prev) => {
@@ -432,10 +385,6 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         meta: { align: 'right' },
         cell: ({ row }) => {
           const c = row.original;
-          const isEnded = endedIds.has(c.id);
-          if (isEnded) {
-            return <span className="text-[11px] opacity-50">已结束</span>;
-          }
           return (
             <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
               <Tooltip title="断开此连接">
@@ -450,42 +399,212 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dnsMode, endedIds, onCloseConn, onKillProcess, primaryColor, resolveTargetColor, resolveTargetLabel]
+    [dnsMode, onCloseConn, onKillProcess, primaryColor, resolveTargetColor, resolveTargetLabel]
   );
 
   const getConnRowStyle = useCallback(
-    (c: ActiveConnection): React.CSSProperties | undefined => {
-      const isEnded = endedIds.has(c.id);
-      const isNew = !isEnded && (newUntil[c.id] || 0) > now;
-      if (isEnded) return { cursor: 'default', backgroundColor: 'rgba(255,77,79,0.13)', opacity: 0.78 };
-      if (isNew) return { backgroundColor: 'rgba(82,196,26,0.14)' };
-      if (selected?.id === c.id) return { backgroundColor: `${token.colorPrimary}12` };
-      return undefined;
+    (c: ActiveConnection): React.CSSProperties | undefined =>
+      selected?.id === c.id ? { backgroundColor: `${token.colorPrimary}12` } : undefined,
+    [selected?.id, token.colorPrimary]
+  );
+
+  const sortedLogs = useMemo(
+    () =>
+      sortRows<ConnectionLog, LogSortKey>(
+        logs,
+        logSort.sort,
+        (l, key) => {
+          switch (key) {
+            case 'time':
+              return l.time;
+            case 'process':
+              return `${l.process}:${String(l.pid).padStart(8, '0')}`;
+            case 'destination':
+              return `${l.domain}:${String(l.port).padStart(5, '0')}`;
+            case 'action':
+              return l.action;
+            case 'reason':
+              return l.reason;
+          }
+        },
+        (a, b) => enNumericCollator.compare(b.id, a.id)
+      ),
+    [logs, logSort.sort]
+  );
+
+  const visibleLogs = useMemo(() => sortedLogs.slice(0, MAX_VISIBLE_LOGS), [sortedLogs]);
+
+  const logTableSorting = useMemo<SortingState>(
+    () => [{ id: logSort.sort.key, desc: logSort.sort.dir === 'desc' }],
+    [logSort.sort.key, logSort.sort.dir]
+  );
+
+  const handleLogSortChange = useCallback(
+    (columnId: string) => {
+      logSort.onSort(columnId as LogSortKey);
     },
-    [endedIds, newUntil, now, selected?.id, token.colorPrimary]
+    [logSort]
+  );
+
+  const logColumns = useMemo<ColumnDef<ConnectionLog, unknown>[]>(
+    () => [
+      {
+        id: 'time',
+        header: '时间',
+        size: 96,
+        minSize: 72,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{row.original.time}</span>
+        ),
+      },
+      {
+        id: 'process',
+        header: '进程 / PID',
+        size: 170,
+        minSize: 100,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <div className="min-w-0 w-full">
+              <div className="flex items-center gap-1.5 min-w-0 font-mono text-xs font-medium">
+                <span className="min-w-0 flex-1 truncate" title={log.process}>
+                  {log.process}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => hideLogProcess(log.process)}
+                  title={`隐藏进程「${log.process}」`}
+                  aria-label={`隐藏进程 ${log.process}`}
+                  className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
+                  style={{ color: 'inherit', background: 'none', border: 0 }}
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="text-[11px] opacity-60 tabular-nums">PID {log.pid}</span>
+                <Tag
+                  color={log.protocol === 'TCP' ? 'blue' : 'purple'}
+                  style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
+                >
+                  {log.protocol}
+                </Tag>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'destination',
+        header: '目标地址',
+        size: 220,
+        minSize: 120,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <div className="min-w-0 w-full">
+              <div className="font-mono text-xs truncate" title={`${log.domain}:${log.port}`}>
+                {log.domain}:{log.port}
+              </div>
+              <div className="text-[11px] font-mono opacity-60 truncate" title={log.ip}>{log.ip}</div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'action',
+        header: '动作',
+        size: 118,
+        minSize: 84,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const log = row.original;
+          if (log.action === 'REJECT') {
+            return <Tag color="red" style={{ margin: 0 }}>REJECT · 阻断</Tag>;
+          }
+          if (log.action === 'DIRECT') {
+            return <Tag color="green" style={{ margin: 0 }}>DIRECT · 直连</Tag>;
+          }
+          return <Tag color="blue" style={{ margin: 0 }}>PROXY · 代理</Tag>;
+        },
+      },
+      {
+        id: 'reason',
+        header: '原因 / 命中规则',
+        size: 200,
+        minSize: 120,
+        enableSorting: true,
+        cell: ({ row }) => {
+          const log = row.original;
+          const isRejected = log.action === 'REJECT';
+          return (
+            <div className="flex items-center gap-1.5 text-xs min-w-0 w-full">
+              {log.reasonType === 'FALLBACK' && (
+                <Tag color="orange" style={{ margin: 0, flexShrink: 0 }}>
+                  Fallback
+                </Tag>
+              )}
+              <span
+                className={`truncate ${isRejected ? 'text-[#cf1322]' : ''}`}
+                style={!isRejected ? { color: token.colorTextSecondary } : undefined}
+                title={log.reason}
+              >
+                {log.reason}
+              </span>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'quickAdd',
+        header: '一键加规则',
+        size: 156,
+        minSize: 140,
+        enableSorting: false,
+        enableResizing: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => {
+          const log = row.original;
+          const isRejected = log.action === 'REJECT';
+          return (
+            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Button
+                size="small"
+                type={isRejected ? 'primary' : 'default'}
+                icon={<Plus className="w-3 h-3" />}
+                onClick={() => onQuickAddLogRule(log, 'PROCESS')}
+              >
+                按进程
+              </Button>
+              <Button size="small" onClick={() => onQuickAddLogRule(log, 'DOMAIN')}>
+                按域名
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [onQuickAddLogRule, token.colorTextSecondary]
+  );
+
+  const getLogRowStyle = useCallback(
+    (log: ConnectionLog): React.CSSProperties | undefined =>
+      log.action === 'REJECT' ? { backgroundColor: 'rgba(255,77,79,0.06)' } : undefined,
+    []
   );
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-            活跃连接监控
-          </h1>
-          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-            实时观测 TUN + gVisor 拦截的进程连接、域名还原状态、连接时长与上下行流量
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button icon={livePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />} onClick={onTogglePause}>
-            {livePaused ? '恢复刷新' : '暂停刷新'}
-          </Button>
-          <Popconfirm title="确认断开全部活跃连接？" onConfirm={onCloseAll} disabled={connections.length === 0}>
-            <Button danger icon={<XCircle className="w-3.5 h-3.5" />} disabled={connections.length === 0}>
-              断开全部
-            </Button>
-          </Popconfirm>
-        </div>
+      <div className="shrink-0">
+        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+          连接监控与日志
+        </h1>
+        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+          实时观测 TUN + gVisor 拦截的活跃连接、流量吞吐趋势，并追踪历史放行与阻断（REJECT）记录
+        </p>
       </div>
 
       {/* KPI Cards + AreaChart */}
@@ -601,63 +720,165 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         </Card>
       </div>
 
-      {/* Table */}
-      <Card
-        className="flex-1 min-h-0 flex flex-col"
-        title={`实时连接明细 (${filtered.length})`}
-        extra={
-          <div className="flex items-center gap-2 flex-nowrap shrink-0">
-            {hiddenProcesses.size > 0 && (
-              <Button
-                type="link"
-                size="small"
-                onClick={clearHiddenProcesses}
-                style={{ paddingInline: 2 }}
-                title={`取消隐藏 ${hiddenProcesses.size} 个进程`}
-              >
-                取消隐藏 ({hiddenProcesses.size})
+      {/* Tabs Container: Active Connections & Connection Logs */}
+      <div
+        className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
+        style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
+      >
+        <div
+          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
+          style={{ borderColor: token.colorBorderSecondary }}
+        >
+          <div className="flex items-center gap-6 shrink-0">
+            {(
+              [
+                { key: 'active', label: `活跃连接 (${filtered.length})` },
+                {
+                  key: 'logs',
+                  label:
+                    totalLogCount > MAX_VISIBLE_LOGS
+                      ? `连接日志 (显示 ${visibleLogs.length} / ${totalLogCount})`
+                      : `连接日志 (${allTotalLogCount})`,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = subTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setSubTab(tab.key)}
+                  style={{
+                    color: active ? token.colorPrimary : token.colorTextSecondary,
+                    borderBottomColor: active ? token.colorPrimary : 'transparent',
+                  }}
+                  className={`py-3 text-[14px] border-b-2 transition-colors whitespace-nowrap cursor-pointer focus:outline-none ${
+                    active ? 'font-medium' : 'hover:opacity-80'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {subTab === 'active' && (
+            <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
+              {hiddenProcesses.size > 0 && (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={clearHiddenProcesses}
+                  style={{ paddingInline: 2 }}
+                  title={`取消隐藏 ${hiddenProcesses.size} 个进程`}
+                >
+                  取消隐藏 ({hiddenProcesses.size})
+                </Button>
+              )}
+              <Input
+                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="搜索进程、域名、Fake-IP..."
+                allowClear
+                style={{ width: 220 }}
+              />
+              <Button icon={livePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />} onClick={onTogglePause}>
+                {livePaused ? '恢复刷新' : '暂停刷新'}
               </Button>
-            )}
-            <Input
-              prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索进程、域名、Fake-IP..."
-              allowClear
-              style={{ width: 220 }}
+              <Popconfirm title="确认断开全部活跃连接？" onConfirm={onCloseAll} disabled={connections.length === 0}>
+                <Button danger icon={<XCircle className="w-3.5 h-3.5" />} disabled={connections.length === 0}>
+                  断开全部
+                </Button>
+              </Popconfirm>
+            </div>
+          )}
+
+          {subTab === 'logs' && (
+            <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
+              {blockedCount > 0 && (
+                <Tag color="red" style={{ margin: 0 }}>
+                  阻断 {blockedCount} 条
+                </Tag>
+              )}
+              {hiddenLogProcesses.size > 0 && (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={clearHiddenLogProcesses}
+                  style={{ paddingInline: 2 }}
+                  title={`取消隐藏 ${hiddenLogProcesses.size} 个进程`}
+                >
+                  取消隐藏 ({hiddenLogProcesses.size})
+                </Button>
+              )}
+              <Input
+                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder="搜索进程、域名或阻断原因..."
+                allowClear
+                style={{ width: 210 }}
+              />
+              <Select
+                value={logActionFilter}
+                onChange={setLogActionFilter}
+                style={{ width: 200 }}
+                options={[
+                  { value: 'ALL', label: `全部状态 (${allTotalLogCount})` },
+                  { value: 'REJECT', label: `仅阻断 / REJECT (${blockedCount})` },
+                  { value: 'ALLOW', label: `已放行 / PROXY / DIRECT (${Math.max(0, allTotalLogCount - blockedCount)})` },
+                ]}
+              />
+              <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={allTotalLogCount === 0} onClick={onClearLogs}>
+                清空日志
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {subTab === 'active' && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <VirtualDataTable<ActiveConnection>
+              tableId="connections"
+              data={sorted}
+              columns={columns}
+              getRowKey={(c) => c.id}
+              estimateRowHeight={() => 54}
+              sorting={tableSorting}
+              onSortChange={handleSortChange}
+              flexColumnId="destination"
+              stickyRightColumnId="actions"
+              onRowClick={(c) => setSelected(c)}
+              getRowStyle={getConnRowStyle}
+              emptyContent={<Empty description="当前没有活跃连接（开启 TUN 后将自动实时采集）" />}
             />
           </div>
-        }
-        styles={{
-          body: {
-            padding: 0,
-            flex: 1,
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-          },
-        }}
-      >
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <VirtualDataTable<ActiveConnection>
-            tableId="connections"
-            data={sorted}
-            columns={columns}
-            getRowKey={(c) => c.id}
-            estimateRowHeight={() => 54}
-            sorting={tableSorting}
-            onSortChange={handleSortChange}
-            flexColumnId="destination"
-            stickyRightColumnId="actions"
-            onRowClick={(c) => {
-              if (!endedIds.has(c.id)) setSelected(c);
-            }}
-            getRowStyle={getConnRowStyle}
-            emptyContent={<Empty description="当前没有活跃连接（开启 TUN 后将自动实时采集）" />}
-          />
-        </div>
-      </Card>
+        )}
+
+        {subTab === 'logs' && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <VirtualDataTable<ConnectionLog>
+              tableId="logs"
+              data={visibleLogs}
+              columns={logColumns}
+              getRowKey={(log) => log.id}
+              estimateRowHeight={() => 54}
+              sorting={logTableSorting}
+              onSortChange={handleLogSortChange}
+              flexColumnId="reason"
+              stickyRightColumnId="quickAdd"
+              getRowStyle={getLogRowStyle}
+              emptyContent={<Empty description="当前没有符合筛选条件的连接日志" />}
+              footer={
+                totalLogCount > MAX_VISIBLE_LOGS
+                  ? `仅显示前 ${MAX_VISIBLE_LOGS} 条（SQLite 共匹配 ${totalLogCount} 条），可通过搜索或筛选查询全部日志`
+                  : undefined
+              }
+            />
+          </div>
+        )}
+      </div>
 
       <Drawer
         open={Boolean(selected)}

@@ -243,4 +243,4 @@ export interface TelemetrySnapshot {
   latestPoint: TrafficPoint;
 }
 
-export type NavKey = 'proxies' | 'rules' | 'connections' | 'logs' | 'dns' | 'settings';
+export type NavKey = 'proxies' | 'rules' | 'connections' | 'dns' | 'settings';

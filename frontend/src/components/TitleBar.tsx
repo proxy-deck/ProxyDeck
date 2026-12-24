@@ -11,7 +11,6 @@ import {
   Server,
   Settings,
   Square,
-  Terminal,
   X,
 } from 'lucide-react';
 import type { NavKey } from '../types';
@@ -35,8 +34,7 @@ interface TitleBarProps {
 const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'proxies', label: '代理池', icon: Server },
   { key: 'rules', label: '分流规则', icon: GitBranch },
-  { key: 'connections', label: '活跃连接', icon: Activity },
-  { key: 'logs', label: '连接日志', icon: Terminal },
+  { key: 'connections', label: '连接监控', icon: Activity },
   { key: 'dns', label: 'DNS 引擎', icon: Globe },
 ];
 

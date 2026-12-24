@@ -521,32 +521,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-            分流规则引擎
-          </h1>
-          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-            按列表从上到下匹配：进程名（留空不限，支持 *）+ 访问目标（域名 / CIDR，支持 *）→ 代理方式
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="text"
-            icon={<Terminal className="w-3.5 h-3.5" />}
-            onClick={() => setSimOpen((v) => !v)}
-            style={
-              simOpen
-                ? { backgroundColor: `${token.colorPrimary}18`, color: token.colorPrimary }
-                : undefined
-            }
-          >
-            命中测试
-          </Button>
-          <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={openNew}>
-            新建规则
-          </Button>
-        </div>
+      <div className="shrink-0">
+        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+          分流规则引擎
+        </h1>
+        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+          按列表从上到下匹配：进程名（留空不限，支持 *）+ 访问目标（域名 / CIDR，支持 *）→ 代理方式
+        </p>
       </div>
 
       {simOpen && (() => {
@@ -688,6 +669,21 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 { value: 'DIRECT', label: '直连 / 阻断' },
               ]}
             />
+            <Button
+              type="text"
+              icon={<Terminal className="w-3.5 h-3.5" />}
+              onClick={() => setSimOpen((v) => !v)}
+              style={
+                simOpen
+                  ? { backgroundColor: `${token.colorPrimary}18`, color: token.colorPrimary }
+                  : undefined
+              }
+            >
+              命中测试
+            </Button>
+            <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={openNew}>
+              新建规则
+            </Button>
           </div>
         }
         styles={{
