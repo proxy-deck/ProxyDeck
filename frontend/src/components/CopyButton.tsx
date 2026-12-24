@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Tooltip } from 'antd';
 import { Check, Copy } from 'lucide-react';
 
 const copyTextFallback = (text: string) => {
@@ -37,15 +38,16 @@ export const CopyButton: React.FC<CopyButtonProps> = ({ text, label = '复制' }
   };
 
   return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      title={copied ? '已复制' : label}
-      aria-label={label}
-      className="inline-flex items-center justify-center rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer transition-opacity shrink-0"
-      style={{ color: 'inherit', background: 'none', border: 0 }}
-    >
-      {copied ? <Check className="w-3.5 h-3.5 text-[#389e0d]" /> : <Copy className="w-3.5 h-3.5" />}
-    </button>
+    <Tooltip title={copied ? '已复制' : label}>
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label={label}
+        className="inline-flex items-center justify-center rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer transition-opacity shrink-0"
+        style={{ color: 'inherit', background: 'none', border: 0 }}
+      >
+        {copied ? <Check className="w-3.5 h-3.5 text-[#389e0d]" /> : <Copy className="w-3.5 h-3.5" />}
+      </button>
+    </Tooltip>
   );
 };

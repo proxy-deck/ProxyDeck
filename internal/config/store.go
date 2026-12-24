@@ -82,6 +82,7 @@ func DefaultConfig() model.Config {
 			ThemeMode:      "light",
 			PrimaryColor:   "#1677ff",
 			WindowPlatform: "auto",
+			FlagFont:       "twemoji",
 			AutoStart:      false,
 			AutoStartTun:   false,
 			StartMinimized: false,
@@ -93,6 +94,7 @@ func DefaultConfig() model.Config {
 			LatencyTestURLs: []string{
 				"http://cp.cloudflare.com/generate_204",
 				"http://www.gstatic.com/generate_204",
+				"http://www.google.com/generate_204",
 				"http://connect.rom.miui.com/generate_204",
 			},
 			LatencyTestTimeoutSec: model.DefaultLatencyTestTimeoutSec,
@@ -301,6 +303,9 @@ func (s *Store) normalizeLocked() {
 	}
 	if s.cfg.Settings.WindowPlatform == "" {
 		s.cfg.Settings.WindowPlatform = def.Settings.WindowPlatform
+	}
+	if s.cfg.Settings.FlagFont == "" {
+		s.cfg.Settings.FlagFont = def.Settings.FlagFont
 	}
 	if s.cfg.Settings.CloseAction == "" {
 		s.cfg.Settings.CloseAction = def.Settings.CloseAction

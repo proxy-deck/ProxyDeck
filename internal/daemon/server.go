@@ -23,7 +23,7 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const HelperVersion = "1.0.2"
+const HelperVersion = "1.0.3"
 
 // Server runs the privileged TUN/gVisor/DNS/proxy core and serves control requests
 // over a local Unix domain socket.

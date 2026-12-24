@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -227,7 +228,6 @@ func TestSQLiteForeignKeyAndLogPruning(t *testing.T) {
 	for i := 1; i <= 7; i++ {
 		err := db.InsertDNSLog(model.DNSLogEntry{
 			ID:      fmt.Sprintf("dl-%d", i),
-			Process: "chrome",
 			Domain:  fmt.Sprintf("dns-%d.test", i),
 			Mode:    "FAKE-IP",
 			ReplyIP: "198.18.0.1",
@@ -312,5 +312,63 @@ func TestQueryConnectionLogsAggregatesByProcessAndRule(t *testing.T) {
 	}
 	if rejected.GroupTotal != 2 || rejected.Total != 5 {
 		t.Fatalf("unexpected rejected aggregation result: %+v", rejected)
+	}
+}
+
+func TestOpenMigratesLegacyDNSLogsSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy sqlite: %v", err)
+	}
+	legacy := []string{
+		`CREATE TABLE dns_logs (
+			seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+			id         TEXT NOT NULL,
+			time       TEXT NOT NULL,
+			process    TEXT NOT NULL,
+			pid        INTEGER NOT NULL,
+			domain     TEXT NOT NULL,
+			qtype      TEXT NOT NULL,
+			mode       TEXT NOT NULL,
+			reply_ip   TEXT NOT NULL,
+			detail     TEXT NOT NULL,
+			latency_ms INTEGER NOT NULL,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX idx_dns_logs_process ON dns_logs(process)`,
+		`INSERT INTO dns_logs (id, time, process, pid, domain, qtype, mode, reply_ip, detail, latency_ms, created_at)
+		 VALUES ('dl-old', '10:00:00', 'chrome.exe', 42, 'legacy.test', 'A', 'FAKE-IP', '198.18.0.1', 'old', 3, 1)`,
+	}
+	for _, stmt := range legacy {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatalf("seed legacy schema: %v", err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close legacy sqlite: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open legacy db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	page, err := db.QueryDNSLogs(model.DNSLogQuery{Search: "legacy.test", Limit: 100})
+	if err != nil {
+		t.Fatalf("QueryDNSLogs after migration: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != "dl-old" {
+		t.Fatalf("unexpected migrated dns logs: %+v", page)
+	}
+	if err := db.InsertDNSLog(model.DNSLogEntry{ID: "dl-new", Time: "10:00:01", Domain: "new.test", QType: "A", Mode: "FAKE-IP", ReplyIP: "198.18.0.2"}); err != nil {
+		t.Fatalf("InsertDNSLog after migration: %v", err)
+	}
+	if has, err := db.hasColumn("dns_logs", "process"); err != nil || has {
+		t.Fatalf("legacy process column should be dropped, has=%v err=%v", has, err)
+	}
+	if has, err := db.hasColumn("dns_logs", "pid"); err != nil || has {
+		t.Fatalf("legacy pid column should be dropped, has=%v err=%v", has, err)
 	}
 }

@@ -4,6 +4,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'light',
   primaryColor: '#1677ff',
   windowPlatform: 'auto',
+  flagFont: 'twemoji',
   autoStart: false,
   autoStartTun: false,
   startMinimized: false,
@@ -15,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   latencyTestUrls: [
     'http://cp.cloudflare.com/generate_204',
     'http://www.gstatic.com/generate_204',
+    'http://www.google.com/generate_204',
     'http://connect.rom.miui.com/generate_204',
   ],
   latencyTestTimeoutSec: 5,

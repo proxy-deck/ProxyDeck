@@ -41,6 +41,7 @@
  * @property {string} themeMode - light | dark | system
  * @property {string} primaryColor - hex string
  * @property {string} windowPlatform - auto | mac | win
+ * @property {string} flagFont - twemoji | noto | openmoji
  * @property {boolean} autoStart
  * @property {boolean} autoStartTun
  * @property {boolean} startMinimized
@@ -141,8 +142,6 @@
  * @typedef {Object} DNSLogEntry
  * @property {string} id
  * @property {string} time
- * @property {string} process
- * @property {number} pid
  * @property {string} domain
  * @property {string} qtype
  * @property {string} mode - FAKE-IP | DOH_CACHE | DOH_UPSTREAM | STATIC | EXCLUDED

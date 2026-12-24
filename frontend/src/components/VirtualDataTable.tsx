@@ -8,7 +8,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
-import { theme } from 'antd';
+import { Tooltip, theme } from 'antd';
 import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
 const STORAGE_PREFIX = 'proxydeck.virtualColWidths.';
@@ -92,7 +92,7 @@ export function VirtualDataTable<T>({
   overscan = 8,
   flexColumnId,
   stickyRightColumnId,
-  headerHeight = 44,
+  headerHeight = 38,
   scrollToKey,
   className = '',
 }: VirtualDataTableProps<T>) {
@@ -378,14 +378,13 @@ export function VirtualDataTable<T>({
         base.position = 'sticky';
         base.right = 0;
         base.zIndex = isHeader ? 25 : 5;
-        base.backgroundColor = token.colorBgContainer;
-        if (isHeader) {
-          base.backgroundImage = `linear-gradient(${token.colorFillAlter}, ${token.colorFillAlter})`;
+        if (!isHeader) {
+          base.backgroundColor = token.colorBgContainer;
         }
       }
       return base;
     },
-    [flexColumnId, stickyRightColumnId, token.colorBgContainer, token.colorFillAlter]
+    [flexColumnId, stickyRightColumnId, token.colorBgContainer]
   );
 
   const sortById = useMemo(() => {
@@ -409,13 +408,14 @@ export function VirtualDataTable<T>({
       <div style={{ minWidth: minTotalWidth, width: '100%' }}>
         {/* Sticky Table Header */}
         <div
-          className="sticky top-0 z-30 flex items-stretch border-b select-none"
-          style={{
-            height: headerHeight,
-            backgroundColor: token.colorBgContainer,
-            backgroundImage: `linear-gradient(${token.colorFillAlter}, ${token.colorFillAlter})`,
-            borderColor: token.colorBorderSecondary,
-          }}
+          className="vdt-header sticky top-0 z-30 flex items-stretch border-b select-none"
+          style={
+            {
+              height: headerHeight,
+              borderColor: token.colorBorderSecondary,
+              '--vdt-primary': token.colorPrimary,
+            } as React.CSSProperties
+          }
         >
           {headerGroups[0]?.headers.map((header, idx) => {
             const colId = header.column.id;
@@ -426,20 +426,21 @@ export function VirtualDataTable<T>({
             const align = meta?.align ?? 'left';
             const isLast = idx === headerGroups[0].headers.length - 1;
             const isResizing = header.column.getIsResizing();
+            const isStickyRight = stickyRightColumnId === colId;
 
             return (
               <div
                 key={header.id}
                 style={{
                   ...getCellStyle(colId, size, true),
-                  color: token.colorTextHeading,
-                  borderRightColor: token.colorBorderSecondary,
+                  color: sortDir ? token.colorText : token.colorTextSecondary,
+                  letterSpacing: '0.02em',
                 }}
                 onClick={canSort && onSortChange ? () => onSortChange(colId) : undefined}
-                className={`relative flex items-center px-3 text-[12px] font-medium whitespace-nowrap ${
+                className={`relative flex items-center px-3 text-[12px] font-semibold whitespace-nowrap ${
                   align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start'
-                } ${canSort ? 'cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04]' : ''} ${
-                  !isLast ? 'border-r border-transparent' : ''
+                } ${canSort ? 'vdt-header-cell-sortable cursor-pointer' : ''} ${
+                  isStickyRight ? 'vdt-header-cell-sticky' : ''
                 }`}
               >
                 <span className="truncate flex items-center gap-1">
@@ -457,24 +458,25 @@ export function VirtualDataTable<T>({
                   )}
                 </span>
                 {header.column.getCanResize() && (
-                  <span
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="调整列宽（双击重置）"
-                    title="拖动调整列宽，双击重置"
-                    className={`col-resize-handle${isResizing ? ' is-resizing' : ''}${isLast ? ' is-last' : ''}`}
-                    onMouseDown={header.getResizeHandler()}
-                    onTouchStart={header.getResizeHandler()}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                    }}
-                    onDoubleClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      resetColumnSizing();
-                    }}
-                  />
+                  <Tooltip title="拖动调整列宽，双击重置">
+                    <span
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="调整列宽（双击重置）"
+                      className={`col-resize-handle${isResizing ? ' is-resizing' : ''}${isLast ? ' is-last' : ''}`}
+                      onMouseDown={header.getResizeHandler()}
+                      onTouchStart={header.getResizeHandler()}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        resetColumnSizing();
+                      }}
+                    />
+                  </Tooltip>
                 )}
               </div>
             );
@@ -580,7 +582,9 @@ export function VirtualDataTable<T>({
                             : 'justify-start'
                         }`}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        {typeof cell.column.columnDef.cell === 'function'
+                          ? cell.column.columnDef.cell(cell.getContext())
+                          : flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </div>
                     );
                   })}

@@ -9,6 +9,7 @@ import {
   Clock,
   Cpu,
   EyeOff,
+  Layers,
   Pause,
   Play,
   Plus,
@@ -80,10 +81,6 @@ const ActionTag: React.FC<{ action: string }> = ({ action }) => {
   }
   return <Tag color="blue" style={{ margin: 0 }}>PROXY · 代理</Tag>;
 };
-
-const ProcessCopyButton: React.FC<{ text: string }> = ({ text }) => (
-  <CopyButton text={text} label="复制进程名" />
-);
 
 interface ConnectionsViewProps {
   connections: ActiveConnection[];
@@ -160,6 +157,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       return next;
     });
   }, []);
+
+  const onCloseConnRef = useRef(onCloseConn);
+  onCloseConnRef.current = onCloseConn;
+  const onKillProcessRef = useRef(onKillProcess);
+  onKillProcessRef.current = onKillProcess;
 
   const [logSearch, setLogSearch] = useState('');
   const [logActionFilter, setLogActionFilter] = useState('ALL');
@@ -403,81 +405,92 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             const g = item.group;
             const pidLabel = g.pids.join(' / ');
             return (
-              <div className="min-w-0 w-full">
-                <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
-                  <span className="inline-flex items-center justify-center shrink-0 opacity-60" aria-hidden>
-                    {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate" title={g.process}>
-                    {g.process}
-                  </span>
-                  <ProcessCopyButton text={g.process} />
+              <div className="flex items-center justify-between gap-2 min-w-0 w-full">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
+                    <span className="inline-flex items-center justify-center shrink-0 opacity-60" aria-hidden>
+                      {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    </span>
+                    <Layers className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                    <Tooltip title={g.process}>
+                      <span className="min-w-0 flex-1 truncate">
+                        {g.process}
+                      </span>
+                    </Tooltip>
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-0.5 pl-10 min-w-0">
+                    <Tooltip title={`PID ${pidLabel}`}>
+                      <span className="text-[11px] opacity-60 tabular-nums truncate">
+                        {g.items.length} 个连接 · PID {pidLabel}
+                      </span>
+                    </Tooltip>
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      {g.protocols.map((p) => (
+                        <Tag
+                          key={p}
+                          color={p === 'TCP' ? 'blue' : 'purple'}
+                          style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
+                        >
+                          {p}
+                        </Tag>
+                      ))}
+                    </span>
+                  </div>
+                </div>
+                <Tooltip title={`隐藏进程「${g.process}」`}>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       hideProcess(g.process);
                     }}
-                    title={`隐藏进程「${g.process}」`}
                     aria-label={`隐藏进程 ${g.process}`}
                     className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
                     style={{ color: 'inherit', background: 'none', border: 0 }}
                   >
                     <EyeOff className="w-3.5 h-3.5" />
                   </button>
-                </div>
-                <div className="flex items-center gap-1.5 mt-0.5 pl-5 min-w-0">
-                  <span className="text-[11px] opacity-60 tabular-nums truncate" title={`PID ${pidLabel}`}>
-                    {g.items.length} 个连接 · PID {pidLabel}
-                  </span>
-                  <span className="inline-flex items-center gap-1 shrink-0">
-                    {g.protocols.map((p) => (
-                      <Tag
-                        key={p}
-                        color={p === 'TCP' ? 'blue' : 'purple'}
-                        style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
-                      >
-                        {p}
-                      </Tag>
-                    ))}
-                  </span>
-                </div>
+                </Tooltip>
               </div>
             );
           }
           const c = item.conn;
           return (
-            <div className="min-w-0 w-full pl-2">
-              <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
-                <span className="opacity-30 select-none text-[11px] leading-none shrink-0">└</span>
-                <Cpu className="w-3.5 h-3.5 opacity-50 shrink-0" />
-                <span className="min-w-0 flex-1 truncate" title={c.process}>
-                  {c.process}
-                </span>
-                <ProcessCopyButton text={c.process} />
+            <div className="flex items-center justify-between gap-2 min-w-0 w-full pl-5">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 font-medium font-mono text-xs">
+                  <span className="opacity-30 select-none text-[11px] leading-none shrink-0">└</span>
+                  <Cpu className="w-3.5 h-3.5 opacity-50 shrink-0" />
+                  <Tooltip title={c.process}>
+                    <span className="min-w-0 flex-1 truncate">
+                      {c.process}
+                    </span>
+                  </Tooltip>
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5 pl-8">
+                  <span className="text-[11px] opacity-60 tabular-nums">PID {c.pid}</span>
+                  <Tag
+                    color={c.protocol === 'TCP' ? 'blue' : 'purple'}
+                    style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
+                  >
+                    {c.protocol}
+                  </Tag>
+                </div>
+              </div>
+              <Tooltip title={`隐藏进程「${c.process}」`}>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     hideProcess(c.process);
                   }}
-                  title={`隐藏进程「${c.process}」`}
                   aria-label={`隐藏进程 ${c.process}`}
                   className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
                   style={{ color: 'inherit', background: 'none', border: 0 }}
                 >
                   <EyeOff className="w-3.5 h-3.5" />
                 </button>
-              </div>
-              <div className="flex items-center gap-1.5 mt-0.5 pl-5">
-                <span className="text-[11px] opacity-60 tabular-nums">PID {c.pid}</span>
-                <Tag
-                  color={c.protocol === 'TCP' ? 'blue' : 'purple'}
-                  style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
-                >
-                  {c.protocol}
-                </Tag>
-              </div>
+              </Tooltip>
             </div>
           );
         },
@@ -497,9 +510,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               <div className="min-w-0 w-full">
                 <div className="flex items-center gap-1.5 min-w-0 text-xs">
                   <span className="font-medium whitespace-nowrap shrink-0">{g.destinations.length} 个目标</span>
-                  <span className="font-mono text-[11px] opacity-60 truncate" title={`${top.domain}:${top.port}`}>
-                    {top.domain}:{top.port}
-                  </span>
+                  <Tooltip title={`${top.domain}:${top.port}`}>
+                    <span className="font-mono text-[11px] opacity-60 truncate">
+                      {top.domain}:{top.port}
+                    </span>
+                  </Tooltip>
                 </div>
                 <div className="text-[11px] opacity-50 mt-0.5 truncate">
                   {item.expanded ? '点击收起各连接明细' : `点击展开查看每个连接（共 ${g.items.length} 个）`}
@@ -510,12 +525,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           const c = item.conn;
           return (
             <div className="min-w-0 w-full pl-2">
-              <div className="font-mono text-xs truncate" title={`${c.domain}:${c.port}`}>
-                {c.domain}:{c.port}
-              </div>
-              <div className="text-[11px] opacity-60 font-mono mt-0.5 truncate" title={c.fakeIp || c.realIp}>
-                {c.fakeIp ? `Fake-IP ${c.fakeIp} → 远端解析` : dnsMode === 'local-doh' ? `DoH → ${c.realIp}` : c.realIp}
-              </div>
+              <Tooltip title={`${c.domain}:${c.port}`}>
+                <div className="font-mono text-xs truncate">
+                  {c.domain}:{c.port}
+                </div>
+              </Tooltip>
+              <Tooltip title={c.fakeIp || c.realIp || undefined}>
+                <div className="text-[11px] opacity-60 font-mono mt-0.5 truncate">
+                  {c.fakeIp ? `Fake-IP ${c.fakeIp} → 远端解析` : dnsMode === 'local-doh' ? `DoH → ${c.realIp}` : c.realIp}
+                </div>
+              </Tooltip>
             </div>
           );
         },
@@ -534,25 +553,28 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               g.ruleLabels.length > 1 ? `${g.ruleLabels[0]} 等 ${g.ruleLabels.length} 个规则` : g.ruleLabels[0] || '—';
             return (
               <div className="min-w-0 w-full">
-                <div className="font-mono text-xs opacity-75 truncate w-full" title={g.ruleLabels.join(' / ')}>
-                  {label}
-                </div>
+                <Tooltip title={g.ruleLabels.join(' / ') || undefined}>
+                  <div className="font-mono text-xs opacity-75 truncate w-full">
+                    {label}
+                  </div>
+                </Tooltip>
               </div>
             );
           }
           const c = item.conn;
           return (
             <div className="min-w-0 w-full pl-2">
-              <div
-                className="font-mono text-xs opacity-75 truncate w-full"
-                title={c.resolutionPath ? `${c.ruleLabel} · ${c.resolutionPath}` : c.ruleLabel}
-              >
-                {c.ruleLabel}
-              </div>
-              {c.subRule && (
-                <div className="font-mono text-[10px] opacity-50 truncate w-full" title={c.subRule}>
-                  {c.subRule}
+              <Tooltip title={c.resolutionPath ? `${c.ruleLabel} · ${c.resolutionPath}` : c.ruleLabel}>
+                <div className="font-mono text-xs opacity-75 truncate w-full">
+                  {c.ruleLabel}
                 </div>
+              </Tooltip>
+              {c.subRule && (
+                <Tooltip title={c.subRule}>
+                  <div className="font-mono text-[10px] opacity-50 truncate w-full">
+                    {c.subRule}
+                  </div>
+                </Tooltip>
               )}
             </div>
           );
@@ -578,12 +600,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 {resolveTargetLabel(target)}
               </Tag>
               {group && extra > 0 && (
-                <span
-                  className="text-[10px] opacity-60 whitespace-nowrap shrink-0"
-                  title={group.targets.map((t) => resolveTargetLabel(t)).join(' / ')}
-                >
-                  +{extra}
-                </span>
+                <Tooltip title={group.targets.map((t) => resolveTargetLabel(t)).join(' / ')}>
+                  <span className="text-[10px] opacity-60 whitespace-nowrap shrink-0">
+                    +{extra}
+                  </span>
+                </Tooltip>
               )}
             </div>
           );
@@ -600,13 +621,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           if (item.kind === 'group') {
             const g = item.group;
             return (
-              <span
-                className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap"
-                title={`最长 ${formatDuration(g.maxDuration)} / 最短 ${formatDuration(g.minDuration)}`}
-              >
-                <Clock className="w-3 h-3 opacity-60" />
-                最长 {formatDuration(g.maxDuration)}
-              </span>
+              <Tooltip title={`最长 ${formatDuration(g.maxDuration)} / 最短 ${formatDuration(g.minDuration)}`}>
+                <span className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap">
+                  <Clock className="w-3 h-3 opacity-60" />
+                  最长 {formatDuration(g.maxDuration)}
+                </span>
+              </Tooltip>
             );
           }
           const c = item.conn;
@@ -630,13 +650,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           const up = item.kind === 'group' ? item.group.upBytes : item.conn.upBytes;
           const down = item.kind === 'group' ? item.group.downBytes : item.conn.downBytes;
           return (
-            <div
-              className="tabular-nums text-xs whitespace-nowrap text-right"
-              title={item.kind === 'group' ? `${item.group.items.length} 个连接合计` : undefined}
-            >
-              <div style={{ color: primaryColor }}>↑ {formatBytes(up)}</div>
-              <div className="text-[#389e0d]">↓ {formatBytes(down)}</div>
-            </div>
+            <Tooltip title={item.kind === 'group' ? `${item.group.items.length} 个连接合计` : undefined}>
+              <div className="tabular-nums text-xs whitespace-nowrap text-right">
+                <div style={{ color: primaryColor }}>↑ {formatBytes(up)}</div>
+                <div className="text-[#389e0d]">↓ {formatBytes(down)}</div>
+              </div>
+            </Tooltip>
           );
         },
       },
@@ -675,7 +694,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                         okText: '结束进程',
                         okButtonProps: { danger: true },
                         cancelText: '取消',
-                        onOk: () => onKillProcess(g.items[0]),
+                        onOk: () => onKillProcessRef.current(g.items[0]),
                       });
                     }}
                   />
@@ -687,7 +706,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           return (
             <div className="inline-flex items-center gap-1 pl-2" onClick={(e) => e.stopPropagation()}>
               <Tooltip title="断开此连接">
-                <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConn(c.id)} />
+                <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConnRef.current(c.id)} />
               </Tooltip>
               <Tooltip title="结束进程">
                 <Button
@@ -701,7 +720,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       okText: '结束进程',
                       okButtonProps: { danger: true },
                       cancelText: '取消',
-                      onOk: () => onKillProcess(c),
+                      onOk: () => onKillProcessRef.current(c),
                     });
                   }}
                 />
@@ -712,7 +731,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dnsMode, modal, onCloseConn, onKillProcess, primaryColor, resolveTargetColor, resolveTargetLabel]
+    [dnsMode, modal, primaryColor, resolveTargetColor, resolveTargetLabel]
   );
 
   const getConnRowStyle = useCallback(
@@ -807,18 +826,17 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             return (
               <div className="flex items-center gap-1 min-w-0 pl-2">
                 <span className="opacity-30 select-none text-[11px] leading-none shrink-0">└</span>
-                <div
-                  className="flex flex-col min-w-0"
-                  title={`该目标地址共 ${d.count} 次，首次出现 ${d.firstTime || d.time || ''}`}
-                >
-                  <span className="font-mono text-xs opacity-70 tabular-nums whitespace-nowrap">{d.time}</span>
-                  <span
-                    className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
-                    style={{ color: token.colorPrimary }}
-                  >
-                    ×{d.count} 次
-                  </span>
-                </div>
+                <Tooltip title={`该目标地址共 ${d.count} 次，首次出现 ${d.firstTime || d.time || ''}`}>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-mono text-xs opacity-70 tabular-nums whitespace-nowrap">{d.time}</span>
+                    <span
+                      className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
+                      style={{ color: token.colorPrimary }}
+                    >
+                      ×{d.count} 次
+                    </span>
+                  </div>
+                </Tooltip>
               </div>
             );
           }
@@ -826,25 +844,24 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           const count = log.count ?? 1;
           const firstTime = log.firstTime || log.time;
           return (
-            <div
-              className="flex items-center gap-1 min-w-0"
-              title={count > 1 ? `已合并 ${count} 条同进程、同命中规则日志，首次出现 ${firstTime}` : '点击展开/收起各域名次数'}
-            >
-              <span className="inline-flex items-center justify-center shrink-0 opacity-55" aria-hidden>
-                {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-              </span>
-              <div className="flex flex-col min-w-0">
-                <span className="font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{log.time}</span>
-                {count > 1 && (
-                  <span
-                    className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
-                    style={{ color: token.colorPrimary }}
-                  >
-                    ×{count} 次
-                  </span>
-                )}
+            <Tooltip title={count > 1 ? `已合并 ${count} 条同进程、同命中规则日志，首次出现 ${firstTime}` : '点击展开/收起各域名次数'}>
+              <div className="flex items-center gap-1 min-w-0">
+                <span className="inline-flex items-center justify-center shrink-0 opacity-55" aria-hidden>
+                  {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-mono text-xs opacity-60 tabular-nums whitespace-nowrap">{log.time}</span>
+                  {count > 1 && (
+                    <span
+                      className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
+                      style={{ color: token.colorPrimary }}
+                    >
+                      ×{count} 次
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
+            </Tooltip>
           );
         },
       },
@@ -859,9 +876,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           if (item.kind === 'dest') {
             return (
               <div className="flex items-center gap-1.5 min-w-0 w-full pl-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs opacity-55" title={item.log.process}>
-                  {item.log.process}
-                </span>
+                <Tooltip title={item.log.process}>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs opacity-55">
+                    {item.log.process}
+                  </span>
+                </Tooltip>
                 <Tag
                   color={item.dest.protocol === 'TCP' ? 'blue' : 'purple'}
                   style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4, height: 16 }}
@@ -875,19 +894,22 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           return (
             <div className="min-w-0 w-full">
               <div className="flex items-center gap-1.5 min-w-0 font-mono text-xs font-medium">
-                <span className="min-w-0 flex-1 truncate" title={log.process}>
-                  {log.process}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => hideLogProcess(log.process)}
-                  title={`隐藏进程「${log.process}」`}
-                  aria-label={`隐藏进程 ${log.process}`}
-                  className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
-                  style={{ color: 'inherit', background: 'none', border: 0 }}
-                >
-                  <EyeOff className="w-3.5 h-3.5" />
-                </button>
+                <Tooltip title={log.process}>
+                  <span className="min-w-0 flex-1 truncate">
+                    {log.process}
+                  </span>
+                </Tooltip>
+                <Tooltip title={`隐藏进程「${log.process}」`}>
+                  <button
+                    type="button"
+                    onClick={() => hideLogProcess(log.process)}
+                    aria-label={`隐藏进程 ${log.process}`}
+                    className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
+                    style={{ color: 'inherit', background: 'none', border: 0 }}
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </button>
+                </Tooltip>
               </div>
               <div className="flex items-center gap-1.5 mt-0.5">
                 <span className="text-[11px] opacity-60 tabular-nums">PID {log.pid}</span>
@@ -914,12 +936,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             const d = item.dest;
             return (
               <div className="min-w-0 w-full pl-2">
-                <div className="font-mono text-xs truncate" title={`${d.domain}:${d.port}`}>
-                  {d.domain}:{d.port}
-                </div>
-                <div className="text-[11px] font-mono opacity-60 truncate" title={d.ip}>
-                  {d.ip}
-                </div>
+                <Tooltip title={`${d.domain}:${d.port}`}>
+                  <div className="font-mono text-xs truncate">
+                    {d.domain}:{d.port}
+                  </div>
+                </Tooltip>
+                <Tooltip title={d.ip || undefined}>
+                  <div className="text-[11px] font-mono opacity-60 truncate">
+                    {d.ip}
+                  </div>
+                </Tooltip>
               </div>
             );
           }
@@ -929,12 +955,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           if (!top) {
             return (
               <div className="min-w-0 w-full">
-                <div className="font-mono text-xs truncate" title={`${log.domain}:${log.port}`}>
-                  {log.domain}:{log.port}
-                </div>
-                <div className="text-[11px] font-mono opacity-60 truncate" title={log.ip}>
-                  {log.ip}
-                </div>
+                <Tooltip title={`${log.domain}:${log.port}`}>
+                  <div className="font-mono text-xs truncate">
+                    {log.domain}:{log.port}
+                  </div>
+                </Tooltip>
+                <Tooltip title={log.ip || undefined}>
+                  <div className="text-[11px] font-mono opacity-60 truncate">
+                    {log.ip}
+                  </div>
+                </Tooltip>
               </div>
             );
           }
@@ -943,12 +973,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             <div className="min-w-0 w-full">
               <div className="flex items-center gap-1.5 min-w-0 text-xs">
                 <span className="font-medium whitespace-nowrap shrink-0">{dests.length} 个目标</span>
-                <span
-                  className="font-mono text-[11px] opacity-60 truncate"
-                  title={`${top.domain}:${top.port}（×${top.count}）`}
-                >
-                  {top.domain}:{top.port} ×{top.count}
-                </span>
+                <Tooltip title={`${top.domain}:${top.port}（×${top.count}）`}>
+                  <span className="font-mono text-[11px] opacity-60 truncate">
+                    {top.domain}:{top.port} ×{top.count}
+                  </span>
+                </Tooltip>
               </div>
               <div className="text-[11px] opacity-50 mt-0.5 truncate">
                 {item.expanded ? '点击收起域名明细' : `点击展开查看各域名次数（共 ${total} 次）`}
@@ -987,13 +1016,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   Fallback
                 </Tag>
               )}
-              <span
-                className={`truncate ${isRejected && !isChild ? 'text-[#cf1322]' : ''}`}
-                style={!isRejected || isChild ? { color: token.colorTextSecondary } : undefined}
-                title={log.reason}
-              >
-                {log.reason}
-              </span>
+              <Tooltip title={log.reason || undefined}>
+                <span
+                  className={`truncate ${isRejected && !isChild ? 'text-[#cf1322]' : ''}`}
+                  style={!isRejected || isChild ? { color: token.colorTextSecondary } : undefined}
+                >
+                  {log.reason}
+                </span>
+              </Tooltip>
             </div>
           );
         },
@@ -1136,7 +1166,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </div>
           }
         >
-          <div className="flex-1 min-h-[144px] w-full">
+          <div className="flex-1 min-h-[112px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={trafficHistory} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={token.colorBorderSecondary} />
@@ -1222,15 +1252,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           {subTab === 'active' && (
             <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
               {hiddenProcesses.size > 0 && (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={clearHiddenProcesses}
-                  style={{ paddingInline: 2 }}
-                  title={`取消隐藏 ${hiddenProcesses.size} 个进程`}
-                >
-                  取消隐藏 ({hiddenProcesses.size})
-                </Button>
+                <Tooltip title={`取消隐藏 ${hiddenProcesses.size} 个进程`}>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={clearHiddenProcesses}
+                    style={{ paddingInline: 2 }}
+                  >
+                    取消隐藏 ({hiddenProcesses.size})
+                  </Button>
+                </Tooltip>
               )}
               <Input
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
@@ -1259,15 +1290,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 </Tag>
               )}
               {hiddenLogProcesses.size > 0 && (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={clearHiddenLogProcesses}
-                  style={{ paddingInline: 2 }}
-                  title={`取消隐藏 ${hiddenLogProcesses.size} 个进程`}
-                >
-                  取消隐藏 ({hiddenLogProcesses.size})
-                </Button>
+                <Tooltip title={`取消隐藏 ${hiddenLogProcesses.size} 个进程`}>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={clearHiddenLogProcesses}
+                    style={{ paddingInline: 2 }}
+                  >
+                    取消隐藏 ({hiddenLogProcesses.size})
+                  </Button>
+                </Tooltip>
               )}
               <Input
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
@@ -1357,7 +1389,6 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 <span>
                   {selected.process} (PID {selected.pid})
                 </span>
-                <ProcessCopyButton text={selected.process} />
               </div>
             </div>
           ) : null
@@ -1376,13 +1407,18 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
                   <Cpu className="w-3.5 h-3.5 opacity-60 shrink-0" />
                   <span className="truncate">{selected.process}</span>
-                  <ProcessCopyButton text={selected.process} />
+                  <CopyButton text={selected.process} label="复制进程名" />
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="opacity-60">目标域名</span>
-                <span className="font-medium">
-                  {selected.domain}:{selected.port}
+              <div className="flex justify-between items-center gap-2">
+                <span className="opacity-60 shrink-0">目标域名</span>
+                <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
+                  <Tooltip title={`${selected.domain}:${selected.port}`}>
+                    <span className="truncate">
+                      {selected.domain}:{selected.port}
+                    </span>
+                  </Tooltip>
+                  <CopyButton text={selected.domain} label="复制域名" />
                 </span>
               </div>
               <div className="flex justify-between">
@@ -1454,7 +1490,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   onQuickAddRule(c);
                 }}
               >
-                按域名建规则
+                新建规则
               </Button>
               <Button
                 danger

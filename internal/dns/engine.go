@@ -148,7 +148,7 @@ func (e *Engine) IsFakeIP(ip netip.Addr) bool {
 }
 
 // HandleDNS processes a raw wire-format DNS query and returns a wire-format response.
-func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string, pid int) ([]byte, error) {
+func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte) ([]byte, error) {
 	start := time.Now()
 	var req mdns.Msg
 	if err := req.Unpack(rawQuery); err != nil {
@@ -181,7 +181,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 			ip := net.ParseIP(strings.TrimSpace(r.IP))
 			if ip != nil {
 				resp := buildSingleIPResponse(&req, q, ip, 60)
-				e.appendLog(procName, pid, domain, qtypeStr, "STATIC", ip.String(), "命中固定 DNS 解析规则", int(time.Since(start).Milliseconds()))
+				e.appendLog(domain, qtypeStr,"STATIC", ip.String(), "命中固定 DNS 解析规则", int(time.Since(start).Milliseconds()))
 				return resp.Pack()
 			}
 		}
@@ -199,7 +199,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 			resp, err := e.querySystemDirect(ctx, sysServer, rawQuery)
 			if err == nil && resp != nil {
 				replyIP := firstIPFromMsg(resp)
-				e.appendLog(procName, pid, domain, qtypeStr, "EXCLUDED", replyIP, fmt.Sprintf("匹配排除规则 %s → 系统本地 DNS", pat), int(time.Since(start).Milliseconds()))
+				e.appendLog(domain, qtypeStr,"EXCLUDED", replyIP, fmt.Sprintf("匹配排除规则 %s → 系统本地 DNS", pat), int(time.Since(start).Milliseconds()))
 				return resp.Pack()
 			}
 			break
@@ -214,7 +214,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 				return nil, err
 			}
 			resp := buildSingleIPResponse(&req, q, net.IP(fakeAddr.AsSlice()), 1)
-			e.appendLog(procName, pid, domain, qtypeStr, "FAKE-IP", fakeAddr.String(), "Fake-IP 分配（由代理端远端解析）", int(time.Since(start).Milliseconds()))
+			e.appendLog(domain, qtypeStr,"FAKE-IP", fakeAddr.String(), "Fake-IP 分配（由代理端远端解析）", int(time.Since(start).Milliseconds()))
 			return resp.Pack()
 		}
 		// Return empty NOERROR for AAAA/HTTPS/SVCB in Fake-IP mode to keep traffic on IPv4 Fake-IP.
@@ -228,7 +228,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 		if cached, ok := e.cache.Get(domain); ok {
 			if ip := net.ParseIP(cached.IP); ip != nil {
 				resp := buildSingleIPResponse(&req, q, ip, uint32(cached.TTL))
-				e.appendLog(procName, pid, domain, qtypeStr, "DOH_CACHE", cached.IP, fmt.Sprintf("命中本地 DoH 缓存 (TTL %ds)", cached.TTL), int(time.Since(start).Milliseconds()))
+				e.appendLog(domain, qtypeStr,"DOH_CACHE", cached.IP, fmt.Sprintf("命中本地 DoH 缓存 (TTL %ds)", cached.TTL), int(time.Since(start).Milliseconds()))
 				return resp.Pack()
 			}
 		}
@@ -241,7 +241,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 	}
 	resp, err := e.doh.Query(ctx, dohServer.URL, rawQuery, dialer)
 	if err != nil {
-		slog.Warn("DNS DoH query failed", "domain", domain, "qtype", qtypeStr, "process", procName, "doh_url", dohServer.URL, "error", err)
+		slog.Warn("DNS DoH query failed", "domain", domain, "qtype", qtypeStr, "doh_url", dohServer.URL, "error", err)
 		return nil, err
 	}
 	replyIP := firstIPFromMsg(resp)
@@ -254,7 +254,7 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte, procName string
 	if dialer != nil {
 		proxyLabel = dialer.Name()
 	}
-	e.appendLog(procName, pid, domain, qtypeStr, "DOH_UPSTREAM", replyIP, fmt.Sprintf("经 %s → %s DoH 查询", proxyLabel, shortHost(dohServer.URL)), int(time.Since(start).Milliseconds()))
+	e.appendLog(domain, qtypeStr,"DOH_UPSTREAM", replyIP, fmt.Sprintf("经 %s → %s DoH 查询", proxyLabel, shortHost(dohServer.URL)), int(time.Since(start).Milliseconds()))
 	return resp.Pack()
 }
 
@@ -387,15 +387,10 @@ func (e *Engine) ClearLogs() {
 	}
 }
 
-func (e *Engine) appendLog(proc string, pid int, domain, qtype, mode, replyIP, detail string, latencyMs int) {
-	if proc == "" {
-		proc = "system"
-	}
+func (e *Engine) appendLog(domain, qtype, mode, replyIP, detail string, latencyMs int) {
 	entry := model.DNSLogEntry{
 		ID:        fmt.Sprintf("dl-%d", e.logSeq.Add(1)),
 		Time:      time.Now().Format("15:04:05"),
-		Process:   proc,
-		PID:       pid,
 		Domain:    domain,
 		QType:     qtype,
 		Mode:      mode,

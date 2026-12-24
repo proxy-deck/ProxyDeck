@@ -94,30 +94,33 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         <div className="flex items-center gap-4 min-w-0 h-full">
           {platform === 'mac' && (
             <div className="wails-no-drag group flex items-center gap-2 shrink-0 pr-1">
-              <button
-                type="button"
-                title="关闭"
-                onClick={onClose}
-                className="w-3 h-3 rounded-full bg-[#ff5f57] border border-[#e0443e] inline-flex items-center justify-center text-[#4d0000] cursor-pointer"
-              >
-                <X className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
-              </button>
-              <button
-                type="button"
-                title="最小化"
-                onClick={onMinimize}
-                className="w-3 h-3 rounded-full bg-[#febc2e] border border-[#d89e24] inline-flex items-center justify-center text-[#5c3c00] cursor-pointer"
-              >
-                <Minus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
-              </button>
-              <button
-                type="button"
-                title="全屏 / 最大化"
-                onClick={onToggleMaximize}
-                className="w-3 h-3 rounded-full bg-[#28c840] border border-[#1aab29] inline-flex items-center justify-center text-[#004d00] cursor-pointer"
-              >
-                <Plus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
-              </button>
+              <Tooltip title="关闭" placement="bottom">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-3 h-3 rounded-full bg-[#ff5f57] border border-[#e0443e] inline-flex items-center justify-center text-[#4d0000] cursor-pointer"
+                >
+                  <X className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
+                </button>
+              </Tooltip>
+              <Tooltip title="最小化" placement="bottom">
+                <button
+                  type="button"
+                  onClick={onMinimize}
+                  className="w-3 h-3 rounded-full bg-[#febc2e] border border-[#d89e24] inline-flex items-center justify-center text-[#5c3c00] cursor-pointer"
+                >
+                  <Minus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
+                </button>
+              </Tooltip>
+              <Tooltip title="全屏 / 最大化" placement="bottom">
+                <button
+                  type="button"
+                  onClick={onToggleMaximize}
+                  className="w-3 h-3 rounded-full bg-[#28c840] border border-[#1aab29] inline-flex items-center justify-center text-[#004d00] cursor-pointer"
+                >
+                  <Plus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
+                </button>
+              </Tooltip>
             </div>
           )}
 
@@ -198,21 +201,21 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         {/* Right: telemetry + TUN switch + settings + win controls */}
         <div className="flex items-center gap-3 shrink-0 h-full">
           <div
-            className="hidden xl:flex items-center gap-3 px-2.5 py-1 rounded-[6px] border text-xs tabular-nums"
+            className="hidden xl:flex items-center gap-2.5 px-2.5 py-1 rounded-[6px] border text-xs tabular-nums whitespace-nowrap"
             style={{
               backgroundColor: token.colorFillAlter,
               borderColor: token.colorBorderSecondary,
               color: token.colorTextSecondary,
             }}
           >
-            <span className="flex items-center gap-1">
-              <ArrowUpRight className="w-3.5 h-3.5" style={{ color: primaryColor }} />
-              {formatBytes(upRate)}/s
+            <span className="flex items-center justify-between gap-1 w-[82px]">
+              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" style={{ color: primaryColor }} />
+              <span className="text-right">{formatBytes(upRate)}/s</span>
             </span>
-            <span className="w-[1px] h-3" style={{ backgroundColor: token.colorBorder }} />
-            <span className="flex items-center gap-1">
-              <ArrowDownLeft className="w-3.5 h-3.5 text-[#52c41a]" />
-              {formatBytes(downRate)}/s
+            <span className="w-[1px] h-3 shrink-0" style={{ backgroundColor: token.colorBorder }} />
+            <span className="flex items-center justify-between gap-1 w-[82px]">
+              <ArrowDownLeft className="w-3.5 h-3.5 shrink-0 text-[#52c41a]" />
+              <span className="text-right">{formatBytes(downRate)}/s</span>
             </span>
           </div>
 
@@ -251,33 +254,36 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               className="wails-no-drag flex items-center h-full ml-1 border-l"
               style={{ borderColor: token.colorBorderSecondary }}
             >
-              <button
-                type="button"
-                title="最小化"
-                onClick={onMinimize}
-                style={{ color: token.colorTextSecondary }}
-                className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="最大化"
-                onClick={onToggleMaximize}
-                style={{ color: token.colorTextSecondary }}
-                className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
-              >
-                <Square className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                title="关闭"
-                onClick={onClose}
-                style={{ color: token.colorTextSecondary }}
-                className="w-10 h-full inline-flex items-center justify-center hover:bg-[#e81123] hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <Tooltip title="最小化" placement="bottom">
+                <button
+                  type="button"
+                  onClick={onMinimize}
+                  style={{ color: token.colorTextSecondary }}
+                  className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip title="最大化" placement="bottom">
+                <button
+                  type="button"
+                  onClick={onToggleMaximize}
+                  style={{ color: token.colorTextSecondary }}
+                  className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
+                >
+                  <Square className="w-3 h-3" />
+                </button>
+              </Tooltip>
+              <Tooltip title="关闭" placement="bottom">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  style={{ color: token.colorTextSecondary }}
+                  className="w-10 h-full inline-flex items-center justify-center hover:bg-[#e81123] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
             </div>
           )}
         </div>

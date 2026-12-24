@@ -45,10 +45,10 @@ type ProxyNode struct {
 	UDP            bool        `json:"udp"`
 	Source         string      `json:"source"`
 	SubscriptionID string      `json:"subscriptionId,omitempty"`
-	Latency        int         `json:"latency"`                  // ms; 0 = untested, -1 = timeout/error
+	Latency        int         `json:"latency"`                // ms; 0 = untested, -1 = timeout/error
 	LastTestedAt   int64       `json:"lastTestedAt,omitempty"` // unix seconds of last latency test
 	LastError      string      `json:"lastError,omitempty"`    // failure reason from last latency test
-	Status         string      `json:"status"`  // online | timeout | unknown
+	Status         string      `json:"status"`                 // online | timeout | unknown
 	Remark         string      `json:"remark,omitempty"`
 	Raw            string      `json:"raw,omitempty"` // verbatim source URI or Clash proxy YAML/JSON for future re-parsing
 	Extra          *ProxyExtra `json:"extra,omitempty"`
@@ -108,8 +108,8 @@ type AddSubscriptionRequest struct {
 type ProxyGroup struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
-	Mode             string   `json:"mode"`                       // load-balance | chain
-	Strategy         string   `json:"strategy"`                   // round-robin | least-conn | lowest-latency | random
+	Mode             string   `json:"mode"`     // load-balance | chain
+	Strategy         string   `json:"strategy"` // round-robin | least-conn | lowest-latency | random
 	Members          []string `json:"members"`
 	Remark           string   `json:"remark,omitempty"`
 	ProbeIntervalSec int      `json:"probeIntervalSec,omitempty"` // health-check interval in seconds for lowest-latency (0 = manual only)
@@ -152,6 +152,19 @@ type GeoDBStatus struct {
 	Dir   string      `json:"dir"`
 	Ready bool        `json:"ready"`
 	Files []GeoDBFile `json:"files"`
+}
+
+// GeoDBProgress reports live download progress emitted while updating GeoDB files.
+type GeoDBProgress struct {
+	Stage      string `json:"stage"` // "starting" | "downloading" | "file-done" | "done" | "error"
+	File       string `json:"file,omitempty"`
+	FileIndex  int    `json:"fileIndex,omitempty"` // 1-based index of the current file
+	FileTotal  int    `json:"fileTotal"`
+	DoneFiles  int    `json:"doneFiles"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Percent    int    `json:"percent"`
+	Message    string `json:"message,omitempty"`
 }
 
 // RuleMatchResult is returned by the rule simulator.
@@ -208,9 +221,9 @@ type ConnectionLog struct {
 	ResolutionPath string `json:"resolutionPath,omitempty"`
 	// Count and FirstTime describe repeated events folded into this row when
 	// queried with aggregation (same process + matched rule).
-	Count        int                         `json:"count,omitempty"`
-	FirstTime    string                      `json:"firstTime,omitempty"`
-	Destinations []ConnectionLogDestination  `json:"destinations,omitempty"`
+	Count        int                        `json:"count,omitempty"`
+	FirstTime    string                     `json:"firstTime,omitempty"`
+	Destinations []ConnectionLogDestination `json:"destinations,omitempty"`
 }
 
 // ConnectionLogDestination summarizes repeated events to one destination address
@@ -356,8 +369,6 @@ type DNSCacheEntry struct {
 type DNSLogEntry struct {
 	ID        string `json:"id"`
 	Time      string `json:"time"`
-	Process   string `json:"process"`
-	PID       int    `json:"pid"`
 	Domain    string `json:"domain"`
 	QType     string `json:"qtype"`
 	Mode      string `json:"mode"` // FAKE-IP | DOH_CACHE | DOH_UPSTREAM | STATIC | EXCLUDED
@@ -391,16 +402,17 @@ type StaticDNSRule struct {
 
 // AppSettings holds desktop application preferences and kernel parameters.
 type AppSettings struct {
-	ThemeMode      string `json:"themeMode"`      // light | dark | system
-	PrimaryColor   string `json:"primaryColor"`   // hex string
-	WindowPlatform string `json:"windowPlatform"` // auto | mac | win
-	AutoStart      bool   `json:"autoStart"`
-	AutoStartTun   bool   `json:"autoStartTun"`
-	StartMinimized bool   `json:"startMinimized"`
-	CloseAction    string `json:"closeAction"` // tray | quit
-	TunName         string   `json:"tunName"`
-	TunMTU          int      `json:"tunMtu"`
-	LogRetention    int      `json:"logRetention"`
+	ThemeMode             string   `json:"themeMode"`      // light | dark | system
+	PrimaryColor          string   `json:"primaryColor"`   // hex string
+	WindowPlatform        string   `json:"windowPlatform"` // auto | mac | win
+	FlagFont              string   `json:"flagFont"`       // twemoji | noto | openmoji
+	AutoStart             bool     `json:"autoStart"`
+	AutoStartTun          bool     `json:"autoStartTun"`
+	StartMinimized        bool     `json:"startMinimized"`
+	CloseAction           string   `json:"closeAction"` // tray | quit
+	TunName               string   `json:"tunName"`
+	TunMTU                int      `json:"tunMtu"`
+	LogRetention          int      `json:"logRetention"`
 	LatencyTestURL        string   `json:"latencyTestUrl"`
 	LatencyTestURLs       []string `json:"latencyTestUrls"`
 	LatencyTestTimeoutSec int      `json:"latencyTestTimeoutSec"`

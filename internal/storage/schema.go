@@ -133,8 +133,6 @@ var schemaStatements = []string{
 		seq        INTEGER PRIMARY KEY AUTOINCREMENT,
 		id         TEXT NOT NULL,
 		time       TEXT NOT NULL,
-		process    TEXT NOT NULL,
-		pid        INTEGER NOT NULL,
 		domain     TEXT NOT NULL,
 		qtype      TEXT NOT NULL,
 		mode       TEXT NOT NULL,
@@ -145,7 +143,6 @@ var schemaStatements = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_dns_logs_mode ON dns_logs(mode)`,
 	`CREATE INDEX IF NOT EXISTS idx_dns_logs_domain ON dns_logs(domain)`,
-	`CREATE INDEX IF NOT EXISTS idx_dns_logs_process ON dns_logs(process)`,
 	`CREATE INDEX IF NOT EXISTS idx_dns_logs_created_at ON dns_logs(created_at DESC)`,
 }
 
@@ -172,16 +169,19 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("migrate sqlite column %s.%s: %w", c.table, c.column, err)
 		}
 	}
+	if err := d.dropLegacyDNSLogProcessColumns(); err != nil {
+		return fmt.Errorf("migrate sqlite dns_logs columns: %w", err)
+	}
 	if _, err := d.sqlDB.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return fmt.Errorf("set sqlite user_version: %w", err)
 	}
 	return nil
 }
 
-func (d *DB) ensureColumn(table, column, def string) error {
+func (d *DB) hasColumn(table, column string) (bool, error) {
 	rows, err := d.sqlDB.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -191,14 +191,43 @@ func (d *DB) ensureColumn(table, column, def string) error {
 		var dflt any
 		var pk int
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return err
+			return false, err
 		}
 		if name == column {
-			return nil
+			return true, nil
 		}
 	}
-	if err := rows.Err(); err != nil {
+	return false, rows.Err()
+}
+
+// dropLegacyDNSLogProcessColumns removes the obsolete process/pid columns from
+// dns_logs tables created before DNS request logs stopped attributing processes.
+func (d *DB) dropLegacyDNSLogProcessColumns() error {
+	hasProcess, err := d.hasColumn("dns_logs", "process")
+	if err != nil || !hasProcess {
 		return err
+	}
+	if _, err := d.sqlDB.Exec(`DROP INDEX IF EXISTS idx_dns_logs_process`); err != nil {
+		return err
+	}
+	if _, err := d.sqlDB.Exec(`ALTER TABLE dns_logs DROP COLUMN process`); err != nil {
+		return err
+	}
+	hasPID, err := d.hasColumn("dns_logs", "pid")
+	if err != nil || !hasPID {
+		return err
+	}
+	_, err = d.sqlDB.Exec(`ALTER TABLE dns_logs DROP COLUMN pid`)
+	return err
+}
+
+func (d *DB) ensureColumn(table, column, def string) error {
+	exists, err := d.hasColumn(table, column)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
 	}
 	_, err = d.sqlDB.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, def))
 	return err

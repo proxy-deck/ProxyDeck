@@ -16,6 +16,7 @@ import type {
   DNSLogEntry,
   DNSLogPage,
   DNSLogQuery,
+  GeoDBProgress,
   GeoDBStatus,
   ProxyGroup,
   ProxyNode,
@@ -173,6 +174,15 @@ export const api = {
   subscribeProxyLatency: (cb: (res: LatencyResultItem) => void): (() => void) => {
     try {
       return Events.On('proxy:latency', (evt: { data: LatencyResultItem }) => {
+        if (evt?.data) cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
+  },
+  subscribeGeoDBProgress: (cb: (progress: GeoDBProgress) => void): (() => void) => {
+    try {
+      return Events.On('geodb:progress', (evt: { data: GeoDBProgress }) => {
         if (evt?.data) cb(evt.data);
       });
     } catch {

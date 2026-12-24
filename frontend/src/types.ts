@@ -124,6 +124,18 @@ export interface GeoDBStatus {
   files: GeoDBFile[];
 }
 
+export interface GeoDBProgress {
+  stage: 'starting' | 'downloading' | 'file-done' | 'done' | 'error' | string;
+  file?: string;
+  fileIndex?: number;
+  fileTotal: number;
+  doneFiles: number;
+  downloaded: number;
+  total: number;
+  percent: number;
+  message?: string;
+}
+
 export interface RuleMatchResult {
   matched: boolean;
   index: number;
@@ -240,8 +252,6 @@ export interface DNSCacheEntry {
 export interface DNSLogEntry {
   id: string;
   time: string;
-  process: string;
-  pid: number;
   domain: string;
   qtype: string;
   mode: 'FAKE-IP' | 'DOH_CACHE' | 'DOH_UPSTREAM' | 'STATIC' | 'EXCLUDED' | string;
@@ -274,6 +284,7 @@ export interface AppSettings {
   themeMode: 'light' | 'dark' | 'system' | string;
   primaryColor: string;
   windowPlatform: 'auto' | 'mac' | 'win' | string;
+  flagFont: 'twemoji' | 'noto' | 'openmoji' | string;
   autoStart: boolean;
   autoStartTun: boolean;
   startMinimized: boolean;

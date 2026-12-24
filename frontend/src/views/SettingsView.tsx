@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, Divider, Input, InputNumber, Segmented, Select, Switch, Tag, theme } from 'antd';
-import { Check, Cpu, Database, Globe, Radio, Sliders, Sparkles } from 'lucide-react';
-import type { AppSettings, DNSConfig, ProxyGroup, ProxyNode, RuntimeInfo } from '../types';
-import { PRIMARY_COLORS } from '../utils/format';
+import { Alert, App, Button, Card, Divider, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { Check, Copy, Cpu, Database, FolderOpen, Globe, Plus, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
+import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGroup, ProxyNode, RuntimeInfo } from '../types';
+import { api, isWailsRuntime } from '../api/client';
+import { formatBytes, PRIMARY_COLORS } from '../utils/format';
+import { DEFAULT_FLAG_FONT_ID, FLAG_FONT_OPTIONS, flagFontFamily, resolveFlagFont } from '../constants/flagFonts';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -16,6 +18,21 @@ interface SettingsViewProps {
   onAddDoh: (name: string, url: string) => Promise<void>;
   onInstallHelper: () => Promise<void>;
   onUninstallHelper: () => Promise<void>;
+}
+
+const GEO_FILE_HINTS: Record<string, string> = {
+  'Country.mmdb': 'IP 国家 / 地区库',
+  'geoip.dat': 'GeoIP 分流规则库',
+  'geosite.dat': 'GeoSite 域名规则库',
+  'ASN.mmdb': 'ASN 自治系统库',
+};
+
+function formatGeoUpdatedAt(raw?: string): string {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -32,10 +49,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUninstallHelper,
 }) => {
   const { token } = theme.useToken();
+  const { message } = App.useApp();
   const [dnsDraft, setDnsDraft] = useState<DNSConfig>(dnsConfig);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(settings);
   const [newDohUrl, setNewDohUrl] = useState('');
   const [newTestUrl, setNewTestUrl] = useState('');
+  const [geoStatus, setGeoStatus] = useState<GeoDBStatus | null>(null);
+  const [geoProgress, setGeoProgress] = useState<GeoDBProgress | null>(null);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [updatingGeo, setUpdatingGeo] = useState(false);
 
   useEffect(() => {
     setDnsDraft(dnsConfig);
@@ -45,14 +67,88 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSettingsDraft(settings);
   }, [settings]);
 
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    api.rule.getGeoDBStatus().then(setGeoStatus).catch(() => {});
+    return api.subscribeGeoDBProgress((p) => {
+      setGeoProgress(p);
+      if (p.stage === 'error' && p.message) {
+        const msg = p.message;
+        setGeoError((prev) => (prev && prev.includes(msg) ? prev : prev ? `${prev}\n${msg}` : msg));
+      }
+    });
+  }, []);
+
+  const handleUpdateGeoDB = async () => {
+    if (!isWailsRuntime()) return;
+    setUpdatingGeo(true);
+    setGeoError(null);
+    setGeoProgress({ stage: 'starting', fileTotal: 0, doneFiles: 0, downloaded: 0, total: 0, percent: 0 });
+    try {
+      const next = await api.rule.updateGeoDB();
+      setGeoStatus(next);
+      setGeoProgress({ stage: 'done', fileTotal: next?.files?.length || 0, doneFiles: next?.files?.length || 0, downloaded: 0, total: 0, percent: 100 });
+      message.success('GeoDB 数据文件已更新');
+    } catch (err) {
+      const raw =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : (err as { message?: string } | null)?.message || JSON.stringify(err);
+      const msg = raw && raw !== '{}' ? raw : '未知错误';
+      setGeoError((prev) => (prev && prev.includes(msg) ? prev : prev ? `${prev}\n${msg}` : msg));
+      setGeoProgress((prev) => (prev ? { ...prev, stage: 'error' } : null));
+      message.error(`更新 GeoDB 失败：${msg}`);
+    } finally {
+      setUpdatingGeo(false);
+      api.rule
+        .getGeoDBStatus()
+        .then(setGeoStatus)
+        .catch(() => {});
+    }
+  };
+
+  const handleCopyGeoDir = async () => {
+    if (!geoStatus?.dir) return;
+    try {
+      await navigator.clipboard.writeText(geoStatus.dir);
+      message.success('已复制数据库目录路径');
+    } catch {
+      message.error('复制路径失败');
+    }
+  };
+
+  const geoFiles = geoStatus?.files || [];
+  const geoTotalBytes = geoFiles.reduce((sum, f) => sum + (f.exists ? f.sizeBytes : 0), 0);
+  const geoReadyCount = geoFiles.filter((f) => f.exists).length;
+
+  const handleAddTestUrl = () => {
+    const url = newTestUrl.trim();
+    if (!url) return;
+    const cur = settingsDraft.latencyTestUrls || [];
+    if (!cur.includes(url)) {
+      patchSettings({
+        latencyTestUrls: [...cur, url],
+        latencyTestUrl: settingsDraft.latencyTestUrl || url,
+      });
+    }
+    setNewTestUrl('');
+  };
+
   const patchSettings = async (partial: Partial<AppSettings>) => {
+    const prev = settingsDraft;
     const next = { ...settingsDraft, ...partial };
     setSettingsDraft(next);
-    await onSaveSettings(next);
+    try {
+      await onSaveSettings(next);
+    } catch {
+      setSettingsDraft(prev);
+    }
   };
 
   return (
-    <div className="space-y-4 w-full max-w-4xl mx-auto pb-6">
+    <div className="flex flex-col gap-4 w-full max-w-4xl mx-auto pb-6">
       <div>
         <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
           应用设置
@@ -100,18 +196,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {PRIMARY_COLORS.map((c) => {
                 const selected = settingsDraft.primaryColor === c.hex;
                 return (
-                  <button
-                    key={c.hex}
-                    type="button"
-                    title={c.name}
-                    onClick={() => patchSettings({ primaryColor: c.hex })}
-                    style={{ backgroundColor: c.hex }}
-                    className={`w-6 h-6 rounded-full inline-flex items-center justify-center transition-transform cursor-pointer ${
-                      selected ? 'ring-2 ring-offset-2 ring-black/30 scale-110' : 'hover:scale-105'
-                    }`}
-                  >
-                    {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
-                  </button>
+                  <Tooltip key={c.hex} title={c.name}>
+                    <button
+                      type="button"
+                      onClick={() => patchSettings({ primaryColor: c.hex })}
+                      style={{ backgroundColor: c.hex }}
+                      className={`w-6 h-6 rounded-full inline-flex items-center justify-center transition-transform cursor-pointer ${
+                        selected ? 'ring-2 ring-offset-2 ring-black/30 scale-110' : 'hover:scale-105'
+                      }`}
+                    >
+                      {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
+                    </button>
+                  </Tooltip>
                 );
               })}
             </div>
@@ -133,6 +229,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 { value: 'win', label: 'Windows（右侧）' },
               ]}
             />
+          </div>
+
+          <Divider style={{ margin: '12px 0' }} />
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="font-medium">节点旗帜字体</div>
+              <div className="opacity-60 mt-0.5">
+                Windows 不自带国旗 emoji 字形，切换内置旗帜字体样式（节点名中的 🇦🇪 等）
+              </div>
+              <div className="opacity-60 mt-0.5">{resolveFlagFont(settingsDraft.flagFont).description}</div>
+            </div>
+            <div className="flex items-center gap-3">
+              <span
+                className="text-lg leading-none whitespace-nowrap"
+                style={{ fontFamily: `${flagFontFamily(settingsDraft.flagFont)}, sans-serif` }}
+                aria-label="旗帜字体预览"
+              >
+                🇦🇪 🇦🇷 🇨🇳 🇺🇸 🇯🇵
+              </span>
+              <Select
+                value={settingsDraft.flagFont || DEFAULT_FLAG_FONT_ID}
+                onChange={(v) => patchSettings({ flagFont: String(v) })}
+                style={{ width: 176 }}
+                options={FLAG_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+              />
+            </div>
           </div>
         </div>
       </Card>
@@ -192,7 +315,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">启动时自动接管流量（TUN）</div>
-              <div className="opacity-60 mt-0.5">程序启动且具备管理员权限时自动开启 TUN + gVisor 协议栈</div>
+              <div className="opacity-60 mt-0.5">程序启动且后台服务运行中或具备管理员权限时自动开启 TUN + gVisor 协议栈</div>
             </div>
             <Switch checked={settingsDraft.autoStartTun} onChange={(v) => patchSettings({ autoStartTun: v })} />
           </div>
@@ -200,7 +323,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">启动时最小化到托盘</div>
-              <div className="opacity-60 mt-0.5">开机自启动后不弹出主窗口，静默驻留后台</div>
+              <div className="opacity-60 mt-0.5">程序启动后不弹出主窗口，静默驻留系统托盘</div>
             </div>
             <Switch checked={settingsDraft.startMinimized} onChange={(v) => patchSettings({ startMinimized: v })} />
           </div>
@@ -366,6 +489,183 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </Card>
 
+      {/* GeoDB */}
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <Database className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
+            GeoDB 数据库
+          </span>
+        }
+        extra={
+          geoStatus ? (
+            geoStatus.ready ? (
+              <Tag color="green" style={{ margin: 0 }}>
+                已就绪
+              </Tag>
+            ) : (
+              <Tag color="orange" style={{ margin: 0 }}>
+                缺少文件
+              </Tag>
+            )
+          ) : null
+        }
+      >
+        <div className="flex flex-col gap-3.5 text-xs">
+          {/* Header row: description + primary action */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="font-medium" style={{ color: token.colorText }}>
+                GeoIP / GeoSite / ASN 数据库文件
+              </div>
+              <div className="mt-0.5" style={{ color: token.colorTextSecondary }}>
+                用于分流规则中的地理库与 ASN 匹配
+              </div>
+            </div>
+            <Button
+              type="primary"
+              icon={<RefreshCw className={`w-3.5 h-3.5 ${updatingGeo ? 'animate-spin' : ''}`} />}
+              loading={updatingGeo}
+              disabled={!isWailsRuntime()}
+              onClick={handleUpdateGeoDB}
+              className="shrink-0 self-start sm:self-auto"
+            >
+              {updatingGeo ? '正在下载…' : geoStatus && !geoStatus.ready ? '下载 GeoDB' : '下载 / 更新 GeoDB'}
+            </Button>
+          </div>
+
+          {/* 2x2 file grid */}
+          {geoFiles.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {geoFiles.map((f) => {
+                const updatedLabel = formatGeoUpdatedAt(f.updatedAt);
+                const hint = GEO_FILE_HINTS[f.name];
+                const isActiveFile = updatingGeo && geoProgress?.file === f.name;
+                return (
+                  <div
+                    key={f.name}
+                    className="flex items-start justify-between gap-3 px-3 py-2.5 rounded-[8px] border transition-colors"
+                    style={{
+                      borderColor: isActiveFile ? token.colorPrimary : token.colorBorderSecondary,
+                      backgroundColor: token.colorFillAlter,
+                    }}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0 mt-1.5"
+                        style={{
+                          backgroundColor: f.exists ? '#52c41a' : '#faad14',
+                          boxShadow: f.exists ? '0 0 0 3px rgba(82, 196, 26, 0.14)' : '0 0 0 3px rgba(250, 173, 20, 0.14)',
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-mono font-medium truncate" style={{ color: token.colorText }}>
+                          {f.name}
+                        </div>
+                        {hint && (
+                          <div className="text-[11px] mt-0.5 truncate" style={{ color: token.colorTextSecondary }}>
+                            {hint}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end shrink-0 text-right">
+                      {f.exists ? (
+                        <span
+                          className="font-mono tabular-nums font-medium"
+                          style={{ color: token.colorSuccessText || '#52c41a' }}
+                        >
+                          {formatBytes(f.sizeBytes)}
+                        </span>
+                      ) : (
+                        <Tag color="orange" style={{ margin: 0, fontSize: 11, lineHeight: '18px' }}>
+                          未下载
+                        </Tag>
+                      )}
+                      {f.exists && updatedLabel && (
+                        <span
+                          className="font-mono tabular-nums text-[11px] mt-0.5"
+                          style={{ color: token.colorTextTertiary }}
+                        >
+                          {updatedLabel}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {updatingGeo && (
+            <div
+              className="px-3 py-2.5 rounded-[8px] border flex flex-col gap-1.5"
+              style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillAlter }}
+            >
+              <Progress
+                percent={geoProgress?.percent ?? 0}
+                status={geoProgress?.stage === 'error' ? 'exception' : 'active'}
+                size="small"
+              />
+              <div className="font-mono text-[11px]" style={{ color: token.colorTextSecondary }}>
+                {geoProgress?.stage === 'starting'
+                  ? '正在准备下载…'
+                  : geoProgress?.file
+                    ? `正在下载 ${geoProgress.file}（${geoProgress.fileIndex || 1}/${geoProgress.fileTotal || '?'}）`
+                    : '正在下载…'}
+                {geoProgress && geoProgress.total > 0
+                  ? ` · ${formatBytes(geoProgress.downloaded)} / ${formatBytes(geoProgress.total)}`
+                  : ''}
+              </div>
+            </div>
+          )}
+
+          {geoError && (
+            <Alert
+              type="error"
+              showIcon
+              message="GeoDB 下载失败"
+              description={<span className="whitespace-pre-wrap break-all font-mono">{geoError}</span>}
+            />
+          )}
+
+          {/* Footer: path + summary */}
+          <div
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <div className="flex items-center gap-1.5 min-w-0" style={{ color: token.colorTextSecondary }}>
+              <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70" />
+              <Tooltip title={geoStatus?.dir || '未初始化'}>
+                <span className="font-mono text-[11px] truncate">{geoStatus?.dir || '未初始化'}</span>
+              </Tooltip>
+              {geoStatus?.dir && (
+                <Tooltip title="复制路径">
+                  <button
+                    type="button"
+                    onClick={handleCopyGeoDir}
+                    className="p-0.5 rounded hover:opacity-100 opacity-60 transition-opacity cursor-pointer shrink-0"
+                    style={{ color: token.colorTextSecondary }}
+                    aria-label="复制数据库目录路径"
+                  >
+                    <Copy className="w-3 h-3" />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+            {geoFiles.length > 0 && (
+              <div
+                className="font-mono tabular-nums text-[11px] shrink-0"
+                style={{ color: token.colorTextTertiary }}
+              >
+                {geoReadyCount}/{geoFiles.length} 已就绪 · 共 {formatBytes(geoTotalBytes)}
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
+
       {/* Kernel & Logs */}
       <Card
         title={
@@ -375,138 +675,162 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
         }
       >
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-          <div>
-            <div className="mb-1.5 opacity-75">
-              TUN 虚拟网卡名 <span className="opacity-60">（macOS 填 utun 或留空自动分配）</span>
+        <div className="flex flex-col gap-5 text-xs">
+          {/* Section 1: Network & Log Limits */}
+          <div className="flex flex-col gap-3">
+            <div className="font-medium" style={{ color: token.colorText }}>
+              网络与日志
             </div>
-            <Input
-              value={settingsDraft.tunName}
-              onChange={(e) => setSettingsDraft({ ...settingsDraft, tunName: e.target.value })}
-              placeholder="utun"
-              className="font-mono"
-            />
-          </div>
-          <div>
-            <div className="mb-1.5 opacity-75">MTU 大小</div>
-            <Select
-              className="w-full font-mono"
-              value={settingsDraft.tunMtu}
-              onChange={(v) => setSettingsDraft({ ...settingsDraft, tunMtu: v })}
-              options={[
-                { value: 9000, label: '9000（推荐）' },
-                { value: 1500, label: '1500（标准以太网）' },
-                { value: 1400, label: '1400（兼容性优先）' },
-              ]}
-            />
-          </div>
-          <div>
-            <div className="mb-1.5 opacity-75">连接 / DNS 日志上限（SQLite）</div>
-            <Select
-              className="w-full font-mono"
-              value={settingsDraft.logRetention}
-              onChange={(v) => setSettingsDraft({ ...settingsDraft, logRetention: v })}
-              options={[
-                { value: 1000, label: '1000 条' },
-                { value: 5000, label: '5000 条' },
-                { value: 10000, label: '10000 条（上限）' },
-              ]}
-            />
-          </div>
-          <div>
-            <div className="mb-1.5 opacity-75">测速超时时间（秒）</div>
-            <InputNumber
-              min={1}
-              max={60}
-              className="w-full font-mono"
-              value={settingsDraft.latencyTestTimeoutSec || 5}
-              onChange={(v) =>
-                setSettingsDraft({
-                  ...settingsDraft,
-                  latencyTestTimeoutSec: Math.max(1, Math.min(60, Math.round(Number(v) || 5))),
-                })
-              }
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <div className="mb-1.5 opacity-75">
-              测速 / 健康检测 URL 列表 <span className="opacity-60">（新建代理组时可从中下拉选择）</span>
-            </div>
-            <div className="space-y-2">
-              <div className="flex gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+              <div>
+                <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
+                  TUN 虚拟网卡名
+                </div>
                 <Input
-                  value={newTestUrl}
-                  onChange={(e) => setNewTestUrl(e.target.value)}
-                  onPressEnter={() => {
-                    const url = newTestUrl.trim();
-                    if (!url) return;
-                    const cur = settingsDraft.latencyTestUrls || [];
-                    if (!cur.includes(url)) {
-                      patchSettings({
-                        latencyTestUrls: [...cur, url],
-                        latencyTestUrl: settingsDraft.latencyTestUrl || url,
-                      });
-                    }
-                    setNewTestUrl('');
-                  }}
-                  placeholder="http://cp.cloudflare.com/generate_204"
-                  className="font-mono flex-1"
+                  value={settingsDraft.tunName}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, tunName: e.target.value })}
+                  placeholder="utun"
+                  className="font-mono"
                 />
-                <Button
-                  onClick={() => {
-                    const url = newTestUrl.trim();
-                    if (!url) return;
-                    const cur = settingsDraft.latencyTestUrls || [];
-                    if (!cur.includes(url)) {
-                      patchSettings({
-                        latencyTestUrls: [...cur, url],
-                        latencyTestUrl: settingsDraft.latencyTestUrl || url,
-                      });
-                    }
-                    setNewTestUrl('');
-                  }}
-                >
-                  添加
-                </Button>
+                <div className="text-[11px] mt-1" style={{ color: token.colorTextTertiary }}>
+                  macOS 填 utun 或留空自动分配
+                </div>
               </div>
-              <div
-                className="rounded-[6px] border divide-y"
-                style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillAlter }}
-              >
-                {(settingsDraft.latencyTestUrls && settingsDraft.latencyTestUrls.length > 0
-                  ? settingsDraft.latencyTestUrls
-                  : ['http://cp.cloudflare.com/generate_204']
-                ).map((url) => {
-                  const isDefault = (settingsDraft.latencyTestUrl || '') === url;
-                  const list = settingsDraft.latencyTestUrls || [url];
-                  return (
-                    <div
-                      key={url}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5"
-                      style={{ borderColor: token.colorBorderSecondary }}
-                    >
-                      <span className="font-mono text-xs truncate" title={url}>
-                        {url}
-                      </span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {isDefault ? (
-                          <Tag color="blue" style={{ margin: 0 }}>
-                            默认
-                          </Tag>
-                        ) : (
-                          <Button
-                            type="link"
-                            size="small"
-                            style={{ padding: 0, height: 'auto' }}
-                            onClick={() => patchSettings({ latencyTestUrl: url })}
-                          >
-                            设为默认
-                          </Button>
-                        )}
+              <div>
+                <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
+                  MTU 大小
+                </div>
+                <Select
+                  className="w-full font-mono"
+                  value={settingsDraft.tunMtu}
+                  onChange={(v) => setSettingsDraft({ ...settingsDraft, tunMtu: v })}
+                  options={[
+                    { value: 9000, label: '9000（推荐）' },
+                    { value: 1500, label: '1500（标准以太网）' },
+                    { value: 1400, label: '1400（兼容性优先）' },
+                  ]}
+                />
+              </div>
+              <div>
+                <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
+                  连接 / DNS 日志上限
+                </div>
+                <Select
+                  className="w-full font-mono"
+                  value={settingsDraft.logRetention}
+                  onChange={(v) => setSettingsDraft({ ...settingsDraft, logRetention: v })}
+                  options={[
+                    { value: 1000, label: '1000 条' },
+                    { value: 5000, label: '5000 条' },
+                    { value: 10000, label: '10000 条（上限）' },
+                  ]}
+                />
+                <div className="text-[11px] mt-1" style={{ color: token.colorTextTertiary }}>
+                  SQLite 本地持久化上限
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <Divider style={{ margin: 0 }} />
+
+          {/* Section 2: Latency Test & Health Check */}
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="font-medium" style={{ color: token.colorText }}>
+                  测速与健康检测
+                </div>
+                <div className="mt-0.5" style={{ color: token.colorTextSecondary }}>
+                  新建代理组时可从下方 URL 列表中选择检测地址
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span style={{ color: token.colorTextSecondary }}>超时</span>
+                <InputNumber
+                  min={1}
+                  max={60}
+                  className="font-mono"
+                  style={{ width: 92 }}
+                  suffix="秒"
+                  value={settingsDraft.latencyTestTimeoutSec || 5}
+                  onChange={(v) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      latencyTestTimeoutSec: Math.max(1, Math.min(60, Math.round(Number(v) || 5))),
+                    })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <Input
+                value={newTestUrl}
+                onChange={(e) => setNewTestUrl(e.target.value)}
+                onPressEnter={handleAddTestUrl}
+                placeholder="http://cp.cloudflare.com/generate_204"
+                className="font-mono flex-1"
+              />
+              <Button icon={<Plus className="w-3.5 h-3.5" />} onClick={handleAddTestUrl}>
+                添加
+              </Button>
+            </div>
+
+            <div
+              className="rounded-[8px] border divide-y overflow-hidden"
+              style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillAlter }}
+            >
+              {(settingsDraft.latencyTestUrls && settingsDraft.latencyTestUrls.length > 0
+                ? settingsDraft.latencyTestUrls
+                : ['http://cp.cloudflare.com/generate_204']
+              ).map((url) => {
+                const isDefault = (settingsDraft.latencyTestUrl || '') === url;
+                const list = settingsDraft.latencyTestUrls || [url];
+                return (
+                  <div
+                    key={url}
+                    className="flex items-center justify-between gap-3 px-3 py-2"
+                    style={{ borderColor: token.colorBorderSecondary }}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: isDefault ? settingsDraft.primaryColor : 'transparent',
+                          border: isDefault ? 'none' : `1.5px solid ${token.colorBorder}`,
+                        }}
+                      />
+                      <Tooltip title={url}>
+                        <span
+                          className="font-mono text-xs truncate"
+                          style={{ color: isDefault ? token.colorText : token.colorTextSecondary }}
+                        >
+                          {url}
+                        </span>
+                      </Tooltip>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isDefault ? (
+                        <Tag color="blue" style={{ margin: 0, fontSize: 11, lineHeight: '18px' }}>
+                          默认
+                        </Tag>
+                      ) : (
+                        <Button
+                          type="link"
+                          size="small"
+                          style={{ padding: '0 4px', height: 'auto', fontSize: 12 }}
+                          onClick={() => patchSettings({ latencyTestUrl: url })}
+                        >
+                          设为默认
+                        </Button>
+                      )}
+                      <Tooltip title={list.length <= 1 ? '至少保留一个检测地址' : '删除'}>
                         <Button
                           type="text"
                           danger
                           size="small"
+                          icon={<Trash2 className="w-3.5 h-3.5" />}
                           disabled={list.length <= 1}
                           onClick={() => {
                             const next = list.filter((u) => u !== url);
@@ -515,21 +839,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               latencyTestUrl: isDefault ? next[0] || '' : settingsDraft.latencyTestUrl,
                             });
                           }}
-                        >
-                          删除
-                        </Button>
-                      </div>
+                          aria-label="删除检测地址"
+                        />
+                      </Tooltip>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-        </div>
-        <div className="flex justify-end mt-4">
-          <Button type="primary" onClick={() => onSaveSettings(settingsDraft)}>
-            保存设置
-          </Button>
+
+          {/* Footer */}
+          <div
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
+              修改网卡名、MTU、日志上限或测速超时后需点击保存；URL 列表变更即时生效
+            </span>
+            <Button type="primary" onClick={() => onSaveSettings(settingsDraft)} className="shrink-0 self-end sm:self-auto">
+              保存设置
+            </Button>
+          </div>
         </div>
       </Card>
     </div>

@@ -164,6 +164,7 @@ func (s *Server) handleSubscriptionFetch(w http.ResponseWriter, r *http.Request)
 		UsedGB:        res.UserInfo.UsedGB,
 		TotalGB:       res.UserInfo.TotalGB,
 		ExpireDate:    res.UserInfo.ExpireDate,
+		ProfileName:   res.ProfileName,
 		FetchedAt:     res.Fetched.Unix(),
 	})
 }

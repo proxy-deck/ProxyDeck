@@ -22,6 +22,7 @@ type FetchResult struct {
 	RuleProviders map[string]model.SubscriptionRuleProvider
 	SubRules      map[string][]string
 	UserInfo      UserInfo
+	ProfileName   string
 	Fetched       time.Time
 }
 
@@ -99,7 +100,8 @@ func (m *Manager) FetchWithTimeout(ctx context.Context, subURL, subID, subName s
 		return nil, err
 	}
 	ui := ParseUserInfo(resp.Header.Get("Subscription-Userinfo"))
-	slog.Info("subscription fetch completed", "sub_id", subID, "name", subName, "url", redactedURL, "status", resp.StatusCode, "bytes", len(body), "nodes", len(parsed.Nodes), "groups", len(parsed.ProxyGroups), "rules", len(parsed.Rules), "duration_ms", time.Since(start).Milliseconds())
+	profileName := ParseProfileName(resp.Header)
+	slog.Info("subscription fetch completed", "sub_id", subID, "name", subName, "profile_name", profileName, "url", redactedURL, "status", resp.StatusCode, "bytes", len(body), "nodes", len(parsed.Nodes), "groups", len(parsed.ProxyGroups), "rules", len(parsed.Rules), "duration_ms", time.Since(start).Milliseconds())
 	return &FetchResult{
 		Nodes:         parsed.Nodes,
 		ProxyGroups:   parsed.ProxyGroups,
@@ -107,6 +109,7 @@ func (m *Manager) FetchWithTimeout(ctx context.Context, subURL, subID, subName s
 		RuleProviders: parsed.RuleProviders,
 		SubRules:      parsed.SubRules,
 		UserInfo:      ui,
+		ProfileName:   profileName,
 		Fetched:       time.Now(),
 	}, nil
 }

@@ -120,6 +120,15 @@ func (s *AppService) UninstallHelper() (model.RuntimeInfo, error) {
 		slog.Error("uninstall helper daemon failed", "error", err)
 		return s.GetRuntimeInfo(), err
 	}
+	// Wait briefly for the helper process / socket to shut down cleanly.
+	if s.helper != nil {
+		for i := 0; i < 20; i++ {
+			if !s.helper.IsRunning() {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
 	slog.Info("helper daemon uninstalled")
 	return s.GetRuntimeInfo(), nil
 }
@@ -154,15 +163,23 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	if settings.LatencyTestTimeoutSec > 60 {
 		settings.LatencyTestTimeoutSec = 60
 	}
+	switch settings.FlagFont {
+	case "twemoji", "noto", "openmoji":
+	default:
+		settings.FlagFont = "twemoji"
+	}
+	prevAutoStart := s.store.Get().Settings.AutoStart
+	if prevAutoStart != settings.AutoStart {
+		if err := sys.SetAutoStart(settings.AutoStart, ""); err != nil {
+			slog.Error("autostart update failed", "enable", settings.AutoStart, "error", err)
+			return s.store.Get().Settings, err
+		}
+	}
 	if err := s.store.Update(func(cfg *model.Config) error {
 		cfg.Settings = settings
 		return nil
 	}); err != nil {
 		return settings, err
-	}
-	if err := sys.SetAutoStart(settings.AutoStart, ""); err != nil {
-		// Log non-fatal autostart error without failing settings save.
-		slog.Warn("autostart update warning", "error", err)
 	}
 	slog.Info("settings saved", "tun_name", settings.TunName, "tun_mtu", settings.TunMTU, "auto_start", settings.AutoStart, "auto_start_tun", settings.AutoStartTun, "log_retention", settings.LogRetention)
 	s.dns.SetLogRetention(settings.LogRetention)
@@ -249,15 +266,27 @@ func (s *AppService) WindowToggleMaximize() {
 	}
 }
 
+// StopTUNOnExit stops TUN in the privileged helper daemon (if running) and the local engine.
+func (s *AppService) StopTUNOnExit() {
+	if s.helper != nil && s.helper.IsRunning() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if _, err := s.helper.StopTUN(ctx); err != nil {
+			slog.Warn("stop helper TUN on exit failed", "error", err)
+		}
+		cancel()
+	}
+	if s.tun != nil {
+		_ = s.tun.Stop()
+	}
+}
+
 func (s *AppService) WindowClose() {
 	s.mu.Lock()
 	win := s.window
 	app := s.app
 	s.mu.Unlock()
 	if s.store.Get().Settings.CloseAction == "quit" {
-		if s.tun != nil {
-			_ = s.tun.Stop()
-		}
+		s.StopTUNOnExit()
 		if app != nil {
 			app.Quit()
 		}
@@ -272,9 +301,7 @@ func (s *AppService) Quit() {
 	s.mu.Lock()
 	app := s.app
 	s.mu.Unlock()
-	if s.tun != nil {
-		_ = s.tun.Stop()
-	}
+	s.StopTUNOnExit()
 	if app != nil {
 		app.Quit()
 	}

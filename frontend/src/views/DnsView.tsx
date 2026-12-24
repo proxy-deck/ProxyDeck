@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, theme } from 'antd';
+import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import { Database, Edit3, Plus, Radio, Search, Trash2 } from 'lucide-react';
 import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, StaticDNSRule } from '../types';
@@ -8,7 +8,7 @@ import { VirtualDataTable } from '../components/VirtualDataTable';
 
 const MAX_VISIBLE_DNS_LOGS = 100;
 
-type DNSLogSortKey = 'time' | 'process' | 'domain' | 'qtype' | 'mode' | 'replyIp' | 'detail' | 'latency';
+type DNSLogSortKey = 'time' | 'domain' | 'qtype' | 'mode' | 'replyIp' | 'detail' | 'latency';
 type CacheSortKey = 'domain' | 'recordType' | 'ip' | 'ttl' | 'source';
 type StaticSortKey = 'domain' | 'ip' | 'remark' | 'enabled';
 
@@ -108,8 +108,6 @@ export const DnsView: React.FC<DnsViewProps> = ({
           switch (key) {
             case 'time':
               return l.time;
-            case 'process':
-              return `${l.process}:${String(l.pid).padStart(8, '0')}`;
             case 'domain':
               return l.domain;
             case 'qtype':
@@ -218,39 +216,15 @@ export const DnsView: React.FC<DnsViewProps> = ({
         ),
       },
       {
-        id: 'process',
-        header: '请求进程 / PID',
-        size: 196,
-        minSize: 120,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const log = row.original;
-          return (
-            <div className="flex items-center gap-1.5 min-w-0 w-full">
-              <span
-                className="font-mono text-xs font-medium truncate min-w-0"
-                title={log.process}
-              >
-                {log.process}
-              </span>
-              <Tag
-                className="font-mono tabular-nums shrink-0"
-                style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5, height: 18 }}
-              >
-                {log.pid}
-              </Tag>
-            </div>
-          );
-        },
-      },
-      {
         id: 'domain',
         header: '查询域名',
         size: 190,
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => (
-          <div className="font-mono text-xs truncate w-full" title={row.original.domain}>{row.original.domain}</div>
+          <Tooltip title={row.original.domain}>
+            <div className="font-mono text-xs truncate w-full">{row.original.domain}</div>
+          </Tooltip>
         ),
       },
       {
@@ -281,13 +255,14 @@ export const DnsView: React.FC<DnsViewProps> = ({
         cell: ({ row }) => {
           const log = row.original;
           return (
-            <span
-              className="font-mono text-xs font-medium truncate w-full"
-              style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
-              title={log.replyIp}
-            >
-              {log.replyIp || '—'}
-            </span>
+            <Tooltip title={log.replyIp || undefined}>
+              <span
+                className="font-mono text-xs font-medium truncate w-full"
+                style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
+              >
+                {log.replyIp || '—'}
+              </span>
+            </Tooltip>
           );
         },
       },
@@ -298,7 +273,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 100,
         enableSorting: true,
         cell: ({ row }) => (
-          <div className="text-xs opacity-70 truncate w-full" title={row.original.detail}>{row.original.detail}</div>
+          <Tooltip title={row.original.detail || undefined}>
+            <div className="text-xs opacity-70 truncate w-full">{row.original.detail}</div>
+          </Tooltip>
         ),
       },
       {
@@ -325,7 +302,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 140,
         enableSorting: true,
         cell: ({ row }) => (
-          <span className="font-mono text-xs truncate w-full" title={row.original.domain}>{row.original.domain}</span>
+          <Tooltip title={row.original.domain}>
+            <span className="font-mono text-xs truncate w-full">{row.original.domain}</span>
+          </Tooltip>
         ),
       },
       {
@@ -343,9 +322,11 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 110,
         enableSorting: true,
         cell: ({ row }) => (
-          <span className="font-mono text-xs truncate w-full" style={{ color: token.colorPrimary }} title={row.original.ip}>
-            {row.original.ip}
-          </span>
+          <Tooltip title={row.original.ip}>
+            <span className="font-mono text-xs truncate w-full" style={{ color: token.colorPrimary }}>
+              {row.original.ip}
+            </span>
+          </Tooltip>
         ),
       },
       {
@@ -365,7 +346,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 80,
         enableSorting: true,
         cell: ({ row }) => (
-          <span className="text-xs opacity-65 truncate w-full" title={row.original.source}>{row.original.source}</span>
+          <Tooltip title={row.original.source}>
+            <span className="text-xs opacity-65 truncate w-full">{row.original.source}</span>
+          </Tooltip>
         ),
       },
       {
@@ -412,9 +395,11 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => (
-          <span className="font-mono text-xs font-medium truncate w-full" title={row.original.domain}>
-            {row.original.domain}
-          </span>
+          <Tooltip title={row.original.domain}>
+            <span className="font-mono text-xs font-medium truncate w-full">
+              {row.original.domain}
+            </span>
+          </Tooltip>
         ),
       },
       {
@@ -424,9 +409,11 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 110,
         enableSorting: true,
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-[#389e0d] truncate w-full" title={row.original.ip}>
-            {row.original.ip}
-          </span>
+          <Tooltip title={row.original.ip}>
+            <span className="font-mono text-xs text-[#389e0d] truncate w-full">
+              {row.original.ip}
+            </span>
+          </Tooltip>
         ),
       },
       {
@@ -436,9 +423,11 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 100,
         enableSorting: true,
         cell: ({ row }) => (
-          <span className="text-xs opacity-65 truncate w-full" title={row.original.remark}>
-            {row.original.remark || '—'}
-          </span>
+          <Tooltip title={row.original.remark || undefined}>
+            <span className="text-xs opacity-65 truncate w-full">
+              {row.original.remark || '—'}
+            </span>
+          </Tooltip>
         ),
       },
       {
@@ -506,7 +495,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
             className="mt-3 pt-3 border-t flex flex-wrap items-center gap-1.5 text-[11px] font-mono"
             style={{ borderColor: token.colorBorderSecondary, color: token.colorPrimary }}
           >
-            <Tag color="blue" style={{ margin: 0 }}>进程查询</Tag>→
+            <Tag color="blue" style={{ margin: 0 }}>发起查询</Tag>→
             <Tag color="blue" style={{ margin: 0 }}>返回 Fake-IP</Tag>→
             <Tag color="blue" style={{ margin: 0 }}>查表还原</Tag>→
             <Tag color="blue" style={{ margin: 0 }}>远端解析</Tag>
@@ -537,7 +526,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
             className="mt-3 pt-3 border-t flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-[#389e0d]"
             style={{ borderColor: token.colorBorderSecondary }}
           >
-            <Tag color="green" style={{ margin: 0 }}>进程查询</Tag>→
+            <Tag color="green" style={{ margin: 0 }}>发起查询</Tag>→
             <Tag color="green" style={{ margin: 0 }}>查本地缓存</Tag>→
             <Tag color="green" style={{ margin: 0 }}>经代理走 DoH</Tag>→
             <Tag color="green" style={{ margin: 0 }}>写入 TTL 缓存</Tag>
@@ -597,7 +586,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
                   prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
-                  placeholder="搜索进程、域名或 IP..."
+                  placeholder="搜索域名或 IP..."
                   allowClear
                   className="w-48"
                 />

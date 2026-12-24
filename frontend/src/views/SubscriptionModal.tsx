@@ -1,30 +1,45 @@
 import React, { useEffect, useState } from 'react';
 import { Form, Input, InputNumber, Modal, Switch } from 'antd';
-import type { AddSubscriptionRequest } from '../types';
+import type { AddSubscriptionRequest, Subscription } from '../types';
 
 interface SubscriptionModalProps {
   open: boolean;
+  editing?: Subscription | null;
   onCancel: () => void;
-  onAdd: (req: AddSubscriptionRequest) => Promise<void>;
+  onSave: (req: AddSubscriptionRequest) => Promise<void>;
 }
 
-export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({ open, onCancel, onAdd }) => {
+export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
+  open,
+  editing = null,
+  onCancel,
+  onSave,
+}) => {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  const isEdit = Boolean(editing);
 
   useEffect(() => {
-    if (open) {
-      form.resetFields();
+    if (!open) return;
+    form.resetFields();
+    if (editing) {
+      form.setFieldsValue({
+        name: editing.name,
+        url: editing.url,
+        autoUpdate: editing.autoUpdate,
+        intervalHours: editing.intervalHours || 12,
+      });
+    } else {
       form.setFieldsValue({ autoUpdate: true, intervalHours: 12 });
     }
-  }, [open, form]);
+  }, [open, editing, form]);
 
   const handleOk = async () => {
     const vals = await form.validateFields();
     setSaving(true);
     try {
-      await onAdd({
-        name: vals.name.trim(),
+      await onSave({
+        name: String(vals.name ?? '').trim(),
         url: vals.url.trim(),
         autoUpdate: Boolean(vals.autoUpdate),
         intervalHours: Number(vals.intervalHours) || 12,
@@ -37,8 +52,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({ open, onCa
   return (
     <Modal
       open={open}
-      title="导入 Clash 订阅链接"
-      okText="拉取节点列表"
+      title={isEdit ? '编辑 Clash 订阅' : '导入 Clash 订阅链接'}
+      okText={isEdit ? '保存' : '拉取节点列表'}
       cancelText="取消"
       confirmLoading={saving}
       onCancel={onCancel}
@@ -46,10 +61,18 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({ open, onCa
       destroyOnHidden
     >
       <Form form={form} layout="vertical" className="mt-3">
-        <Form.Item label="订阅名称" name="name" rules={[{ required: true, message: '请填写订阅名称' }]}>
-          <Input placeholder="例如：北美低延迟订阅" />
+        <Form.Item label="订阅名称（选填）" name="name">
+          <Input
+            placeholder={
+              isEdit ? '留空则保留当前名称' : '选填，留空则自动使用订阅返回的名称'
+            }
+          />
         </Form.Item>
-        <Form.Item label="Clash 订阅 URL" name="url" rules={[{ required: true, message: '请填写订阅链接' }]}>
+        <Form.Item
+          label="Clash 订阅 URL"
+          name="url"
+          rules={[{ required: true, message: '请填写订阅链接' }]}
+        >
           <Input.TextArea
             rows={3}
             className="font-mono text-xs"

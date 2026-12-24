@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,6 +86,117 @@ func TestSaveProxyPreservesLatencyAndStatus(t *testing.T) {
 	got := store.Get().Proxies[0]
 	if got.Latency != 245 || got.Status != "online" {
 		t.Fatalf("expected preserved latency=245 status=online, got latency=%d status=%s", got.Latency, got.Status)
+	}
+}
+
+func TestAddSubscriptionAutoName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("测试机场")))
+		_, _ = w.Write([]byte("proxies:\n  - { name: HK-A, type: trojan, server: 1.1.1.1, port: 443, password: pw }\n"))
+	}))
+	defer srv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+
+	sub, err := svc.AddSubscription(model.AddSubscriptionRequest{URL: srv.URL})
+	if err != nil {
+		t.Fatalf("add sub without name: %v", err)
+	}
+	if sub.Name != "测试机场" {
+		t.Fatalf("expected auto name 测试机场, got %q", sub.Name)
+	}
+	for _, p := range svc.ListProxies() {
+		if p.Source != "测试机场" {
+			t.Fatalf("expected node source to match subscription name, got %q", p.Source)
+		}
+	}
+
+	second, err := svc.AddSubscription(model.AddSubscriptionRequest{URL: srv.URL})
+	if err != nil {
+		t.Fatalf("add second sub without name: %v", err)
+	}
+	if second.Name != "测试机场 (2)" {
+		t.Fatalf("expected unique auto name 测试机场 (2), got %q", second.Name)
+	}
+}
+
+func TestUpdateSubscriptionRenamesSourcesAndFetchesNewURL(t *testing.T) {
+	firstHits := 0
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstHits++
+		_, _ = w.Write([]byte("proxies:\n  - { name: OldNode, type: trojan, server: 1.1.1.1, port: 443, password: pw }\n"))
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("proxies:\n  - { name: NewNode, type: trojan, server: 2.2.2.2, port: 443, password: pw }\n"))
+	}))
+	defer second.Close()
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}))
+	defer broken.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+
+	sub, err := svc.AddSubscription(model.AddSubscriptionRequest{Name: "Old", URL: first.URL})
+	if err != nil {
+		t.Fatalf("add sub: %v", err)
+	}
+
+	renamed, err := svc.UpdateSubscription(model.Subscription{
+		ID: sub.ID, Name: "Renamed", URL: first.URL, AutoUpdate: true, IntervalHours: 6,
+	})
+	if err != nil {
+		t.Fatalf("rename sub: %v", err)
+	}
+	if renamed.Name != "Renamed" || renamed.IntervalHours != 6 || !renamed.AutoUpdate {
+		t.Fatalf("unexpected renamed sub: %+v", renamed)
+	}
+	if firstHits != 1 {
+		t.Fatalf("rename should not refetch unchanged URL, hits=%d", firstHits)
+	}
+	for _, p := range svc.ListProxies() {
+		if p.Source != "Renamed" {
+			t.Fatalf("expected node source Renamed, got %q", p.Source)
+		}
+	}
+
+	moved, err := svc.UpdateSubscription(model.Subscription{
+		ID: sub.ID, Name: "Renamed 2", URL: second.URL, AutoUpdate: true, IntervalHours: 6,
+	})
+	if err != nil {
+		t.Fatalf("update sub URL: %v", err)
+	}
+	if moved.Name != "Renamed 2" || moved.NodeCount != 1 {
+		t.Fatalf("unexpected moved sub: %+v", moved)
+	}
+	proxies := svc.ListProxies()
+	if len(proxies) != 1 || proxies[0].Name != "NewNode" || proxies[0].Source != "Renamed 2" {
+		t.Fatalf("unexpected proxies after URL change: %+v", proxies)
+	}
+
+	if _, err := svc.UpdateSubscription(model.Subscription{
+		ID: sub.ID, Name: "Renamed 2", URL: broken.URL, AutoUpdate: true, IntervalHours: 6,
+	}); err == nil {
+		t.Fatalf("expected bad URL update to fail")
+	}
+	subs := svc.ListSubscriptions()
+	if len(subs) != 1 || subs[0].URL != second.URL {
+		t.Fatalf("bad URL update should roll back: %+v", subs)
+	}
+	proxies = svc.ListProxies()
+	if len(proxies) != 1 || proxies[0].Name != "NewNode" || proxies[0].Source != "Renamed 2" {
+		t.Fatalf("bad URL update should keep existing nodes: %+v", proxies)
 	}
 }
 

@@ -1,25 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Empty, Input, Modal, Popover, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { App, Button, Card, Empty, Input, Modal, Select, Switch, Tag, Tooltip, theme } from 'antd';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
-  Database,
   Edit3,
   FlaskConical,
   GripVertical,
   Layers,
   Lock,
   Plus,
-  RefreshCw,
   Search,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react';
-import type { GeoDBStatus, ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
-import { api, isWailsRuntime } from '../api/client';
+import type { ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
 import { isCatchAllRule, latencyColorClass } from '../utils/format';
 import { TargetPickerModal } from '../components/TargetPickerModal';
 import { VirtualDataTable } from '../components/VirtualDataTable';
@@ -81,28 +78,6 @@ export const RulesView: React.FC<RulesViewProps> = ({
   const [testProc, setTestProc] = useState('chrome.exe');
   const [testDomain, setTestDomain] = useState('api.example.com');
   const [simResult, setSimResult] = useState<RuleMatchResult | null>(null);
-  const [geoStatus, setGeoStatus] = useState<GeoDBStatus | null>(null);
-  const [updatingGeo, setUpdatingGeo] = useState(false);
-  const { message } = App.useApp();
-
-  useEffect(() => {
-    if (!isWailsRuntime()) return;
-    api.rule.getGeoDBStatus().then(setGeoStatus).catch(() => {});
-  }, []);
-
-  const handleUpdateGeoDB = async () => {
-    if (!isWailsRuntime()) return;
-    setUpdatingGeo(true);
-    try {
-      const next = await api.rule.updateGeoDB();
-      setGeoStatus(next);
-      message.success('GeoDB 数据文件已更新');
-    } catch (err) {
-      message.error(`更新 GeoDB 失败：${String(err)}`);
-    } finally {
-      setUpdatingGeo(false);
-    }
-  };
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -231,7 +206,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
           const isCatchAll = isCatchAllRule(rule);
           const isNextCatchAll = realIdx >= 0 && realIdx + 1 < rules.length && isCatchAllRule(rules[realIdx + 1]);
           return (
-            <div className="flex items-center gap-1 whitespace-nowrap">
+            <div
+              className="flex items-center gap-1 whitespace-nowrap"
+              onClick={(e) => e.stopPropagation()}
+            >
               {isCatchAll ? (
                 <Tooltip title="默认兜底规则固定在最底部">
                   <span className="w-4 h-4 inline-flex items-center justify-center opacity-40">
@@ -239,48 +217,51 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   </span>
                 </Tooltip>
               ) : (
-                <span
-                  draggable={canDrag}
-                  title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选后可拖拽'}
-                  onDragStart={(e) => {
-                    if (!canDrag) {
-                      e.preventDefault();
-                      return;
-                    }
-                    setDragId(rule.id);
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', rule.id);
-                  }}
-                  onDragEnd={() => {
-                    setDragId(null);
-                    setDragOverId(null);
-                  }}
-                  className={`w-4 h-4 inline-flex items-center justify-center ${
-                    canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
-                  }`}
-                >
-                  <GripVertical className="w-3.5 h-3.5" />
-                </span>
+                <Tooltip title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选后可拖拽'}>
+                  <span
+                    draggable={canDrag}
+                    onDragStart={(e) => {
+                      if (!canDrag) {
+                        e.preventDefault();
+                        return;
+                      }
+                      setDragId(rule.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', rule.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragId(null);
+                      setDragOverId(null);
+                    }}
+                    className={`w-4 h-4 inline-flex items-center justify-center ${
+                      canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
+                    }`}
+                  >
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </span>
+                </Tooltip>
               )}
               <span className="w-6 text-xs font-mono opacity-60 tabular-nums">#{realIdx + 1}</span>
-              <button
-                type="button"
-                disabled={isCatchAll || realIdx === 0}
-                onClick={() => moveRule(realIdx, -1)}
-                title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}
-                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
-                onClick={() => moveRule(realIdx, 1)}
-                title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}
-                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
+              <Tooltip title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}>
+                <button
+                  type="button"
+                  disabled={isCatchAll || realIdx === 0}
+                  onClick={() => moveRule(realIdx, -1)}
+                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}>
+                <button
+                  type="button"
+                  disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
+                  onClick={() => moveRule(realIdx, 1)}
+                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
             </div>
           );
         },
@@ -294,9 +275,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
         cell: ({ row }) => {
           const rule = row.original;
           return (
-            <div className="text-xs font-medium truncate w-full" title={getRuleName(rule)}>
-              {getRuleName(rule)}
-            </div>
+            <Tooltip title={getRuleName(rule)}>
+              <div className="text-xs font-medium truncate w-full">
+                {getRuleName(rule)}
+              </div>
+            </Tooltip>
           );
         },
       },
@@ -309,9 +292,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
         cell: ({ row }) => {
           const rule = row.original;
           return rule.processes?.length > 0 ? (
-            <div className="font-mono text-xs truncate select-text w-full" title={rule.processes.join('\n')}>
-              {rule.processes.join(', ')}
-            </div>
+            <Tooltip title={<div className="whitespace-pre-line font-mono text-xs">{rule.processes.join('\n')}</div>}>
+              <div className="font-mono text-xs truncate select-text w-full">
+                {rule.processes.join(', ')}
+              </div>
+            </Tooltip>
           ) : (
             <span className="text-xs opacity-40">不限进程</span>
           );
@@ -342,12 +327,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
                     </span>
                   </div>
                 ) : (
-                  <div
-                    className="font-mono text-xs truncate flex-1 min-w-0 select-text"
-                    title={(rule.dests?.length ? rule.dests : ['*']).join('\n')}
-                  >
-                    {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
-                  </div>
+                  <Tooltip title={<div className="whitespace-pre-line font-mono text-xs">{(rule.dests?.length ? rule.dests : ['*']).join('\n')}</div>}>
+                    <div className="font-mono text-xs truncate flex-1 min-w-0 select-text">
+                      {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
+                    </div>
+                  </Tooltip>
                 )}
                 {isSimHit && (
                   <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
@@ -356,13 +340,14 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 )}
               </div>
               {rule.note && (
-                <div
-                  className="text-[11px] mt-0.5 truncate"
-                  style={{ color: token.colorTextSecondary }}
-                  title={rule.note}
-                >
-                  {rule.note}
-                </div>
+                <Tooltip title={rule.note}>
+                  <div
+                    className="text-[11px] mt-0.5 truncate"
+                    style={{ color: token.colorTextSecondary }}
+                  >
+                    {rule.note}
+                  </div>
+                </Tooltip>
               )}
             </div>
           );
@@ -386,18 +371,51 @@ export const RulesView: React.FC<RulesViewProps> = ({
               : '遵循订阅代理组';
             const badgeColor = isOverride ? resolveTargetColor(rule.overrideTarget!) : 'geekblue';
             return (
-              <button
-                type="button"
-                onClick={() => openEdit(rule)}
+              <Tooltip
                 title={
                   isOverride
                     ? `使用 ${subName} 规则（保留 DIRECT/REJECT），其余命中统一走 ${badgeText}`
                     : `使用 ${subName} 规则里的代理组策略`
                 }
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEdit(rule);
+                  }}
+                  className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
+                >
+                  <Tag
+                    color={badgeColor}
+                    style={{
+                      margin: 0,
+                      maxWidth: '100%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {badgeText}
+                  </Tag>
+                  <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
+                </button>
+              </Tooltip>
+            );
+          }
+          return (
+            <Tooltip title="点击选择代理方式">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openTableTargetPicker(rule);
+                }}
                 className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
               >
                 <Tag
-                  color={badgeColor}
+                  color={resolveTargetColor(rule.target)}
                   style={{
                     margin: 0,
                     maxWidth: '100%',
@@ -407,34 +425,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
                     cursor: 'pointer',
                   }}
                 >
-                  {badgeText}
+                  {resolveTargetLabel(rule.target)}
                 </Tag>
                 <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
               </button>
-            );
-          }
-          return (
-            <button
-              type="button"
-              onClick={() => openTableTargetPicker(rule)}
-              title="点击选择代理方式"
-              className="max-w-full inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0 hover:opacity-80 transition-opacity"
-            >
-              <Tag
-                color={resolveTargetColor(rule.target)}
-                style={{
-                  margin: 0,
-                  maxWidth: '100%',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  cursor: 'pointer',
-                }}
-              >
-                {resolveTargetLabel(rule.target)}
-              </Tag>
-              <Edit3 className="w-3 h-3 opacity-35 shrink-0" />
-            </button>
+            </Tooltip>
           );
         },
       },
@@ -454,7 +449,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
               {activeCnt > 0 ? (
                 <button
                   type="button"
-                  onClick={onJumpConnections}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onJumpConnections();
+                  }}
                   className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#389e0d] hover:underline cursor-pointer bg-transparent border-0 p-0"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-[#52c41a]" />
@@ -479,7 +477,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
           const rule = row.original;
           const isCatchAll = isCatchAllRule(rule);
           return (
-            <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+            <div
+              className="inline-flex items-center justify-end gap-2 whitespace-nowrap"
+              onClick={(e) => e.stopPropagation()}
+            >
               <Switch size="small" checked={rule.enabled} onChange={(c) => onToggleRule(rule.id, c)} />
               <div className="inline-flex items-center gap-0.5">
                 <Button type="text" size="small" icon={<Edit3 className="w-3.5 h-3.5" />} onClick={() => openEdit(rule)} />
@@ -532,6 +533,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
       const isDragging = dragId === rule.id;
       const isDragOver = dragOverId === rule.id && !isCatchAll;
       return {
+        onDoubleClick: (e) => {
+          if ((e.target as HTMLElement).closest('button, [role="switch"]')) return;
+          openEdit(rule);
+        },
         onDragOver: (e) => {
           if (!dragId || isCatchAll || dragId === rule.id) return;
           e.preventDefault();
@@ -651,15 +656,16 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   />
                 </label>
               </div>
-              <Button
-                type="text"
-                size="small"
-                icon={<X className="w-3.5 h-3.5" />}
-                onClick={() => setSimOpen(false)}
-                title="关闭命中测试"
-                className="ml-auto shrink-0"
-                style={{ color: token.colorTextTertiary }}
-              />
+              <Tooltip title="关闭命中测试">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<X className="w-3.5 h-3.5" />}
+                  onClick={() => setSimOpen(false)}
+                  className="ml-auto shrink-0"
+                  style={{ color: token.colorTextTertiary }}
+                />
+              </Tooltip>
             </div>
 
             <div
@@ -686,13 +692,16 @@ export const RulesView: React.FC<RulesViewProps> = ({
                         #{simResult.index}
                       </span>
                     </span>
-                    <span
-                      className="font-semibold truncate max-w-[260px]"
-                      style={{ color: token.colorText }}
+                    <Tooltip
                       title={`${getRuleName(rule)} (${rule.processes.length > 0 ? rule.processes.join(', ') : '不限进程'} · ${rule.dests.join(', ')})`}
                     >
-                      {getRuleName(rule)}
-                    </span>
+                      <span
+                        className="font-semibold truncate max-w-[260px]"
+                        style={{ color: token.colorText }}
+                      >
+                        {getRuleName(rule)}
+                      </span>
+                    </Tooltip>
                     {simResult.subRule && (
                       <>
                         <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
@@ -806,52 +815,6 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 { value: 'DIRECT', label: '直连 / 阻断' },
               ]}
             />
-            <Popover
-              trigger="click"
-              placement="bottomRight"
-              title="GeoIP / GeoSite / ASN 数据库"
-              content={
-                <div className="w-[300px] space-y-2.5 text-xs">
-                  <div className="opacity-65 break-all font-mono">
-                    {geoStatus?.dir || '未初始化'}
-                  </div>
-                  <div className="space-y-1.5">
-                    {(geoStatus?.files || []).map((f) => (
-                      <div key={f.name} className="flex items-center justify-between gap-2">
-                        <span className="font-mono">{f.name}</span>
-                        {f.exists ? (
-                          <Tag color="green" style={{ margin: 0 }}>
-                            {(f.sizeBytes / 1024 / 1024).toFixed(1)} MB
-                          </Tag>
-                        ) : (
-                          <Tag color="orange" style={{ margin: 0 }}>
-                            未下载
-                          </Tag>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  <Button
-                    type="primary"
-                    size="small"
-                    block
-                    icon={<RefreshCw className="w-3 h-3" />}
-                    loading={updatingGeo}
-                    onClick={handleUpdateGeoDB}
-                  >
-                    下载 / 更新 GeoDB
-                  </Button>
-                </div>
-              }
-            >
-              <Button
-                type="text"
-                icon={<Database className="w-3.5 h-3.5" />}
-                style={geoStatus && !geoStatus.ready ? { color: token.colorWarning } : undefined}
-              >
-                GeoDB
-              </Button>
-            </Popover>
             <Button
               type="text"
               icon={<Terminal className="w-3.5 h-3.5" />}

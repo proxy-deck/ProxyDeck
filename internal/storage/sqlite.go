@@ -318,12 +318,10 @@ func (d *DB) InsertDNSLog(entry model.DNSLogEntry) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err := d.sqlDB.Exec(
-		`INSERT INTO dns_logs (id, time, process, pid, domain, qtype, mode, reply_ip, detail, latency_ms, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO dns_logs (id, time, domain, qtype, mode, reply_ip, detail, latency_ms, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.ID,
 		entry.Time,
-		entry.Process,
-		entry.PID,
 		entry.Domain,
 		entry.QType,
 		entry.Mode,
@@ -379,8 +377,8 @@ func (d *DB) QueryDNSLogs(q model.DNSLogQuery) (model.DNSLogPage, error) {
 
 	if search := strings.TrimSpace(q.Search); search != "" {
 		like := "%" + escapeLike(search) + "%"
-		clauses = append(clauses, "(process LIKE ? ESCAPE '\\' OR domain LIKE ? ESCAPE '\\' OR reply_ip LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\')")
-		args = append(args, like, like, like, like)
+		clauses = append(clauses, "(domain LIKE ? ESCAPE '\\' OR reply_ip LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like)
 	}
 
 	where := ""
@@ -399,7 +397,7 @@ func (d *DB) QueryDNSLogs(q model.DNSLogQuery) (model.DNSLogPage, error) {
 
 	queryArgs := append(append([]any{}, args...), limit)
 	rows, err := d.sqlDB.Query(
-		`SELECT id, time, process, pid, domain, qtype, mode, reply_ip, detail, latency_ms
+		`SELECT id, time, domain, qtype, mode, reply_ip, detail, latency_ms
 		 FROM dns_logs `+where+` ORDER BY seq DESC LIMIT ?`,
 		queryArgs...,
 	)
@@ -411,7 +409,7 @@ func (d *DB) QueryDNSLogs(q model.DNSLogQuery) (model.DNSLogPage, error) {
 	items := make([]model.DNSLogEntry, 0, limit)
 	for rows.Next() {
 		var e model.DNSLogEntry
-		if err := rows.Scan(&e.ID, &e.Time, &e.Process, &e.PID, &e.Domain, &e.QType, &e.Mode, &e.ReplyIP, &e.Detail, &e.LatencyMs); err != nil {
+		if err := rows.Scan(&e.ID, &e.Time, &e.Domain, &e.QType, &e.Mode, &e.ReplyIP, &e.Detail, &e.LatencyMs); err != nil {
 			return model.DNSLogPage{}, fmt.Errorf("scan dns log: %w", err)
 		}
 		items = append(items, e)

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Modal, Radio, Segmented, Select, Tag, theme } from 'antd';
+import { Input, Modal, Radio, Segmented, Select, Tag, Tooltip, theme } from 'antd';
 import { Edit3 } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, RoutingRule, Subscription } from '../types';
 import { TargetPickerModal } from '../components/TargetPickerModal';
@@ -270,32 +270,33 @@ export const RuleModal: React.FC<RuleModalProps> = ({
             <div className="opacity-75">出站策略 *</div>
 
             {destMode === 'custom' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setPickerFor('target');
-                  setTargetPickerOpen(true);
-                }}
-                title="点击选择代理方式"
-                className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-                style={{
-                  borderColor: token.colorBorder,
-                  backgroundColor: token.colorBgContainer,
-                  color: token.colorText,
-                  height: 36,
-                }}
-              >
-                <Tag
-                  color={resolveTargetColor(formTarget)}
-                  style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              <Tooltip title="点击选择代理方式">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerFor('target');
+                    setTargetPickerOpen(true);
+                  }}
+                  className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
+                  style={{
+                    borderColor: token.colorBorder,
+                    backgroundColor: token.colorBgContainer,
+                    color: token.colorText,
+                    height: 36,
+                  }}
                 >
-                  {resolveTargetLabel(formTarget)}
-                </Tag>
-                <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                  <Edit3 className="w-3 h-3" />
-                  点击选择
-                </span>
-              </button>
+                  <Tag
+                    color={resolveTargetColor(formTarget)}
+                    style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  >
+                    {resolveTargetLabel(formTarget)}
+                  </Tag>
+                  <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
+                    <Edit3 className="w-3 h-3" />
+                    点击选择
+                  </span>
+                </button>
+              </Tooltip>
             ) : (
               <div
                 className="rounded border p-3 space-y-2.5"
@@ -315,32 +316,33 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                 </Radio.Group>
 
                 {formSubMode === 'override' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPickerFor('override');
-                      setTargetPickerOpen(true);
-                    }}
-                    title="点击选择出站策略"
-                    className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-                    style={{
-                      borderColor: token.colorBorder,
-                      backgroundColor: token.colorBgContainer,
-                      color: token.colorText,
-                      height: 36,
-                    }}
-                  >
-                    <Tag
-                      color={resolveTargetColor(formOverrideTarget)}
-                      style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  <Tooltip title="点击选择出站策略">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerFor('override');
+                        setTargetPickerOpen(true);
+                      }}
+                      className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
+                      style={{
+                        borderColor: token.colorBorder,
+                        backgroundColor: token.colorBgContainer,
+                        color: token.colorText,
+                        height: 36,
+                      }}
                     >
-                      {resolveTargetLabel(formOverrideTarget)}
-                    </Tag>
-                    <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                      <Edit3 className="w-3 h-3" />
-                      点击选择
-                    </span>
-                  </button>
+                      <Tag
+                        color={resolveTargetColor(formOverrideTarget)}
+                        style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {resolveTargetLabel(formOverrideTarget)}
+                      </Tag>
+                      <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
+                        <Edit3 className="w-3 h-3" />
+                        点击选择
+                      </span>
+                    </button>
+                  </Tooltip>
                 )}
               </div>
             )}

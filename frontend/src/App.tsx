@@ -10,6 +10,7 @@ import { ConnectionsView } from './views/ConnectionsView';
 import { DnsView } from './views/DnsView';
 import { SettingsView } from './views/SettingsView';
 import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS } from './constants/defaults';
+import { flagFontFamily, flagFontStack } from './constants/flagFonts';
 import type {
   ActiveConnection,
   AppSettings,
@@ -304,7 +305,11 @@ const ProxyDeckShell: React.FC<{
       const info = await api.app.uninstallHelper();
       setRuntimeInfo(info);
       hide();
-      message.info('已卸载后台守护服务');
+      if (!info.helperInstalled && !info.helperRunning) {
+        message.info('已卸载后台守护服务');
+      } else {
+        message.warning('卸载命令已执行，但检测到服务或进程仍在运行，请稍后刷新或重试');
+      }
     } catch (err) {
       hide();
       message.error(`卸载后台服务失败：${String(err)}`);
@@ -444,6 +449,25 @@ const ProxyDeckShell: React.FC<{
                 }
               } catch (err) {
                 message.error(`拉取订阅失败：${String(err)}`);
+                throw err;
+              }
+            }}
+            onUpdateSub={async (sub) => {
+              try {
+                if (isWailsRuntime()) {
+                  const updated = await api.proxy.updateSub(sub);
+                  setSubscriptions(await api.proxy.listSubs());
+                  setProxies(await api.proxy.list());
+                  message.success(`订阅「${updated.name || sub.name}」已保存`);
+                } else {
+                  setSubscriptions((prev) =>
+                    prev.map((s) => (s.id === sub.id ? { ...s, ...sub } : s))
+                  );
+                  message.success(`订阅「${sub.name}」已保存`);
+                }
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                message.error(`保存订阅失败：${msg}`);
                 throw err;
               }
             }}
@@ -765,13 +789,19 @@ const ProxyDeckShell: React.FC<{
             proxyGroups={proxyGroups}
             resolveTargetLabel={resolveTargetLabel}
             onSaveSettings={async (next) => {
-              if (isWailsRuntime()) {
-                const saved = await api.app.saveSettings(next);
-                setSettings(saved);
-              } else {
-                setSettings(next);
+              try {
+                if (isWailsRuntime()) {
+                  const saved = await api.app.saveSettings(next);
+                  setSettings(saved);
+                } else {
+                  setSettings(next);
+                }
+                message.success('设置已保存');
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                message.error(`保存设置失败：${msg}`);
+                throw err;
               }
-              message.success('设置已保存');
             }}
             onInstallHelper={handleInstallHelper}
             onUninstallHelper={handleUninstallHelper}
@@ -844,6 +874,10 @@ export default function App() {
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
   }, [isDark]);
 
+  useEffect(() => {
+    document.documentElement.style.setProperty('--flag-font', flagFontFamily(settings.flagFont));
+  }, [settings.flagFont]);
+
   return (
     <ConfigProvider
       locale={zhCN}
@@ -852,6 +886,7 @@ export default function App() {
         token: {
           colorPrimary: settings.primaryColor || '#1677ff',
           borderRadius: 6,
+          fontFamily: flagFontStack(settings.flagFont),
         },
       }}
     >

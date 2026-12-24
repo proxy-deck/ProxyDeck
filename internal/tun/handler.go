@@ -35,8 +35,7 @@ func (e *Engine) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.
 	// soon as this callback returns; copy it before handing off to the goroutine.
 	query := append([]byte(nil), payload...)
 	go func() {
-		procName, pid := FindProcessByPort("udp", source.AddrString(), source.Port)
-		reply, err := e.dns.HandleDNS(context.Background(), query, procName, pid)
+		reply, err := e.dns.HandleDNS(context.Background(), query)
 		if err != nil || len(reply) == 0 {
 			return
 		}
@@ -194,8 +193,6 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 			}
 		}
 
-		procName, pid := FindProcessByPort("udp", source.AddrString(), source.Port)
-
 		// Handle DNS if it enters as a regular UDP session.
 		if destination.Port == 53 {
 			b := buf.NewPacket()
@@ -207,12 +204,14 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 					closeErr = err
 					return
 				}
-				reply, dnsErr := e.dns.HandleDNS(ctx, b.Bytes(), procName, pid)
+				reply, dnsErr := e.dns.HandleDNS(ctx, b.Bytes())
 				if dnsErr == nil && len(reply) > 0 {
 					_ = pc.WritePacket(buf.As(reply), src)
 				}
 			}
 		}
+
+		procName, pid := FindProcessByPort("udp", source.AddrString(), source.Port)
 
 		realIP := destination.AddrString()
 		fakeIP := ""

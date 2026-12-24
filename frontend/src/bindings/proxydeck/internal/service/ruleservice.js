@@ -64,6 +64,15 @@ export function SetDialer(fn) {
 }
 
 /**
+ * SetEventEmitter wires the frontend event emitter used for live GeoDB download progress.
+ * @param {any} emit
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetEventEmitter(emit) {
+    return $Call.ByID(103978969, emit);
+}
+
+/**
  * @param {any} fn
  * @returns {$CancellablePromise<void>}
  */

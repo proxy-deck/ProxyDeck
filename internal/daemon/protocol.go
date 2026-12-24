@@ -87,5 +87,6 @@ type FetchSubscriptionResponse struct {
 	UsedGB        float64                                   `json:"usedGb"`
 	TotalGB       float64                                   `json:"totalGb"`
 	ExpireDate    string                                    `json:"expireDate"`
+	ProfileName   string                                    `json:"profileName,omitempty"`
 	FetchedAt     int64                                     `json:"fetchedAt"`
 }

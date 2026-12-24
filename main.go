@@ -129,7 +129,7 @@ func main() {
 			trk.Stop()
 			subMgr.Stop()
 			proxySvc.StopGroupProber()
-			_ = tunEng.Stop()
+			appSvc.StopTUNOnExit()
 			_ = registry.Close()
 			_ = db.Close()
 		},
@@ -160,6 +160,9 @@ func main() {
 	proxySvc.SetEventEmitter(func(name string, data any) {
 		app.Event.Emit(name, data)
 	})
+	ruleSvc.SetEventEmitter(func(name string, data any) {
+		app.Event.Emit(name, data)
+	})
 	appSvc.AttachWails(app, win)
 
 	// Intercept window close according to settings.CloseAction.
@@ -169,7 +172,7 @@ func main() {
 			win.Hide()
 			return
 		}
-		_ = tunEng.Stop()
+		appSvc.StopTUNOnExit()
 	})
 
 	// System tray menu.

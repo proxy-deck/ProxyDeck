@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -95,7 +96,8 @@ func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, sub
 				TotalGB:    res.TotalGB,
 				ExpireDate: res.ExpireDate,
 			},
-			Fetched: fetchedAt,
+			ProfileName: res.ProfileName,
+			Fetched:     fetchedAt,
 		}, nil
 	}
 	return s.subs.Fetch(ctx, subURL, subID, subName)
@@ -108,8 +110,8 @@ func (s *ProxyService) ListSubscriptions() []model.Subscription {
 func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.Subscription, error) {
 	name := strings.TrimSpace(req.Name)
 	urlStr := strings.TrimSpace(req.URL)
-	if name == "" || urlStr == "" {
-		return model.Subscription{}, errors.New("订阅名称与 URL 不能为空")
+	if urlStr == "" {
+		return model.Subscription{}, errors.New("订阅 URL 不能为空")
 	}
 	if req.IntervalHours <= 0 {
 		req.IntervalHours = 12
@@ -119,6 +121,13 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 	if err != nil {
 		slog.Error("add subscription fetch failed", "sub_id", subID, "name", name, "error", err)
 		return model.Subscription{}, err
+	}
+	if name == "" {
+		name = autoSubscriptionName(fetched.ProfileName, urlStr, s.store.Get().Subscriptions)
+		// Nodes parsed during fetch carry the source label; apply the resolved name now.
+		for i := range fetched.Nodes {
+			fetched.Nodes[i].Source = name
+		}
 	}
 	sub := model.Subscription{
 		ID:            subID,
@@ -148,6 +157,36 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 	slog.Info("subscription added", "sub_id", subID, "name", name, "nodes", sub.NodeCount)
 	_ = s.RebuildRegistry()
 	return sub, nil
+}
+
+// autoSubscriptionName resolves the subscription name when the user leaves it
+// blank: prefer the name advertised by the subscription response, then the URL
+// host, and finally a generic label. Existing names get a numeric suffix so
+// node sources never collide.
+func autoSubscriptionName(profileName, rawURL string, existing []model.Subscription) string {
+	base := strings.TrimSpace(profileName)
+	if base == "" {
+		if u, err := url.Parse(rawURL); err == nil {
+			base = strings.TrimSpace(u.Hostname())
+		}
+	}
+	if base == "" {
+		base = "未命名订阅"
+	}
+	name := base
+	for i := 2; ; i++ {
+		taken := false
+		for _, sub := range existing {
+			if sub.Name == name {
+				taken = true
+				break
+			}
+		}
+		if !taken {
+			return name
+		}
+		name = fmt.Sprintf("%s (%d)", base, i)
+	}
 }
 
 func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
@@ -212,16 +251,101 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 }
 
 func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscription, error) {
+	id := strings.TrimSpace(sub.ID)
+	if id == "" {
+		return model.Subscription{}, errors.New("订阅 ID 不能为空")
+	}
+	var existing model.Subscription
+	found := false
+	for _, cur := range s.store.Get().Subscriptions {
+		if cur.ID == id {
+			existing = cur
+			found = true
+			break
+		}
+	}
+	if !found {
+		return model.Subscription{}, errors.New("未找到对应订阅源")
+	}
+	name := strings.TrimSpace(sub.Name)
+	if name == "" {
+		name = existing.Name
+	}
+	urlStr := strings.TrimSpace(sub.URL)
+	if urlStr == "" {
+		return model.Subscription{}, errors.New("订阅 URL 不能为空")
+	}
+	interval := sub.IntervalHours
+	if interval <= 0 {
+		interval = existing.IntervalHours
+	}
+	if interval <= 0 {
+		interval = 12
+	}
+	nameChanged := name != existing.Name
+	urlChanged := urlStr != existing.URL
+
+	updated := existing
+	updated.Name = name
+	updated.URL = urlStr
+	updated.AutoUpdate = sub.AutoUpdate
+	updated.IntervalHours = interval
+
 	err := s.store.Update(func(cfg *model.Config) error {
 		for i := range cfg.Subscriptions {
-			if cfg.Subscriptions[i].ID == sub.ID {
-				cfg.Subscriptions[i] = sub
-				return nil
+			if cfg.Subscriptions[i].ID != id {
+				continue
 			}
+			cfg.Subscriptions[i] = updated
+			if nameChanged {
+				for j := range cfg.Proxies {
+					p := &cfg.Proxies[j]
+					if p.SubscriptionID == id || p.Source == existing.Name {
+						p.Source = name
+					}
+				}
+			}
+			return nil
 		}
 		return errors.New("未找到对应订阅源")
 	})
-	return sub, err
+	if err != nil {
+		slog.Error("update subscription save failed", "sub_id", id, "error", err)
+		return model.Subscription{}, err
+	}
+
+	if urlChanged {
+		synced, syncErr := s.SyncSubscription(id)
+		if syncErr != nil {
+			// Roll back the saved subscription so an unreachable URL cannot replace a working source.
+			_ = s.store.Update(func(cfg *model.Config) error {
+				for i := range cfg.Subscriptions {
+					if cfg.Subscriptions[i].ID != id {
+						continue
+					}
+					cfg.Subscriptions[i] = existing
+					if nameChanged {
+						for j := range cfg.Proxies {
+							p := &cfg.Proxies[j]
+							if p.SubscriptionID == id || p.Source == name {
+								p.Source = existing.Name
+							}
+						}
+					}
+					return nil
+				}
+				return nil
+			})
+			_ = s.RebuildRegistry()
+			return existing, syncErr
+		}
+		slog.Info("subscription updated", "sub_id", id, "name", synced.Name, "url_changed", true)
+		return synced, nil
+	}
+
+	slog.Info("subscription updated", "sub_id", id, "name", updated.Name)
+	_ = s.RebuildRegistry()
+	return updated, nil
 }
 
 func mergePreservedGroupSelections(existing, incoming []model.SubscriptionProxyGroup) []model.SubscriptionProxyGroup {

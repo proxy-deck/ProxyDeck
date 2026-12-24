@@ -49,7 +49,7 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
     <Drawer
       open={subscription !== null}
       title={subscription ? `${subscription.name} · 订阅策略` : '订阅策略'}
-      width={600}
+      size={600}
       onClose={onClose}
       destroyOnHidden
     >

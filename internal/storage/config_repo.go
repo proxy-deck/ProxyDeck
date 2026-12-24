@@ -11,16 +11,17 @@ import (
 )
 
 const (
-	settingThemeMode       = "theme_mode"
-	settingPrimaryColor    = "primary_color"
-	settingWindowPlatform  = "window_platform"
-	settingAutoStart       = "auto_start"
-	settingAutoStartTun    = "auto_start_tun"
-	settingStartMinimized  = "start_minimized"
-	settingCloseAction     = "close_action"
-	settingTunName         = "tun_name"
-	settingTunMTU          = "tun_mtu"
-	settingLogRetention    = "log_retention"
+	settingThemeMode             = "theme_mode"
+	settingPrimaryColor          = "primary_color"
+	settingWindowPlatform        = "window_platform"
+	settingFlagFont              = "flag_font"
+	settingAutoStart             = "auto_start"
+	settingAutoStartTun          = "auto_start_tun"
+	settingStartMinimized        = "start_minimized"
+	settingCloseAction           = "close_action"
+	settingTunName               = "tun_name"
+	settingTunMTU                = "tun_mtu"
+	settingLogRetention          = "log_retention"
 	settingLatencyTestURL        = "latency_test_url"
 	settingLatencyTestURLs       = "latency_test_urls"
 	settingLatencyTestTimeoutSec = "latency_test_timeout_sec"
@@ -275,6 +276,7 @@ func saveSettingsTx(tx *sql.Tx, cfg model.Config) error {
 		{settingThemeMode, cfg.Settings.ThemeMode},
 		{settingPrimaryColor, cfg.Settings.PrimaryColor},
 		{settingWindowPlatform, cfg.Settings.WindowPlatform},
+		{settingFlagFont, cfg.Settings.FlagFont},
 		{settingAutoStart, strconv.FormatBool(cfg.Settings.AutoStart)},
 		{settingAutoStartTun, strconv.FormatBool(cfg.Settings.AutoStartTun)},
 		{settingStartMinimized, strconv.FormatBool(cfg.Settings.StartMinimized)},
@@ -579,6 +581,7 @@ func (d *DB) loadSettingsLocked(cfg *model.Config) error {
 	cfg.Settings.ThemeMode = kv[settingThemeMode]
 	cfg.Settings.PrimaryColor = kv[settingPrimaryColor]
 	cfg.Settings.WindowPlatform = kv[settingWindowPlatform]
+	cfg.Settings.FlagFont = kv[settingFlagFont]
 	cfg.Settings.AutoStart, _ = strconv.ParseBool(kv[settingAutoStart])
 	cfg.Settings.AutoStartTun, _ = strconv.ParseBool(kv[settingAutoStartTun])
 	cfg.Settings.StartMinimized, _ = strconv.ParseBool(kv[settingStartMinimized])

@@ -66,6 +66,14 @@ export function SaveSettings(settings) {
 }
 
 /**
+ * StopTUNOnExit stops TUN in the privileged helper daemon (if running) and the local engine.
+ * @returns {$CancellablePromise<void>}
+ */
+export function StopTUNOnExit() {
+    return $Call.ByID(3725317662);
+}
+
+/**
  * SyncHelperConfig pushes the current config snapshot to the running helper daemon.
  * @returns {$CancellablePromise<void>}
  */

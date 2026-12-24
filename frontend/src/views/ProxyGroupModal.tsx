@@ -175,7 +175,21 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
       onCancel={onCancel}
       onOk={handleOk}
       width={720}
+      centered
       destroyOnHidden
+      styles={{
+        container: {
+          display: 'flex',
+          flexDirection: 'column',
+          maxHeight: 'calc(100vh - 32px)',
+        },
+        body: {
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+        },
+      }}
     >
       <div className="space-y-4 mt-3 text-xs">
         {/* Basic Info */}
@@ -381,27 +395,9 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="opacity-75">选择成员节点（至少选 2 个）</span>
-            <div className="flex items-center gap-3 text-[11px]">
-              <span className="opacity-60 tabular-nums">
-                {candidates.length} / {proxies.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (allCandidatesSelected) {
-                    const removeSet = new Set(candidates.map((c) => c.id));
-                    setMembers((prev) => prev.filter((id) => !removeSet.has(id)));
-                  } else {
-                    setMembers((prev) =>
-                      Array.from(new Set([...prev, ...candidates.map((p) => p.id)]))
-                    );
-                  }
-                }}
-                className="text-[#1677ff] cursor-pointer hover:underline"
-              >
-                {allCandidatesSelected ? '取消当前全选' : '全选当前'}
-              </button>
-            </div>
+            <span className="text-[11px] opacity-60 tabular-nums">
+              筛选结果 {candidates.length} / {proxies.length}
+            </span>
           </div>
 
           <div className="flex gap-2">
@@ -411,10 +407,27 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="搜索节点名、主机、协议..."
               allowClear
-              className="flex-1"
+              className="flex-1 min-w-0"
             />
+            <Button
+              className="shrink-0"
+              type={search.trim() ? 'primary' : 'default'}
+              disabled={candidates.length === 0}
+              onClick={() => {
+                if (allCandidatesSelected) {
+                  const removeSet = new Set(candidates.map((c) => c.id));
+                  setMembers((prev) => prev.filter((id) => !removeSet.has(id)));
+                } else {
+                  setMembers((prev) =>
+                    Array.from(new Set([...prev, ...candidates.map((p) => p.id)]))
+                  );
+                }
+              }}
+            >
+              {allCandidatesSelected ? '取消全选' : '全选当前'}
+            </Button>
             <Select
-              className="w-40 shrink-0"
+              className="w-36 shrink-0"
               value={sourceFilter}
               onChange={setSourceFilter}
               options={[
@@ -423,7 +436,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
               ]}
             />
             <Select
-              className="w-36 shrink-0"
+              className="w-32 shrink-0"
               value={sortBy}
               onChange={setSortBy}
               suffixIcon={<ArrowUpDown className="w-3 h-3 opacity-55" />}

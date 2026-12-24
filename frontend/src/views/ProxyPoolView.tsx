@@ -7,11 +7,13 @@ import {
   ChevronRight,
   Clock,
   Edit3,
+  Eye,
   Layers,
   Link2,
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -63,6 +65,7 @@ interface ProxyPoolViewProps {
   onTestGroup: (source: string) => Promise<void>;
   onTestAll: () => Promise<void>;
   onAddSub: (req: AddSubscriptionRequest) => Promise<void>;
+  onUpdateSub: (sub: Subscription) => Promise<void>;
   onSyncSub: (sub: Subscription) => Promise<void>;
   onSyncSubs: (subs: Subscription[]) => Promise<Record<string, string>>;
   onToggleSubAuto: (sub: Subscription, autoUpdate: boolean) => Promise<void>;
@@ -84,6 +87,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   onTestGroup,
   onTestAll,
   onAddSub,
+  onUpdateSub,
   onSyncSub,
   onSyncSubs,
   onToggleSubAuto,
@@ -100,6 +104,18 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+
+  const isGroupCollapsed = useCallback(
+    (source: string) => {
+      const override = collapsed[source];
+      if (override !== undefined) return override;
+      // Search / source filtering should reveal matching nodes immediately.
+      if (search.trim() || sourceFilter !== 'ALL') return false;
+      // Subscriptions are collapsed by default; manually added nodes stay expanded.
+      return source !== '手动添加';
+    },
+    [collapsed, search, sourceFilter]
+  );
 
   useEffect(() => {
     if (subTab !== 'groups' && subTab !== 'nodes') return;
@@ -130,6 +146,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [editingProxy, setEditingProxy] = useState<ProxyNode | null>(null);
   const [subModalOpen, setSubModalOpen] = useState(false);
+  const [editingSub, setEditingSub] = useState<Subscription | null>(null);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ProxyGroup | null>(null);
   const [policyDrawerSubId, setPolicyDrawerSubId] = useState<string | null>(null);
@@ -230,7 +247,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
         items: group.items,
         lastUpdated: subscriptionByName.get(group.source)?.lastUpdated,
       });
-      if (collapsed[group.source]) continue;
+      if (isGroupCollapsed(group.source)) continue;
       for (const node of group.items) {
         seen.add(node.id);
         const existing = cache.get(node.id);
@@ -253,7 +270,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
       }
     }
     return rows;
-  }, [sortedGroupedProxies, subscriptionByName, collapsed]);
+  }, [sortedGroupedProxies, subscriptionByName, isGroupCollapsed]);
 
   const renderGroupHeader = useCallback(
     (
@@ -270,7 +287,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
       const isManual = row.source === '手动添加';
       const groupTesting = testingAll || (testJob?.kind === 'group' && testJob.source === row.source);
       const lastUpdatedSec = parseLocalDateTimeSec(row.lastUpdated);
-      const isCollapsed = Boolean(collapsed[row.source]);
+      const isCollapsed = isGroupCollapsed(row.source);
       return (
         <div
           className="flex items-center justify-between gap-2 cursor-pointer select-none w-full"
@@ -279,43 +296,50 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
               options.scrollToGroupTop();
               return;
             }
-            setCollapsed((prev) => ({ ...prev, [row.source]: !prev[row.source] }));
+            setCollapsed((prev) => ({ ...prev, [row.source]: !isCollapsed }));
           }}
-          title={options?.isSticky ? '点击回到分组顶部' : undefined}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <ChevronDown
-              className="w-4 h-4 opacity-50 shrink-0 table-group-chevron"
-              data-collapsed={isCollapsed ? 'true' : 'false'}
-            />
-            <span className="font-medium text-xs truncate" style={{ color: token.colorText }} title={row.source}>
-              {row.source}
-            </span>
+            <Tooltip title={options?.isSticky ? '点击回到分组顶部' : undefined}>
+              <ChevronDown
+                className="w-4 h-4 opacity-50 shrink-0 table-group-chevron"
+                data-collapsed={isCollapsed ? 'true' : 'false'}
+              />
+            </Tooltip>
+            <Tooltip title={row.source}>
+              <span className="font-medium text-xs truncate" style={{ color: token.colorText }}>
+                {row.source}
+              </span>
+            </Tooltip>
             <Tag color={isManual ? 'default' : 'geekblue'} style={{ margin: 0 }}>
               {row.items.length} 个节点
             </Tag>
             {testedCount > 0 ? (
-              <Tag
-                color={availableCount > 0 ? 'success' : 'error'}
-                style={{ margin: 0 }}
-                title={`已测速 ${testedCount} / ${row.items.length} 个节点`}
-              >
-                {availableCount} 个可用
-              </Tag>
+              <Tooltip title={`已测速 ${testedCount} / ${row.items.length} 个节点`}>
+                <Tag
+                  color={availableCount > 0 ? 'success' : 'error'}
+                  style={{ margin: 0 }}
+                >
+                  {availableCount} 个可用
+                </Tag>
+              </Tooltip>
             ) : (
-              <Tag color="default" style={{ margin: 0 }} title="尚未进行测速">
-                未测速
-              </Tag>
+              <Tooltip title="尚未进行测速">
+                <Tag color="default" style={{ margin: 0 }}>
+                  未测速
+                </Tag>
+              </Tooltip>
             )}
             {lastUpdatedSec > 0 && (
-              <span
-                className="inline-flex items-center gap-1 text-[11px] font-normal whitespace-nowrap tabular-nums"
-                style={{ color: token.colorTextSecondary }}
-                title={`上次更新：${row.lastUpdated}`}
-              >
-                <Clock className="w-3 h-3 opacity-70" />
-                {formatRelativeAgo(lastUpdatedSec, nowSec)}
-              </span>
+              <Tooltip title={`上次更新：${row.lastUpdated}`}>
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] font-normal whitespace-nowrap tabular-nums"
+                  style={{ color: token.colorTextSecondary }}
+                >
+                  <Clock className="w-3 h-3 opacity-70" />
+                  {formatRelativeAgo(lastUpdatedSec, nowSec)}
+                </span>
+              </Tooltip>
             )}
           </div>
           <div onClick={(e) => e.stopPropagation()}>
@@ -334,7 +358,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [collapsed, isTesting, nowSec, testJob, testingAll, token.colorText, token.colorTextSecondary]
+    [isGroupCollapsed, isTesting, nowSec, testJob, testingAll, token.colorText, token.colorTextSecondary]
   );
 
   const nodeSorting = useMemo<SortingState>(
@@ -380,18 +404,24 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           if (item.kind === 'group') return null;
           const p = item.node;
           return (
-            <div className="pl-5 min-w-0 w-full">
-              <div className="font-medium truncate text-[13px]" style={{ color: token.colorText }} title={p.name}>
-                {p.name}
-              </div>
-              {p.remark && (
-                <div
-                  className="text-[11px] truncate leading-tight"
-                  style={{ color: token.colorTextSecondary }}
-                  title={p.remark}
+            <div className="pl-5 min-w-0 w-full flex items-center gap-2">
+              <Tooltip title={p.name}>
+                <span
+                  className="font-medium truncate text-[13px] min-w-0"
+                  style={{ color: token.colorText }}
                 >
-                  {p.remark}
-                </div>
+                  {p.name}
+                </span>
+              </Tooltip>
+              {p.remark && (
+                <Tooltip title={p.remark}>
+                  <span
+                    className="text-[11px] truncate min-w-0 flex-1"
+                    style={{ color: token.colorTextSecondary }}
+                  >
+                    {p.remark}
+                  </span>
+                </Tooltip>
               )}
             </div>
           );
@@ -434,13 +464,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           if (item.kind === 'group') return null;
           const p = item.node;
           return (
-            <span
-              className="font-mono text-xs truncate"
-              style={{ color: token.colorTextSecondary }}
-              title={`${p.host}:${p.port}`}
-            >
-              {p.host}:{p.port}
-            </span>
+            <Tooltip title={`${p.host}:${p.port}`}>
+              <span
+                className="font-mono text-xs truncate"
+                style={{ color: token.colorTextSecondary }}
+              >
+                {p.host}:{p.port}
+              </span>
+            </Tooltip>
           );
         },
       },
@@ -485,20 +516,18 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
             (testJob?.kind === 'node' && testJob.id === p.id);
           const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
           const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
+          const btnTooltip = isNodePending
+            ? '正在测速...'
+            : isTesting
+            ? '测速任务进行中，结果会实时更新'
+            : errorText
+            ? undefined
+            : '点击重新测速';
           const btn = (
             <button
               type="button"
               disabled={isTesting}
               onClick={() => handleTestOne(p.id)}
-              title={
-                isNodePending
-                  ? '正在测速...'
-                  : isTesting
-                  ? '测速任务进行中，结果会实时更新'
-                  : errorText
-                  ? undefined
-                  : '点击重新测速'
-              }
               className={`tabular-nums font-medium text-xs whitespace-nowrap bg-transparent border-0 p-0 ${
                 isNodePending
                   ? 'inline-flex items-center gap-1 opacity-70 cursor-wait'
@@ -543,7 +572,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
               </Tooltip>
             );
           }
-          return btn;
+          return btnTooltip ? <Tooltip title={btnTooltip}>{btn}</Tooltip> : btn;
         },
       },
       {
@@ -560,17 +589,18 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           const p = item.node;
           return (
             <div className="inline-flex items-center gap-1 whitespace-nowrap">
-              <Button
-                type="text"
-                size="small"
-                icon={<Edit3 className="w-3.5 h-3.5" />}
-                onClick={() => {
-                  setEditingProxy(p);
-                  setProxyModalOpen(true);
-                }}
-              >
-                编辑
-              </Button>
+              <Tooltip title="编辑">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="编辑"
+                  icon={<Edit3 className="w-3.5 h-3.5" />}
+                  onClick={() => {
+                    setEditingProxy(p);
+                    setProxyModalOpen(true);
+                  }}
+                />
+              </Tooltip>
               <Button
                 type="text"
                 danger
@@ -596,7 +626,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   );
 
   const estimateNodeRowHeight = useCallback(
-    (row: ProxyTableRow) => (row.kind === 'group' ? 42 : row.node.remark ? 56 : 46),
+    (row: ProxyTableRow) => (row.kind === 'group' ? 42 : 46),
     []
   );
 
@@ -701,7 +731,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
               <Button
                 type="primary"
                 icon={<Link2 className="w-3.5 h-3.5" />}
-                onClick={() => setSubModalOpen(true)}
+                onClick={() => {
+                  setEditingSub(null);
+                  setSubModalOpen(true);
+                }}
               >
                 导入 Clash 订阅
               </Button>
@@ -794,69 +827,85 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
             {subscriptions.length === 0 ? (
               <Empty description="暂无订阅源，点击右上角「导入 Clash 订阅」" className="py-8" />
             ) : (
-              <div className="flex flex-wrap gap-4 items-start">
+              <div
+                className="grid gap-4"
+                style={{
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 420px), 1fr))',
+                  gridAutoRows: '1fr',
+                }}
+              >
                 {subscriptions.map((sub) => {
                   const pct = sub.totalGb > 0 ? Math.min(100, Math.round((sub.usedGb / sub.totalGb) * 100)) : 0;
                   const syncError = syncErrors[sub.id];
                   return (
                     <div
                       key={sub.id}
-                      className="w-[420px] max-w-full min-h-[164px] shrink-0 flex flex-col gap-3 rounded-[8px] border p-4"
+                      className="min-w-0 min-h-[164px] flex flex-col gap-3 rounded-[8px] border p-4"
                       style={{
                         backgroundColor: token.colorFillAlter,
                         borderColor: syncError ? token.colorErrorBorder : token.colorBorderSecondary,
                       }}
+                      title="双击编辑订阅"
+                      onDoubleClick={() => {
+                        setEditingSub(sub);
+                        setSubModalOpen(true);
+                      }}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[14px] flex items-center gap-2 flex-wrap">
-                            <span className="truncate">{sub.name}</span>
-                            <Tag color="blue" style={{ margin: 0 }}>
-                              {sub.nodeCount} 节点
-                            </Tag>
-                            {(sub.proxyGroups?.length || 0) > 0 && (
-                              <Tag color="geekblue" style={{ margin: 0 }}>
-                                {sub.proxyGroups?.length} 策略组
-                              </Tag>
-                            )}
-                            {(sub.rules?.length || 0) > 0 && (
-                              <Tag color="purple" style={{ margin: 0 }}>
-                                {sub.rules?.length} 规则
-                              </Tag>
-                            )}
-                            {syncError && (
-                              <Tag color="error" style={{ margin: 0 }}>
-                                更新失败
-                              </Tag>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono truncate mt-1 opacity-60">{sub.url}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className="min-w-0 font-semibold text-[16px] truncate"
+                          title={sub.name}
+                        >
+                          {sub.name}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Button
-                            size="small"
-                            onClick={() => setPolicyDrawerSubId(sub.id)}
-                          >
-                            策略
-                          </Button>
-                          <Button
-                            size="small"
-                            onClick={() => {
-                              setSourceFilter(sub.name);
-                              setSubTab('nodes');
-                            }}
-                          >
-                            查看
-                          </Button>
-                          <Button
-                            size="small"
-                            icon={<RefreshCw className="w-3 h-3" />}
-                            loading={Boolean(syncingSubIds[sub.id])}
-                            disabled={syncingAllSubs || Boolean(syncingSubIds[sub.id])}
-                            onClick={() => handleSync(sub)}
-                          >
-                            更新
-                          </Button>
+                        <div
+                          className="flex items-center gap-0.5 shrink-0"
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          <Tooltip title="策略">
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label="策略"
+                              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                              onClick={() => setPolicyDrawerSubId(sub.id)}
+                            />
+                          </Tooltip>
+                          <Tooltip title="编辑订阅">
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label="编辑订阅"
+                              icon={<Edit3 className="w-3.5 h-3.5" />}
+                              onClick={() => {
+                                setEditingSub(sub);
+                                setSubModalOpen(true);
+                              }}
+                            />
+                          </Tooltip>
+                          <Tooltip title="查看节点">
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label="查看节点"
+                              icon={<Eye className="w-3.5 h-3.5" />}
+                              onClick={() => {
+                                setSourceFilter(sub.name);
+                                setSubTab('nodes');
+                              }}
+                            />
+                          </Tooltip>
+                          <Tooltip title="更新订阅">
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label="更新订阅"
+                              icon={<RefreshCw className="w-3.5 h-3.5" />}
+                              loading={Boolean(syncingSubIds[sub.id])}
+                              disabled={syncingAllSubs || Boolean(syncingSubIds[sub.id])}
+                              onClick={() => handleSync(sub)}
+                            />
+                          </Tooltip>
                           <Popconfirm
                             title={`删除订阅「${sub.name}」及其节点？`}
                             onConfirm={() => {
@@ -869,9 +918,45 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                               return onDeleteSub(sub);
                             }}
                           >
-                            <Button type="text" danger size="small" icon={<Trash2 className="w-3.5 h-3.5" />} />
+                            <Tooltip title="删除订阅">
+                              <Button
+                                type="text"
+                                danger
+                                size="small"
+                                aria-label="删除订阅"
+                                icon={<Trash2 className="w-3.5 h-3.5" />}
+                              />
+                            </Tooltip>
                           </Popconfirm>
                         </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Tag color="blue" style={{ margin: 0 }}>
+                          {sub.nodeCount} 节点
+                        </Tag>
+                        {(sub.proxyGroups?.length || 0) > 0 && (
+                          <Tag color="geekblue" style={{ margin: 0 }}>
+                            {sub.proxyGroups?.length} 策略组
+                          </Tag>
+                        )}
+                        {(sub.rules?.length || 0) > 0 && (
+                          <Tag color="purple" style={{ margin: 0 }}>
+                            {sub.rules?.length} 规则
+                          </Tag>
+                        )}
+                        {syncError && (
+                          <Tag color="error" style={{ margin: 0 }}>
+                            更新失败
+                          </Tag>
+                        )}
+                      </div>
+
+                      <div
+                        className="text-[11px] font-mono truncate opacity-60"
+                        title={sub.url}
+                      >
+                        {sub.url}
                       </div>
 
                       {syncError && (
@@ -896,7 +981,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                             </span>
                             <span>到期：{sub.expireDate || '—'}</span>
                           </div>
-                          <Progress percent={pct} showInfo={false} size="small" />
+                          <Progress
+                            percent={pct}
+                            showInfo={false}
+                            size="small"
+                            strokeColor={pct >= 100 ? token.colorError : undefined}
+                          />
                         </div>
                       )}
 
@@ -905,7 +995,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                         style={{ borderColor: token.colorBorderSecondary }}
                       >
                         <span>上次更新：{sub.lastUpdated || '—'}</span>
-                        <div className="flex items-center gap-2">
+                        <div
+                          className="flex items-center gap-2"
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
                           <span>自动更新 ({sub.intervalHours}h)</span>
                           <Switch
                             size="small"
@@ -993,74 +1086,77 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                         }}
                       >
                         <div className="min-w-0 flex-1">
-                          <div
-                            className="font-semibold text-[15px] leading-snug truncate"
-                            style={{ color: token.colorText }}
-                            title={grp.name}
-                          >
-                            {grp.name}
-                          </div>
-                          {grp.remark ? (
+                          <Tooltip title={grp.name}>
                             <div
-                              className="text-[11px] truncate mt-0.5"
-                              style={{ color: token.colorTextSecondary }}
-                              title={grp.remark}
+                              className="font-semibold text-[15px] leading-snug truncate"
+                              style={{ color: token.colorText }}
                             >
-                              {grp.remark}
+                              {grp.name}
                             </div>
+                          </Tooltip>
+                          {grp.remark ? (
+                            <Tooltip title={grp.remark}>
+                              <div
+                                className="text-[11px] truncate mt-0.5"
+                                style={{ color: token.colorTextSecondary }}
+                              >
+                                {grp.remark}
+                              </div>
+                            </Tooltip>
                           ) : (
                             <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                               <Tag color={isChain ? 'purple' : 'cyan'} style={{ margin: 0 }}>
                                 {isChain ? 'Chain 链式' : '负载均衡'}
                               </Tag>
                               {!isChain && (
-                                <Tag
-                                  title={LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}
-                                  style={{ margin: 0 }}
-                                >
-                                  {shortStrategy}
-                                </Tag>
+                                <Tooltip title={LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}>
+                                  <Tag style={{ margin: 0 }}>
+                                    {shortStrategy}
+                                  </Tag>
+                                </Tooltip>
                               )}
                               {!isChain && grp.strategy === 'lowest-latency' && (
-                                <Tag
-                                  color="blue"
+                                <Tooltip
                                   title={
                                     grp.probeIntervalSec && grp.probeIntervalSec > 0
                                       ? `每 ${grp.probeIntervalSec}s 自动检测`
                                       : '仅手动检测'
                                   }
-                                  style={{ margin: 0 }}
                                 >
-                                  {grp.probeIntervalSec && grp.probeIntervalSec > 0
-                                    ? `每 ${grp.probeIntervalSec}s`
-                                    : '手动检测'}
-                                </Tag>
+                                  <Tag color="blue" style={{ margin: 0 }}>
+                                    {grp.probeIntervalSec && grp.probeIntervalSec > 0
+                                      ? `每 ${grp.probeIntervalSec}s`
+                                      : '手动检测'}
+                                  </Tag>
+                                </Tooltip>
                               )}
                             </div>
                           )}
                         </div>
                         <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
-                          <Button
-                            type="text"
-                            size="small"
-                            title="编辑"
-                            icon={<Edit3 className="w-3.5 h-3.5" />}
-                            onClick={() => {
-                              setEditingGroup(grp);
-                              setGroupModalOpen(true);
-                            }}
-                          />
+                          <Tooltip title="编辑">
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<Edit3 className="w-3.5 h-3.5" />}
+                              onClick={() => {
+                                setEditingGroup(grp);
+                                setGroupModalOpen(true);
+                              }}
+                            />
+                          </Tooltip>
                           <Popconfirm
                             title={`确认删除代理组「${grp.name}」？`}
                             onConfirm={() => onDeleteGroup(grp)}
                           >
-                            <Button
-                              type="text"
-                              danger
-                              size="small"
-                              title="删除"
-                              icon={<Trash2 className="w-3.5 h-3.5" />}
-                            />
+                            <Tooltip title="删除">
+                              <Button
+                                type="text"
+                                danger
+                                size="small"
+                                icon={<Trash2 className="w-3.5 h-3.5" />}
+                              />
+                            </Tooltip>
                           </Popconfirm>
                         </div>
                       </div>
@@ -1071,27 +1167,26 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                             {isChain ? 'Chain 链式' : '负载均衡'}
                           </Tag>
                           {!isChain && (
-                            <Tag
-                              title={LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}
-                              style={{ margin: 0 }}
-                            >
-                              {shortStrategy}
-                            </Tag>
+                            <Tooltip title={LB_STRATEGY_LABELS[grp.strategy] || grp.strategy}>
+                              <Tag style={{ margin: 0 }}>
+                                {shortStrategy}
+                              </Tag>
+                            </Tooltip>
                           )}
                           {!isChain && grp.strategy === 'lowest-latency' && (
-                            <Tag
-                              color="blue"
+                            <Tooltip
                               title={
                                 grp.probeIntervalSec && grp.probeIntervalSec > 0
                                   ? `每 ${grp.probeIntervalSec}s 自动检测`
                                   : '仅手动检测'
                               }
-                              style={{ margin: 0 }}
                             >
-                              {grp.probeIntervalSec && grp.probeIntervalSec > 0
-                                ? `每 ${grp.probeIntervalSec}s`
-                                : '手动检测'}
-                            </Tag>
+                              <Tag color="blue" style={{ margin: 0 }}>
+                                {grp.probeIntervalSec && grp.probeIntervalSec > 0
+                                  ? `每 ${grp.probeIntervalSec}s`
+                                  : '手动检测'}
+                              </Tag>
+                            </Tooltip>
                           )}
                         </div>
                       )}
@@ -1142,25 +1237,27 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className="text-[13px] font-medium truncate"
-                                style={{ color: token.colorText }}
-                                title={activeMember.name}
-                              >
-                                {activeMember.name}
-                              </span>
-                              {activeMember.source && (
+                              <Tooltip title={activeMember.name}>
                                 <span
-                                  className="text-[10px] px-1.5 py-0.5 rounded shrink-0 max-w-[96px] truncate leading-tight"
-                                  title={`所属订阅：${activeMember.source}`}
-                                  style={{
-                                    backgroundColor: token.colorBgContainer,
-                                    color: token.colorTextSecondary,
-                                    border: `1px solid ${token.colorSuccessBorder}`,
-                                  }}
+                                  className="text-[13px] font-medium truncate"
+                                  style={{ color: token.colorText }}
                                 >
-                                  {activeMember.source}
+                                  {activeMember.name}
                                 </span>
+                              </Tooltip>
+                              {activeMember.source && (
+                                <Tooltip title={`所属订阅：${activeMember.source}`}>
+                                  <span
+                                    className="text-[10px] px-1.5 py-0.5 rounded shrink-0 max-w-[96px] truncate leading-tight"
+                                    style={{
+                                      backgroundColor: token.colorBgContainer,
+                                      color: token.colorTextSecondary,
+                                      border: `1px solid ${token.colorSuccessBorder}`,
+                                    }}
+                                  >
+                                    {activeMember.source}
+                                  </span>
+                                </Tooltip>
                               )}
                             </div>
                           </>
@@ -1199,16 +1296,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                     {i + 1}. {m.name}
                                   </span>
                                   {m.source && (
-                                    <span
-                                      className="text-[10px] font-sans px-1.5 py-0.5 rounded shrink-0 max-w-[84px] truncate leading-tight"
-                                      title={`所属订阅：${m.source}`}
-                                      style={{
-                                        backgroundColor: token.colorFillSecondary,
-                                        color: token.colorTextSecondary,
-                                      }}
-                                    >
-                                      {m.source}
-                                    </span>
+                                    <Tooltip title={`所属订阅：${m.source}`}>
+                                      <span
+                                        className="text-[10px] font-sans px-1.5 py-0.5 rounded shrink-0 max-w-[84px] truncate leading-tight"
+                                        style={{
+                                          backgroundColor: token.colorFillSecondary,
+                                          color: token.colorTextSecondary,
+                                        }}
+                                      >
+                                        {m.source}
+                                      </span>
+                                    </Tooltip>
                                   )}
                                 </div>
                                 <Tag color="purple" style={{ margin: 0 }}>
@@ -1235,7 +1333,6 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                 <div
                                   key={m.id}
                                   className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] text-[12px]"
-                                  title={isActive ? '当前生效节点（最低延迟）' : undefined}
                                   style={
                                     isActive
                                       ? {
@@ -1249,32 +1346,37 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                   }
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <span
-                                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                                      style={{
-                                        backgroundColor: isActive ? token.colorSuccess : 'transparent',
-                                      }}
-                                    />
-                                    <span className="truncate" title={m.name}>{m.name}</span>
-                                    {m.source && (
+                                    <Tooltip title={isActive ? '当前生效节点（最低延迟）' : undefined}>
                                       <span
-                                        className="text-[10px] px-1.5 py-0.5 rounded shrink-0 max-w-[88px] truncate leading-tight font-normal"
-                                        title={`所属订阅：${m.source}`}
-                                        style={
-                                          isActive
-                                            ? {
-                                                backgroundColor: token.colorBgContainer,
-                                                color: token.colorTextSecondary,
-                                                border: `1px solid ${token.colorSuccessBorder}`,
-                                              }
-                                            : {
-                                                backgroundColor: token.colorFillSecondary,
-                                                color: token.colorTextSecondary,
-                                              }
-                                        }
-                                      >
-                                        {m.source}
-                                      </span>
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{
+                                          backgroundColor: isActive ? token.colorSuccess : 'transparent',
+                                        }}
+                                      />
+                                    </Tooltip>
+                                    <Tooltip title={m.name}>
+                                      <span className="truncate">{m.name}</span>
+                                    </Tooltip>
+                                    {m.source && (
+                                      <Tooltip title={`所属订阅：${m.source}`}>
+                                        <span
+                                          className="text-[10px] px-1.5 py-0.5 rounded shrink-0 max-w-[88px] truncate leading-tight font-normal"
+                                          style={
+                                            isActive
+                                              ? {
+                                                  backgroundColor: token.colorBgContainer,
+                                                  color: token.colorTextSecondary,
+                                                  border: `1px solid ${token.colorSuccessBorder}`,
+                                                }
+                                              : {
+                                                  backgroundColor: token.colorFillSecondary,
+                                                  color: token.colorTextSecondary,
+                                                }
+                                          }
+                                        >
+                                          {m.source}
+                                        </span>
+                                      </Tooltip>
                                     )}
                                   </div>
                                   <span
@@ -1298,17 +1400,18 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                         <div className="flex items-center gap-2.5 min-w-0 tabular-nums">
                           <span className="shrink-0">共 {members.length} 个节点</span>
                           {!isChain && (
-                            <span
-                              className="inline-flex items-center gap-1 shrink-0 opacity-80"
+                            <Tooltip
                               title={
                                 lastTestedAt > 0
                                   ? `最后测速时间：${new Date(lastTestedAt * 1000).toLocaleString()}`
                                   : undefined
                               }
                             >
-                              <Clock className="w-3 h-3" />
-                              {elapsedLabel}
-                            </span>
+                              <span className="inline-flex items-center gap-1 shrink-0 opacity-80">
+                                <Clock className="w-3 h-3" />
+                                {elapsedLabel}
+                              </span>
+                            </Tooltip>
                           )}
                         </div>
                         <span className="inline-flex items-center gap-0.5 shrink-0 font-medium hover:opacity-80">
@@ -1356,9 +1459,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                               }}
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <div className="font-medium text-[13px] truncate" title={g.name}>
-                                  {g.name}
-                                </div>
+                                <Tooltip title={g.name}>
+                                  <div className="font-medium text-[13px] truncate">
+                                    {g.name}
+                                  </div>
+                                </Tooltip>
                                 <Tag
                                   color={
                                     g.type === 'select'
@@ -1386,10 +1491,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                                   options={g.proxies.map((m) => ({ value: m, label: m }))}
                                 />
                               ) : (
-                                <div className="text-[11px] opacity-65 font-mono truncate" title={g.proxies.join(' · ')}>
-                                  {g.proxies.slice(0, 6).join(' · ')}
-                                  {g.proxies.length > 6 ? ` … (${g.proxies.length})` : ''}
-                                </div>
+                                <Tooltip title={g.proxies.join(' · ')}>
+                                  <div className="text-[11px] opacity-65 font-mono truncate">
+                                    {g.proxies.slice(0, 6).join(' · ')}
+                                    {g.proxies.length > 6 ? ` … (${g.proxies.length})` : ''}
+                                  </div>
+                                </Tooltip>
                               )}
                               <div className="text-[11px] opacity-55 tabular-nums">
                                 共 {g.proxies.length} 个成员 · 来自 {sub.name}
@@ -1418,10 +1525,25 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
 
       <SubscriptionModal
         open={subModalOpen}
-        onCancel={() => setSubModalOpen(false)}
-        onAdd={async (req) => {
-          await onAddSub(req);
+        editing={editingSub}
+        onCancel={() => {
           setSubModalOpen(false);
+          setEditingSub(null);
+        }}
+        onSave={async (req) => {
+          if (editingSub) {
+            await onUpdateSub({
+              ...editingSub,
+              name: req.name || editingSub.name,
+              url: req.url,
+              autoUpdate: req.autoUpdate,
+              intervalHours: req.intervalHours,
+            });
+          } else {
+            await onAddSub(req);
+          }
+          setSubModalOpen(false);
+          setEditingSub(null);
         }}
       />
 

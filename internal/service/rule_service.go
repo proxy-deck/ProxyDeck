@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"proxydeck/internal/config"
@@ -22,6 +23,8 @@ type RuleService struct {
 	engine   *router.Engine
 	dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
 	onChange func()
+	emit     func(name string, data any)
+	geoMu    sync.Mutex
 }
 
 func NewRuleService(store *config.Store, engine *router.Engine) *RuleService {
@@ -45,9 +48,21 @@ func (s *RuleService) GetGeoDBStatus() model.GeoDBStatus {
 	return router.GetGeoDBStatus(defaultMihomoHomeDir())
 }
 
+// SetEventEmitter wires the frontend event emitter used for live GeoDB download progress.
+func (s *RuleService) SetEventEmitter(emit func(name string, data any)) {
+	s.emit = emit
+}
+
 // UpdateGeoDB downloads or refreshes mihomo GeoIP/GeoSite/ASN databases and recompiles subscription rules.
 func (s *RuleService) UpdateGeoDB() (model.GeoDBStatus, error) {
-	st, err := router.UpdateGeoDB(context.Background(), defaultMihomoHomeDir(), s.dialer)
+	s.geoMu.Lock()
+	defer s.geoMu.Unlock()
+	onProgress := func(p model.GeoDBProgress) {
+		if s.emit != nil {
+			s.emit("geodb:progress", p)
+		}
+	}
+	st, err := router.UpdateGeoDB(context.Background(), defaultMihomoHomeDir(), s.dialer, onProgress)
 	cfg := s.store.Get()
 	s.engine.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, defaultMihomoHomeDir())
 	if s.onChange != nil {

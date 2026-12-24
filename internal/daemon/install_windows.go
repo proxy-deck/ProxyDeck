@@ -50,6 +50,11 @@ func Uninstall() error {
 	psScript := fmt.Sprintf(
 		`schtasks /End /TN '%s' 2>$null; `+
 			`schtasks /Delete /F /TN '%s' 2>$null; `+
+			`Stop-Process -Name 'proxydeck-helper' -Force -ErrorAction SilentlyContinue; `+
+			`for ($i = 0; $i -lt 30; $i++) { `+
+			`if (-not (Get-Process -Name 'proxydeck-helper' -ErrorAction SilentlyContinue)) { break }; `+
+			`Start-Sleep -Milliseconds 100 `+
+			`}; `+
 			`Remove-Item -Force 'C:\ProgramData\ProxyDeck\proxydeck-helper.exe' -ErrorAction SilentlyContinue`,
 		taskName, taskName,
 	)

@@ -71,7 +71,7 @@ func TestDNSEngineStages(t *testing.T) {
 	}
 
 	// Stage 1: Static DNS wins in both modes.
-	reply, err := eng.HandleDNS(context.Background(), packQuery(t, "api.internal.dev", mdns.TypeA), "curl", 123)
+	reply, err := eng.HandleDNS(context.Background(), packQuery(t, "api.internal.dev", mdns.TypeA))
 	if err != nil {
 		t.Fatalf("static HandleDNS: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestDNSEngineStages(t *testing.T) {
 	}
 
 	// Stage 3: Fake-IP allocates reversible IP.
-	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.com", mdns.TypeA), "chrome", 456)
+	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.com", mdns.TypeA))
 	if err != nil {
 		t.Fatalf("fake-ip HandleDNS: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestDNSEngineStages(t *testing.T) {
 		t.Fatalf("local DoH cache should survive a fake-ip mode clear")
 	}
 	eng.cache.Delete("stale.test")
-	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.org", mdns.TypeA), "curl", 789)
+	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.org", mdns.TypeA))
 	if err != nil {
 		t.Fatalf("doh HandleDNS: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestDNSEngineStages(t *testing.T) {
 	if !eng.EditCacheEntry("example.org", "1.2.3.4", 240) {
 		t.Fatalf("EditCacheEntry returned false")
 	}
-	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.org", mdns.TypeA), "curl", 789)
+	reply, err = eng.HandleDNS(context.Background(), packQuery(t, "example.org", mdns.TypeA))
 	if err != nil {
 		t.Fatalf("cached HandleDNS: %v", err)
 	}
