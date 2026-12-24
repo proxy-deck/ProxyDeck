@@ -13,10 +13,11 @@ tasks:
     deps:
       - common:generate:bindings
       - common:build:frontend
+      - common:generate:syso
     cmds:
       - '{{if eq OS "windows"}}cmd /c if not exist "{{.BIN_DIR}}" mkdir "{{.BIN_DIR}}"{{else}}mkdir -p "{{.BIN_DIR}}"{{end}}'
-      - go build -tags "{{.BUILD_TAGS}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}{{exeExt}}" .
-      - go build -tags "{{.BUILD_TAGS}}"{{if eq OS "windows"}} -ldflags "-H=windowsgui"{{end}} -o "{{.BIN_DIR}}/proxydeck-helper{{exeExt}}" ./cmd/proxydeck-helper
+      - go build -trimpath -tags "{{.BUILD_TAGS}}" -ldflags "-s -w{{if eq OS "windows"}} -H=windowsgui{{end}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}{{exeExt}}" .
+      - go build -trimpath -tags "{{.BUILD_TAGS}}" -ldflags "-s -w{{if eq OS "windows"}} -H=windowsgui{{end}}" -o "{{.BIN_DIR}}/proxydeck-helper{{exeExt}}" ./cmd/proxydeck-helper
     env:
       GOPROXY: "{{.GOPROXY}}"
       CGO_ENABLED: '{{if eq OS "windows"}}0{{else}}1{{end}}'
@@ -46,6 +47,12 @@ tasks:
       - wails3 generate bindings -f "-tags {{.BUILD_TAGS}}" -d frontend/src/bindings -i
     env:
       GOPROXY: "{{.GOPROXY}}"
+
+  common:generate:syso:
+    summary: Generate Windows .syso resource file (icon, manifest, version info)
+    platforms: [windows]
+    cmds:
+      - wails3 generate syso -arch {{ARCH}} -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out rsrc_windows_{{ARCH}}.syso
 
   common:build:frontend:
     summary: Typecheck and build React + Ant Design frontend with bun

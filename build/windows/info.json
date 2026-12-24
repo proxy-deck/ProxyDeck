@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "1.0.0"
+	},
+	"info": {
+		"0000": {
+			"ProductVersion": "1.0.0",
+			"CompanyName": "ProxyDeck",
+			"FileDescription": "Cross-platform transparent proxy desktop client",
+			"LegalCopyright": "(c) 2026, ProxyDeck",
+			"ProductName": "ProxyDeck",
+			"Comments": "ProxyDeck Desktop Client"
+		}
+	}
+}

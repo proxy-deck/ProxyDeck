@@ -39,7 +39,63 @@ func main() {
 
 	slog.Info("ProxyDeck starting")
 
-	db, err := storage.Open("")
+	var (
+		mainWin  *application.WebviewWindow
+		db       *storage.DB
+		registry *proxy.Registry
+		subMgr   *subscription.Manager
+		proxySvc *service.ProxyService
+		appSvc   *service.AppService
+		trk      *tracker.Tracker
+	)
+
+	// Acquire single-instance lock before opening SQLite, starting background
+	// tasks, or auto-starting TUN. On a duplicate launch, Wails notifies the
+	// running instance to focus its window and exits this process immediately.
+	app := application.New(application.Options{
+		Name:        "ProxyDeck",
+		Description: "Cross-platform transparent proxy desktop client",
+		Icon:        appIcon,
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.proxydeck.app",
+			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+				if mainWin != nil {
+					mainWin.Show()
+					mainWin.Focus()
+				}
+			},
+		},
+		OnShutdown: func() {
+			slog.Info("ProxyDeck shutting down")
+			if trk != nil {
+				trk.Stop()
+			}
+			if subMgr != nil {
+				subMgr.Stop()
+			}
+			if proxySvc != nil {
+				proxySvc.StopGroupProber()
+			}
+			if appSvc != nil {
+				appSvc.StopTUNOnExit()
+			}
+			if registry != nil {
+				_ = registry.Close()
+			}
+			if db != nil {
+				_ = db.Close()
+			}
+		},
+	})
+
+	var err error
+	db, err = storage.Open("")
 	if err != nil {
 		slog.Error("init sqlite db failed", "error", err)
 		os.Exit(1)
@@ -53,13 +109,13 @@ func main() {
 	cfg := store.Get()
 
 	hooks := proxy.NewOutboundHooks()
-	registry := proxy.NewRegistry(hooks)
+	registry = proxy.NewRegistry(hooks)
 	if err := registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions); err != nil {
 		slog.Warn("initial proxy registry rebuild warning", "error", err)
 	}
 
-	subMgr := subscription.NewManagerWithDialer(hooks.DialContext)
-	proxySvc := service.NewProxyService(store, registry, subMgr)
+	subMgr = subscription.NewManagerWithDialer(hooks.DialContext)
+	proxySvc = service.NewProxyService(store, registry, subMgr)
 
 	mihomoHome := ""
 	if base, err := os.UserConfigDir(); err == nil && base != "" {
@@ -73,17 +129,23 @@ func main() {
 		os.Exit(1)
 	}
 	dnsEng.SetDB(db)
-	trk := tracker.NewTracker(cfg.Settings.LogRetention)
+	trk = tracker.NewTracker(cfg.Settings.LogRetention)
 	trk.SetDB(db)
 	tunEng := tun.NewEngine(registry, ruleEng, dnsEng, trk, proxySvc.ResolveTargetLabel)
 	helperClient := daemon.NewClient("")
 	proxySvc.SetHelper(helperClient)
 
-	appSvc := service.NewAppService(store, tunEng, dnsEng, trk, helperClient)
+	appSvc = service.NewAppService(store, tunEng, dnsEng, trk, helperClient)
 	ruleSvc := service.NewRuleService(store, ruleEng)
 	ruleSvc.SetDialer(hooks.DialContext)
 	connSvc := service.NewConnectionService(trk, helperClient)
 	dnsSvc := service.NewDNSService(store, dnsEng, helperClient)
+
+	app.RegisterService(application.NewService(appSvc))
+	app.RegisterService(application.NewService(proxySvc))
+	app.RegisterService(application.NewService(ruleSvc))
+	app.RegisterService(application.NewService(connSvc))
+	app.RegisterService(application.NewService(dnsSvc))
 
 	proxySvc.SetOnChange(func() {
 		latest := store.Get()
@@ -107,34 +169,6 @@ func main() {
 		}
 	}
 
-	app := application.New(application.Options{
-		Name:        "ProxyDeck",
-		Description: "Cross-platform transparent proxy desktop client",
-		Icon:        appIcon,
-		Services: []application.Service{
-			application.NewService(appSvc),
-			application.NewService(proxySvc),
-			application.NewService(ruleSvc),
-			application.NewService(connSvc),
-			application.NewService(dnsSvc),
-		},
-		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
-		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-		OnShutdown: func() {
-			slog.Info("ProxyDeck shutting down")
-			trk.Stop()
-			subMgr.Stop()
-			proxySvc.StopGroupProber()
-			appSvc.StopTUNOnExit()
-			_ = registry.Close()
-			_ = db.Close()
-		},
-	})
-
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:           "ProxyDeck",
 		Width:           1280,
@@ -156,6 +190,7 @@ func main() {
 			Backdrop:                application.MacBackdropNormal,
 		},
 	})
+	mainWin = win
 
 	proxySvc.SetEventEmitter(func(name string, data any) {
 		app.Event.Emit(name, data)
