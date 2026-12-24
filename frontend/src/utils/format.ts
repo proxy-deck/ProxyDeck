@@ -17,6 +17,23 @@ export const formatDuration = (sec: number): string => {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
 };
 
+export const parseLocalDateTimeSec = (raw?: string): number => {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const normalized = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T');
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+};
+
+export const formatRelativeAgo = (targetSec: number, nowSec: number): string => {
+  const diff = Math.max(0, nowSec - targetSec);
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  return `${Math.floor(diff / 86400)} 天前`;
+};
+
 const SUPPORTED_PROTOCOLS = new Set([
   'SOCKS5',
   'SOCKS',

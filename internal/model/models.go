@@ -327,3 +327,35 @@ func RuleDisplayName(r RoutingRule) string {
 func IsCatchAllRule(r RoutingRule) bool {
 	return len(r.Processes) == 0 && len(r.Dests) == 1 && r.Dests[0] == "*"
 }
+
+// ResolveTargetLabel returns a human-readable label for a routing target ID.
+func ResolveTargetLabel(cfg Config, targetID string) string {
+	switch {
+	case targetID == "DIRECT":
+		return "DIRECT · 直连"
+	case targetID == "REJECT":
+		return "REJECT · 阻断"
+	case strings.HasPrefix(targetID, "sub-group:"):
+		subID := strings.TrimPrefix(targetID, "sub-group:")
+		for _, sub := range cfg.Subscriptions {
+			if sub.ID == subID {
+				return "订阅 · " + sub.Name
+			}
+		}
+		return "订阅规则组"
+	}
+	for _, g := range cfg.ProxyGroups {
+		if g.ID == targetID {
+			if g.Mode == "chain" {
+				return g.Name + " (Chain)"
+			}
+			return g.Name + " (LB)"
+		}
+	}
+	for _, p := range cfg.Proxies {
+		if p.ID == targetID {
+			return p.Name
+		}
+	}
+	return targetID
+}

@@ -9,6 +9,7 @@ import { RuleModal } from './views/RuleModal';
 import { ConnectionsView } from './views/ConnectionsView';
 import { DnsView } from './views/DnsView';
 import { SettingsView } from './views/SettingsView';
+import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS } from './constants/defaults';
 import type {
   ActiveConnection,
   AppSettings,
@@ -27,50 +28,6 @@ import type {
   Subscription,
   TrafficPoint,
 } from './types';
-
-const DEFAULT_SETTINGS: AppSettings = {
-  themeMode: 'light',
-  primaryColor: '#1677ff',
-  windowPlatform: 'auto',
-  autoStart: false,
-  autoStartTun: false,
-  startMinimized: false,
-  closeAction: 'tray',
-  tunName: 'utun',
-  tunMtu: 9000,
-  logRetention: 10000,
-  latencyTestUrl: 'http://cp.cloudflare.com/generate_204',
-  latencyTestUrls: [
-    'http://cp.cloudflare.com/generate_204',
-    'http://www.gstatic.com/generate_204',
-    'http://connect.rom.miui.com/generate_204',
-  ],
-  latencyTestTimeoutSec: 5,
-};
-
-const DEFAULT_DNS: DNSConfig = {
-  mode: 'fake-ip',
-  fakeIpCidr: '198.18.0.1/16',
-  fakeIpPoolSize: 65535,
-  dohProxyId: 'DIRECT',
-  selectedDohId: 'doh1',
-  dohServers: [
-    { id: 'doh1', name: 'Google DNS', url: 'https://dns.google/dns-query' },
-    { id: 'doh2', name: 'Cloudflare', url: 'https://cloudflare-dns.com/dns-query' },
-    { id: 'doh3', name: 'AliDNS (阿里)', url: 'https://dns.alidns.com/dns-query' },
-    { id: 'doh4', name: 'DNSPod (腾讯)', url: 'https://doh.pub/dns-query' },
-  ],
-  cacheDefaultTtl: 300,
-  cacheMinTtl: 60,
-  cacheMaxTtl: 3600,
-};
-
-const DEFAULT_RUNTIME: RuntimeInfo = {
-  os: 'darwin',
-  isElevated: false,
-  tunRunning: false,
-  version: '1.0.0',
-};
 
 const ProxyDeckShell: React.FC<{
   settings: AppSettings;

@@ -16,7 +16,15 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AddSubscriptionRequest, ProxyGroup, ProxyNode, Subscription } from '../types';
-import { LB_STRATEGY_LABELS, isSupportedProtocol, latencyColorClass, latencyErrorLabel, protocolColor } from '../utils/format';
+import {
+  LB_STRATEGY_LABELS,
+  formatRelativeAgo,
+  isSupportedProtocol,
+  latencyColorClass,
+  latencyErrorLabel,
+  parseLocalDateTimeSec,
+  protocolColor,
+} from '../utils/format';
 import { ProxyModal } from './ProxyModal';
 import { ProxyGroupModal } from './ProxyGroupModal';
 import { SubscriptionModal } from './SubscriptionModal';
@@ -41,23 +49,6 @@ type ProxyTableRow =
       rowKey: string;
       node: ProxyNode;
     };
-
-function parseLocalDateTimeSec(raw?: string): number {
-  if (!raw) return 0;
-  const trimmed = raw.trim();
-  if (!trimmed) return 0;
-  const normalized = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T');
-  const ms = Date.parse(normalized);
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
-}
-
-function formatRelativeAgo(targetSec: number, nowSec: number): string {
-  const diff = Math.max(0, nowSec - targetSec);
-  if (diff < 60) return '刚刚';
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return `${Math.floor(diff / 86400)} 天前`;
-}
 
 interface ProxyPoolViewProps {
   proxies: ProxyNode[];

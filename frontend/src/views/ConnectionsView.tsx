@@ -4,9 +4,7 @@ import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Check,
   Clock,
-  Copy,
   Cpu,
   EyeOff,
   Pause,
@@ -30,53 +28,16 @@ import type { ActiveConnection, ConnectionLog, ConnectionLogQuery, TrafficPoint 
 import { formatBytes, formatDuration } from '../utils/format';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
+import { CopyButton } from '../components/CopyButton';
 
 type ConnectionSortKey = 'process' | 'destination' | 'rule' | 'target' | 'duration' | 'traffic';
 type LogSortKey = 'time' | 'process' | 'destination' | 'action' | 'reason';
 
 const MAX_VISIBLE_LOGS = 100;
 
-const copyTextToClipboard = (text: string) => {
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  document.execCommand('copy');
-  document.body.removeChild(textarea);
-};
-
-const ProcessCopyButton: React.FC<{ text: string }> = ({ text }) => {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        copyTextToClipboard(text);
-      }
-    } catch {
-      copyTextToClipboard(text);
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  };
-  return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      title={copied ? '已复制' : '复制进程名'}
-      aria-label="复制进程名"
-      className="inline-flex items-center justify-center rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer transition-opacity shrink-0"
-      style={{ color: 'inherit', background: 'none', border: 0 }}
-    >
-      {copied ? <Check className="w-3.5 h-3.5 text-[#389e0d]" /> : <Copy className="w-3.5 h-3.5" />}
-    </button>
-  );
-};
+const ProcessCopyButton: React.FC<{ text: string }> = ({ text }) => (
+  <CopyButton text={text} label="复制进程名" />
+);
 
 interface ConnectionsViewProps {
   connections: ActiveConnection[];
