@@ -78,6 +78,46 @@ body.is-resizing-columns * {
   transform: rotate(-90deg);
 }
 
+/* Smooth VirtualDataTable row enter / exit / glide animations */
+.vdt-row {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+@keyframes vdt-row-enter {
+  0% {
+    opacity: 0;
+    background-color: rgba(22, 119, 255, 0.14);
+  }
+  40% {
+    opacity: 1;
+    background-color: rgba(22, 119, 255, 0.08);
+  }
+  100% {
+    opacity: 1;
+    background-color: transparent;
+  }
+}
+
+@keyframes vdt-row-exit {
+  0% {
+    opacity: 1;
+    background-color: rgba(255, 77, 79, 0.12);
+  }
+  100% {
+    opacity: 0;
+    background-color: transparent;
+  }
+}
+
+.vdt-row-enter {
+  animation: vdt-row-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vdt-row-exit {
+  pointer-events: none;
+  animation: vdt-row-exit 260ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
 /* Smooth page switch transition for top navigation views */
 @keyframes page-view-enter {
   0% {
@@ -95,6 +135,9 @@ body.is-resizing-columns * {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .vdt-row,
+  .vdt-row-enter,
+  .vdt-row-exit,
   .table-group-chevron,
   .page-transition {
     animation: none !important;

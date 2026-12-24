@@ -12,6 +12,16 @@ import { theme } from 'antd';
 import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
 const STORAGE_PREFIX = 'proxydeck.virtualColWidths.';
+const MAX_ANIMATED_DIFF = 12;
+const ENTER_DURATION_MS = 460;
+const EXIT_DURATION_MS = 260;
+
+interface ExitingRow<T> {
+  item: T;
+  index: number;
+  key: string;
+  expiresAt: number;
+}
 
 function loadColumnSizing(storageKey: string): ColumnSizingState {
   try {
@@ -89,6 +99,131 @@ export function VirtualDataTable<T>({
 
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(() => loadColumnSizing(storageKey));
 
+  // Track entering & exiting rows to animate additions, removals, and position shifts smoothly across all tables.
+  const getRowKeyRef = useRef(getRowKey);
+  getRowKeyRef.current = getRowKey;
+  const isGroupRowRef = useRef(isGroupRow);
+  isGroupRowRef.current = isGroupRow;
+
+  const prevDataRef = useRef<{ tableId: string; map: Map<string, { item: T; index: number }> } | null>(null);
+  const [enteringKeys, setEnteringKeys] = useState<Set<string>>(() => new Set());
+  const [exitingRows, setExitingRows] = useState<ExitingRow<T>[]>([]);
+  const enterTimersRef = useRef<number[]>([]);
+  const exitTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      enterTimersRef.current.forEach((t) => window.clearTimeout(t));
+      exitTimersRef.current.forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
+  useEffect(() => {
+    const keyFn = getRowKeyRef.current;
+    const groupFn = isGroupRowRef.current;
+    const nextMap = new Map<string, { item: T; index: number }>();
+    data.forEach((item, index) => {
+      nextMap.set(keyFn(item), { item, index });
+    });
+
+    const prev = prevDataRef.current;
+    prevDataRef.current = { tableId, map: nextMap };
+
+    // Skip animation on initial mount, table switch, or initial population from empty.
+    if (!prev || prev.tableId !== tableId || prev.map.size === 0 || nextMap.size === 0) {
+      setEnteringKeys((cur) => (cur.size === 0 ? cur : new Set()));
+      setExitingRows((cur) => (cur.length === 0 ? cur : []));
+      return;
+    }
+
+    const addedKeys: string[] = [];
+    nextMap.forEach(({ item }, key) => {
+      if (!prev.map.has(key) && !(groupFn && groupFn(item))) {
+        addedKeys.push(key);
+      }
+    });
+
+    const removed: { item: T; index: number; key: string }[] = [];
+    prev.map.forEach(({ item, index }, key) => {
+      if (!nextMap.has(key) && !(groupFn && groupFn(item))) {
+        removed.push({ item, index, key });
+      }
+    });
+
+    if (addedKeys.length === 0 && removed.length === 0) return;
+
+    // Skip distracting animations on bulk changes (e.g., search/filter switch or group collapse/expand).
+    if (addedKeys.length + removed.length > MAX_ANIMATED_DIFF) {
+      setEnteringKeys((cur) => (cur.size === 0 ? cur : new Set()));
+      setExitingRows((cur) => (cur.length === 0 ? cur : []));
+      return;
+    }
+
+    const nowTs = Date.now();
+
+    if (addedKeys.length > 0) {
+      setEnteringKeys((cur) => {
+        const next = new Set(cur);
+        addedKeys.forEach((k) => next.add(k));
+        return next;
+      });
+      const timer = window.setTimeout(() => {
+        setEnteringKeys((cur) => {
+          let changed = false;
+          const next = new Set(cur);
+          addedKeys.forEach((k) => {
+            if (next.delete(k)) changed = true;
+          });
+          return changed ? next : cur;
+        });
+      }, ENTER_DURATION_MS);
+      enterTimersRef.current.push(timer);
+    }
+
+    if (removed.length > 0) {
+      const expiresAt = nowTs + EXIT_DURATION_MS;
+      const newExiting: ExitingRow<T>[] = removed.map((r) => ({ ...r, expiresAt }));
+      setExitingRows((cur) => {
+        const kept = cur.filter((r) => !nextMap.has(r.key) && r.expiresAt > nowTs);
+        const existingKeys = new Set(kept.map((r) => r.key));
+        newExiting.forEach((r) => {
+          if (!existingKeys.has(r.key)) kept.push(r);
+        });
+        return kept;
+      });
+      const timer = window.setTimeout(() => {
+        const checkTs = Date.now();
+        setExitingRows((cur) => {
+          const next = cur.filter((r) => r.expiresAt > checkTs);
+          return next.length === cur.length ? cur : next;
+        });
+      }, EXIT_DURATION_MS + 20);
+      exitTimersRef.current.push(timer);
+    }
+  }, [data, tableId]);
+
+  const { displayData, exitingKeySet } = useMemo(() => {
+    if (exitingRows.length === 0) {
+      return { displayData: data, exitingKeySet: new Set<string>() };
+    }
+    const keyFn = getRowKeyRef.current;
+    const liveKeys = new Set(data.map((item) => keyFn(item)));
+    const activeExiting = exitingRows
+      .filter((r) => !liveKeys.has(r.key))
+      .sort((a, b) => a.index - b.index);
+    if (activeExiting.length === 0) {
+      return { displayData: data, exitingKeySet: new Set<string>() };
+    }
+    const merged = [...data];
+    const keySet = new Set<string>();
+    activeExiting.forEach((r) => {
+      keySet.add(r.key);
+      const insertAt = Math.min(Math.max(0, r.index), merged.length);
+      merged.splice(insertAt, 0, r.item);
+    });
+    return { displayData: merged, exitingKeySet: keySet };
+  }, [data, exitingRows]);
+
   useEffect(() => {
     saveColumnSizing(storageKey, columnSizing);
   }, [storageKey, columnSizing]);
@@ -110,7 +245,7 @@ export function VirtualDataTable<T>({
   }, [storageKey]);
 
   const table = useReactTable({
-    data,
+    data: displayData,
     columns,
     state: {
       sorting,
@@ -128,11 +263,11 @@ export function VirtualDataTable<T>({
   const stickyGroupIndices = useMemo(() => {
     if (!isGroupRow || !renderGroupRow) return [];
     const list: number[] = [];
-    for (let i = 0; i < data.length; i += 1) {
-      if (isGroupRow(data[i])) list.push(i);
+    for (let i = 0; i < displayData.length; i += 1) {
+      if (isGroupRow(displayData[i])) list.push(i);
     }
     return list;
-  }, [data, isGroupRow, renderGroupRow]);
+  }, [displayData, isGroupRow, renderGroupRow]);
 
   const activeStickyIndexRef = useRef<number>(-1);
 
@@ -162,7 +297,7 @@ export function VirtualDataTable<T>({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => estimateRowHeight(data[index]),
+    estimateSize: (index) => estimateRowHeight(displayData[index]),
     overscan,
     rangeExtractor,
   });
@@ -344,11 +479,15 @@ export function VirtualDataTable<T>({
 
               const customStyle = getRowStyle?.(original);
               const extraProps = getRowProps?.(original);
+              const rowKey = row.id;
+              const isExiting = exitingKeySet.has(rowKey);
+              const isEntering = !isExiting && enteringKeys.has(rowKey);
               return (
                 <div
-                  key={row.id}
+                  key={rowKey}
                   {...extraProps}
                   onClick={(e) => {
+                    if (isExiting) return;
                     extraProps?.onClick?.(e);
                     if (onRowClick) onRowClick(original);
                   }}
@@ -361,13 +500,13 @@ export function VirtualDataTable<T>({
                     transform: `translateY(${virtualRow.start}px)`,
                     borderBottom: `1px solid ${token.colorBorderSecondary}`,
                     backgroundColor: token.colorBgContainer,
-                    cursor: onRowClick ? 'pointer' : undefined,
+                    cursor: isExiting ? 'default' : onRowClick ? 'pointer' : undefined,
                     ...customStyle,
                     ...extraProps?.style,
                   }}
-                  className={`group flex items-center hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition-colors duration-75${
-                    extraProps?.className ? ` ${extraProps.className}` : ''
-                  }`}
+                  className={`vdt-row group flex items-center hover:bg-black/[0.025] dark:hover:bg-white/[0.03]${
+                    isExiting ? ' vdt-row-exit' : isEntering ? ' vdt-row-enter' : ''
+                  }${extraProps?.className ? ` ${extraProps.className}` : ''}`}
                 >
                   {row.getVisibleCells().map((cell) => {
                     const colId = cell.column.id;
