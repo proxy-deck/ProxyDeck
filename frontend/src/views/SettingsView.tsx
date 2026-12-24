@@ -16,6 +16,7 @@ interface SettingsViewProps {
   onSaveSettings: (s: AppSettings) => Promise<void>;
   onSaveDns: (d: DNSConfig) => Promise<void>;
   onAddDoh: (name: string, url: string) => Promise<void>;
+  helperAction?: 'install' | 'uninstall' | null;
   onInstallHelper: () => Promise<void>;
   onUninstallHelper: () => Promise<void>;
 }
@@ -45,6 +46,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveSettings,
   onSaveDns,
   onAddDoh,
+  helperAction = null,
   onInstallHelper,
   onUninstallHelper,
 }) => {
@@ -294,12 +296,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {runtimeInfo.helperInstalled || runtimeInfo.helperRunning ? (
-                <Button danger size="small" onClick={onUninstallHelper}>
-                  卸载服务
+                <Button
+                  danger
+                  size="small"
+                  loading={helperAction === 'uninstall'}
+                  disabled={Boolean(helperAction) && helperAction !== 'uninstall'}
+                  onClick={onUninstallHelper}
+                >
+                  {helperAction === 'uninstall' ? '正在卸载…' : '卸载服务'}
                 </Button>
               ) : null}
-              <Button type="primary" size="small" onClick={onInstallHelper}>
-                {runtimeInfo.helperInstalled ? '重新安装 / 更新' : '安装后台服务'}
+              <Button
+                type="primary"
+                size="small"
+                loading={helperAction === 'install'}
+                disabled={Boolean(helperAction) && helperAction !== 'install'}
+                onClick={onInstallHelper}
+              >
+                {helperAction === 'install'
+                  ? '正在安装…'
+                  : runtimeInfo.helperInstalled
+                    ? '重新安装 / 更新'
+                    : '安装后台服务'}
               </Button>
             </div>
           </div>

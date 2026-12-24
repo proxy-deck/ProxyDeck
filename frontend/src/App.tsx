@@ -40,6 +40,7 @@ const ProxyDeckShell: React.FC<{
   const [activeNav, setActiveNav] = useState<NavKey>('proxies');
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo>(DEFAULT_RUNTIME);
   const [tunLoading, setTunLoading] = useState(false);
+  const [helperAction, setHelperAction] = useState<'install' | 'uninstall' | null>(null);
 
   const [proxies, setProxies] = useState<ProxyNode[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -278,10 +279,12 @@ const ProxyDeckShell: React.FC<{
   }, [connections]);
 
   const handleInstallHelper = async () => {
+    if (helperAction) return;
     if (!isWailsRuntime()) {
       message.info('请在 Wails 桌面客户端中安装特权后台服务');
       return;
     }
+    setHelperAction('install');
     const hide = message.loading('正在请求系统授权并安装后台守护服务...', 0);
     try {
       const info = await api.app.installHelper();
@@ -295,11 +298,15 @@ const ProxyDeckShell: React.FC<{
     } catch (err) {
       hide();
       message.error(`安装后台服务失败：${String(err)}`);
+    } finally {
+      setHelperAction(null);
     }
   };
 
   const handleUninstallHelper = async () => {
+    if (helperAction) return;
     if (!isWailsRuntime()) return;
+    setHelperAction('uninstall');
     const hide = message.loading('正在请求系统授权并卸载后台守护服务...', 0);
     try {
       const info = await api.app.uninstallHelper();
@@ -313,6 +320,8 @@ const ProxyDeckShell: React.FC<{
     } catch (err) {
       hide();
       message.error(`卸载后台服务失败：${String(err)}`);
+    } finally {
+      setHelperAction(null);
     }
   };
 
@@ -803,6 +812,7 @@ const ProxyDeckShell: React.FC<{
                 throw err;
               }
             }}
+            helperAction={helperAction}
             onInstallHelper={handleInstallHelper}
             onUninstallHelper={handleUninstallHelper}
             onSaveDns={async (next) => {
