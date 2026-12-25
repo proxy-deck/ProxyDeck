@@ -60,7 +60,7 @@ export function inspectGraphWiring(graph: ProxyGraph): {
     if (wired.length === 0) {
       return {
         ready: false,
-        reason: '尚未将任何节点同时连接到「入口」和「出口」',
+        reason: '尚未将任何节点同时连接到「本机」和「检测节点」',
         wiredIds: [],
       };
     }
@@ -98,7 +98,7 @@ export function inspectGraphWiring(graph: ProxyGraph): {
 
   const starts = outMap.get(GRAPH_ENTRY_NODE_ID) || [];
   if (starts.length === 0) {
-    return { ready: false, reason: '尚未从「入口」连出任何节点', wiredIds: [] };
+    return { ready: false, reason: '尚未从「本机」连出任何节点', wiredIds: [] };
   }
 
   const visited = new Set<string>();
@@ -118,7 +118,7 @@ export function inspectGraphWiring(graph: ProxyGraph): {
     if (nexts.length === 0) {
       return {
         ready: false,
-        reason: '尚未完成从「入口」到「出口」的连线',
+        reason: '尚未完成从「本机」到「检测节点」的连线',
         wiredIds: ordered.map((n) => n.id),
       };
     }
@@ -230,8 +230,8 @@ export function computeAutoLayout(graph: ProxyGraph): {
       ...(posMap.get(n.id) || { x: startX, y: startY }),
     }));
 
-    const entryPos = { x: 30, y: startY + 26 };
-    let exitPos = { x: startX + colSpacing, y: startY + 26 };
+    const entryPos = { x: 30, y: startY + 6 };
+    let exitPos = { x: startX + colSpacing, y: startY + 6 };
     if (mainSeq.length > 0) {
       const lastIdx = mainSeq.length - 1;
       const lastRow = Math.floor(lastIdx / cols);
@@ -240,12 +240,12 @@ export function computeAutoLayout(graph: ProxyGraph): {
       if (lastRow % 2 === 0) {
         exitPos = {
           x: startX + (lastCol + 1) * colSpacing + 16,
-          y: startY + lastRow * rowSpacing + 26,
+          y: startY + lastRow * rowSpacing + 6,
         };
       } else {
         exitPos = {
-          x: startX + lastCol * colSpacing - 180,
-          y: startY + lastRow * rowSpacing + 26,
+          x: startX + lastCol * colSpacing - 160,
+          y: startY + lastRow * rowSpacing + 6,
         };
       }
     }
@@ -268,7 +268,7 @@ export function computeAutoLayout(graph: ProxyGraph): {
       y: 60 + row * rowSpacing,
     };
   });
-  const totalH = Math.max(180, rows * rowSpacing);
+  const totalH = Math.max(96, (rows - 1) * rowSpacing + 96);
   const centerY = 60 + totalH / 2 - 42;
   return {
     nodes,
@@ -297,7 +297,7 @@ export function computePortPositionsFromNodes(graph: ProxyGraph): {
     }
     const first = byId.get(wired[0])!;
     const last = byId.get(wired[wired.length - 1])!;
-    const entryPos = { x: (first.x || 210) - 180, y: (first.y || 70) + 26 };
+    const entryPos = { x: (first.x || 210) - 160, y: (first.y || 70) + 6 };
 
     let exitOnLeft = false;
     if (wired.length >= 2) {
@@ -307,8 +307,8 @@ export function computePortPositionsFromNodes(graph: ProxyGraph): {
       }
     }
     const exitPos = exitOnLeft
-      ? { x: (last.x || 210) - 180, y: (last.y || 70) + 26 }
-      : { x: (last.x || 210) + 302, y: (last.y || 70) + 26 };
+      ? { x: (last.x || 210) - 160, y: (last.y || 70) + 6 }
+      : { x: (last.x || 210) + 302, y: (last.y || 70) + 6 };
     return { entryPos, exitPos };
   }
 
@@ -324,9 +324,9 @@ export function computePortPositionsFromNodes(graph: ProxyGraph): {
     minY = Math.min(minY, y);
     maxY = Math.max(maxY, y + 96);
   }
-  const centerY = (minY + maxY) / 2 - 22;
+  const centerY = (minY + maxY) / 2 - 42;
   return {
-    entryPos: { x: minX - 200, y: centerY },
+    entryPos: { x: minX - 170, y: centerY },
     exitPos: { x: maxX + 90, y: centerY },
   };
 }
@@ -492,9 +492,9 @@ export function summarizeGraphTopology(
   if (items.length === 0) return '草稿（尚未连线）';
   if (graph.kind === 'chain') {
     const labels = items.map((n) => (n.disabled ? `[跳过 ${nameOf(n)}]` : nameOf(n)));
-    return `入口 → ${labels.join(' → ')} → 出口`;
+    return `本机 → ${labels.join(' → ')} → 检测节点`;
   }
   const preview = items.slice(0, 3).map(nameOf).join(' | ');
   const suffix = items.length > 3 ? ` …共${items.length}` : '';
-  return `入口 ⇉ [${preview}${suffix}] ⇉ 出口`;
+  return `本机 ⇉ [${preview}${suffix}] ⇉ 检测节点`;
 }

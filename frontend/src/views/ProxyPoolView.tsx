@@ -1632,7 +1632,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   负载均衡 (LB)
                 </div>
                 <div className="text-[11px] opacity-65 mt-1">
-                  并联分支容灾与加权分发，自动接入入口与出口
+                  并联分支容灾与加权分发，自动接入本机与检测节点
                 </div>
               </button>
               <button

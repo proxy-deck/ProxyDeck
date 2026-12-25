@@ -38,6 +38,7 @@ import {
   EyeOff,
   GitBranch,
   Globe,
+  Laptop,
   Layers,
   LayoutGrid,
   Link2,
@@ -51,6 +52,7 @@ import {
   PanelRightOpen,
   Play,
   Plus,
+  Radar,
   Save,
   Scale,
   Search,
@@ -111,6 +113,7 @@ interface PortNodeData extends Record<string, unknown> {
   label: string;
   sourcePosition?: Position;
   targetPosition?: Position;
+  testStatus?: 'testing' | 'passed' | 'failed';
 }
 
 interface CanvasProxyNodeData extends Record<string, unknown> {
@@ -186,8 +189,8 @@ const TOP_PROXY_W = 216;
 const TOP_PROXY_H = 88;
 const TOP_SUB_W = 248;
 const TOP_SUB_H = 102;
-const ENTRY_W = 128;
-const ENTRY_H = 44;
+const ENTRY_W = 84;
+const ENTRY_H = 84;
 
 const INNER_PROXY_W = 236;
 const INNER_PROXY_H = 54;
@@ -206,50 +209,92 @@ const SUB_GAP_Y = 10;
 const EntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
   const { token } = useThemeToken();
   return (
-    <div
-      className="px-4 py-2.5 rounded-full border-2 flex items-center gap-2 shadow-sm select-none"
-      style={{
-        backgroundColor: token.colorSuccessBg,
-        borderColor: token.colorSuccess,
-        color: token.colorSuccessText,
-      }}
-    >
-      <span
-        className="w-2.5 h-2.5 rounded-full shrink-0"
-        style={{ backgroundColor: token.colorSuccess }}
-      />
-      <span className="text-xs font-semibold whitespace-nowrap">入口 Entry</span>
+    <>
+      <div
+        className="relative w-[82px] h-[82px] rounded-[18px] border-2 flex flex-col items-center justify-center gap-1.5 shadow-sm select-none"
+        style={{
+          backgroundColor: token.colorSuccessBg,
+          borderColor: token.colorSuccess,
+          color: token.colorSuccessText,
+        }}
+      >
+        <span
+          className="pointer-events-none absolute top-2 right-2 w-2 h-2 rounded-full"
+          style={{ backgroundColor: token.colorSuccess }}
+        />
+        <span
+          className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+          style={{ backgroundColor: 'color-mix(in srgb, var(--success) 16%, transparent)' }}
+        >
+          <Laptop className="w-[19px] h-[19px]" strokeWidth={2} />
+        </span>
+        <span className="text-[11px] font-semibold leading-none whitespace-nowrap">本机</span>
+      </div>
       <Handle
         type="source"
         position={data.sourcePosition ?? Position.Right}
         style={{ backgroundColor: token.colorSuccess, borderColor: token.colorBgContainer }}
       />
-    </div>
+    </>
   );
 };
 
 const ExitPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
   const { token } = useThemeToken();
+  const isTesting = data.testStatus === 'testing';
+  const isPassed = data.testStatus === 'passed';
+  const isFailed = data.testStatus === 'failed';
+  const borderColor = isFailed
+    ? token.colorError
+    : isPassed
+    ? token.colorSuccess
+    : token.colorPrimary;
+  const bgColor = isFailed
+    ? token.colorErrorBg
+    : isPassed
+    ? token.colorSuccessBg
+    : token.colorInfoBg;
+  const textColor = isFailed
+    ? token.colorErrorText
+    : isPassed
+    ? token.colorSuccessText
+    : token.colorInfoText;
   return (
-    <div
-      className="px-4 py-2.5 rounded-full border-2 flex items-center gap-2 shadow-sm select-none"
-      style={{
-        backgroundColor: token.colorInfoBg,
-        borderColor: token.colorPrimary,
-        color: token.colorInfoText,
-      }}
-    >
+    <>
       <Handle
         type="target"
         position={data.targetPosition ?? Position.Left}
-        style={{ backgroundColor: token.colorPrimary, borderColor: token.colorBgContainer }}
+        style={{ backgroundColor: borderColor, borderColor: token.colorBgContainer }}
       />
-      <span
-        className="w-2.5 h-2.5 rounded-full shrink-0"
-        style={{ backgroundColor: token.colorPrimary }}
-      />
-      <span className="text-xs font-semibold whitespace-nowrap">出口 Exit</span>
-    </div>
+      <div
+        className={`relative w-[84px] h-[84px] rounded-full border-2 flex flex-col items-center justify-center gap-1 shadow-sm select-none transition-all ${
+          isTesting ? 'graph-node-testing' : isFailed ? 'graph-node-failed' : ''
+        }`}
+        style={{
+          backgroundColor: bgColor,
+          borderColor,
+          color: textColor,
+          boxShadow: isPassed
+            ? '0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent)'
+            : undefined,
+        }}
+      >
+        <span
+          className="pointer-events-none absolute inset-[5px] rounded-full border border-dashed opacity-45"
+          style={{ borderColor }}
+        />
+        {isTesting ? (
+          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+        ) : isPassed ? (
+          <CheckCircle2 className="w-5 h-5 shrink-0" />
+        ) : isFailed ? (
+          <AlertCircle className="w-5 h-5 shrink-0" />
+        ) : (
+          <Radar className="w-5 h-5 shrink-0" />
+        )}
+        <span className="text-[11px] font-semibold leading-none whitespace-nowrap">检测节点</span>
+      </div>
+    </>
   );
 };
 
@@ -311,7 +356,12 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
         isTestingNode ? 'graph-node-testing' : isFailedNode ? 'graph-node-failed' : ''
       }`}
       style={{
-        backgroundColor: missing || isFailedNode ? token.colorErrorBg : token.colorBgContainer,
+        backgroundColor:
+          missing || isFailedNode
+            ? token.colorErrorBg
+            : isTestingNode
+            ? token.colorInfoBg
+            : token.colorBgContainer,
         borderColor,
         borderWidth: isFailedNode || isTestingNode || isPassedNode || isTraced || selected ? 2 : 1,
         opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : 1,
@@ -500,7 +550,12 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
         isTestingNode ? 'graph-node-testing' : isFailedNode ? 'graph-node-failed' : ''
       }`}
       style={{
-        backgroundColor: missing || isFailedNode ? token.colorErrorBg : token.colorBgContainer,
+        backgroundColor:
+          missing || isFailedNode
+            ? token.colorErrorBg
+            : isTestingNode
+            ? token.colorInfoBg
+            : token.colorBgContainer,
         borderColor,
         opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : 1,
         boxShadow,
@@ -1924,7 +1979,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         draggable: !useExpandedLayout,
         deletable: false,
         data: {
-          label: '入口',
+          label: '本机',
           sourcePosition: topHandles?.get(GRAPH_ENTRY_NODE_ID)?.sourcePosition ?? Position.Right,
         },
       },
@@ -1935,8 +1990,17 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         draggable: !useExpandedLayout,
         deletable: false,
         data: {
-          label: '出口',
+          label: '检测节点',
           targetPosition: topHandles?.get(GRAPH_EXIT_NODE_ID)?.targetPosition ?? Position.Left,
+          testStatus: (() => {
+            const exitEdges = draft.edges
+              .filter((e) => e.target === GRAPH_EXIT_NODE_ID)
+              .map((e) => edgeTestMap[`${draft.id}:${e.source}->${e.target}`]);
+            if (exitEdges.some((es) => es?.status === 'testing')) return 'testing' as const;
+            if (exitEdges.some((es) => es?.status === 'passed')) return 'passed' as const;
+            if (exitEdges.some((es) => es?.status === 'failed')) return 'failed' as const;
+            return undefined;
+          })(),
         },
       },
     ];
@@ -2875,7 +2939,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               );
             })}
           </div>
-          <Tooltip title={wiringStatus.ready ? '入口到出口连线完整' : wiringStatus.reason}>
+          <Tooltip title={wiringStatus.ready ? '本机到检测节点连线完整' : wiringStatus.reason}>
             <Tag color={wiringStatus.ready ? 'success' : 'warning'} style={{ margin: 0 }}>
               {wiringStatus.ready ? '已就绪' : '草稿 · 未连线'}
             </Tag>
@@ -3182,8 +3246,8 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                   const pair = colonIdx >= 0 ? testProgress.activeEdge.slice(colonIdx + 1) : testProgress.activeEdge;
                   const [srcId, dstId] = pair.split('->');
                   const labelOf = (id: string) => {
-                    if (id === GRAPH_ENTRY_NODE_ID) return '入口';
-                    if (id === GRAPH_EXIT_NODE_ID) return '出口';
+                    if (id === GRAPH_ENTRY_NODE_ID) return '本机';
+                    if (id === GRAPH_EXIT_NODE_ID) return '检测节点';
                     const found = draft.nodes.find((n) => n.id === id);
                     return found ? nodeDisplayLabel(found) : id;
                   };
@@ -3741,8 +3805,8 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 </div>
                 <div className="text-[11px] opacity-60 mt-1">
                   {isLB
-                    ? '从左侧拖入代理节点或子画布，系统会自动并联接入入口与出口'
-                    : '从左侧新建子画布或拖入代理节点，然后从「入口」依次连线至「出口」'}
+                    ? '从左侧拖入代理节点或子画布，系统会自动并联接入本机与检测节点'
+                    : '从左侧新建子画布或拖入代理节点，然后从「本机」依次连线至「检测节点」'}
                 </div>
               </div>
             </div>
