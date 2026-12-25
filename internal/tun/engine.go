@@ -134,6 +134,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 
 	var ownTunName string
 	e.installOutboundOverrides(ifaceFinder, ifaceMon, func() string { return ownTunName })
+	e.registry.ResetPooledConnections()
 
 	prefixStr := dnsCfg.FakeIPCidr
 	if prefixStr == "" {
@@ -308,6 +309,7 @@ func (e *Engine) Stop() error {
 	// Always attempt DNS rollback even if partially started.
 	e.dnsBackup.restore()
 	e.registry.Hooks().SetOverrides(nil, nil, nil)
+	e.registry.ResetPooledConnections()
 
 	if e.cancel != nil {
 		e.cancel()

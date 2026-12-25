@@ -240,6 +240,7 @@ func (t *probeDirectTransport) ListenUDP(ctx context.Context, _ string) (net.Pac
 
 func (t *probeDirectTransport) SupportUDP() bool { return true }
 func (t *probeDirectTransport) IsDirect() bool   { return false }
+func (t *probeDirectTransport) poolKey() string  { return sshDirectPoolKey }
 
 // probeHopTransport wraps one hop in a chain to observe when that hop finishes
 // dialing the next hop (or Exit target) during a single real chained connection.
@@ -269,6 +270,7 @@ func (t *probeHopTransport) ListenUDP(ctx context.Context, addr string) (net.Pac
 
 func (t *probeHopTransport) SupportUDP() bool { return t.inner.SupportUDP() }
 func (t *probeHopTransport) IsDirect() bool   { return false }
+func (t *probeHopTransport) poolKey() string  { return t.inner.poolKey() }
 
 type transportDialer struct {
 	id        string
@@ -610,11 +612,15 @@ func testChainGraphWithOptions(
 			edgeStatuses[0].Status = "passed"
 			edgeStatuses[0].Latency = ms
 			edgeStatuses[0].Error = ""
+			statuses[statusIdxByHop[0]].Status = "passed"
+			statuses[statusIdxByHop[0]].Latency = ms
+			statuses[statusIdxByHop[0]].Error = ""
 
 			hopStart[0] = time.Now()
 			edgeStatuses[1].Status = "testing"
-			nextNodeID := activeHops[0].CanvasNodeID()
+			nextNodeID := model.GraphExitNodeID
 			if nHops > 1 {
+				statuses[statusIdxByHop[1]].Status = "testing"
 				nextNodeID = activeHops[1].CanvasNodeID()
 			}
 			emitLocked("step", nextNodeID, edgeStatuses[1].EdgeKey, 2, nil)
@@ -629,17 +635,40 @@ func testChainGraphWithOptions(
 			onSuccess: func() {
 				mu.Lock()
 				defer mu.Unlock()
-				if idx == 0 && !entryDialPassed {
-					// Hop 0 succeeded without TCP upstream (e.g., UDP/QUIC proxy like Hysteria2/TUIC).
+				if !entryDialPassed {
+					// Hop succeeded without dialing raw Entry TCP (e.g., UDP/QUIC proxy like Hysteria2/TUIC,
+					// or a downstream hop reused a persistent pooled tunnel such as SSH).
 					ms := int(time.Since(chainStart).Milliseconds())
 					if ms < 1 {
 						ms = 1
 					}
 					entryDialPassed = true
 					edgeStatuses[0].Status = "passed"
-					edgeStatuses[0].Latency = ms
+					if idx == 0 {
+						edgeStatuses[0].Latency = ms
+					}
 					edgeStatuses[0].Error = ""
-					hopStart[0] = time.Now()
+					statuses[statusIdxByHop[0]].Status = "passed"
+					if idx == 0 {
+						statuses[statusIdxByHop[0]].Latency = ms
+					}
+					statuses[statusIdxByHop[0]].Error = ""
+					hopStart[0] = chainStart
+				}
+				// If a downstream hop reused a persistent pooled connection (e.g., SSH),
+				// earlier edges/nodes 0..idx-1 were already satisfied by the persistent tunnel.
+				for prev := 0; prev < idx; prev++ {
+					if edgeStatuses[prev+1].Status != "passed" {
+						edgeStatuses[prev+1].Status = "passed"
+						edgeStatuses[prev+1].Error = ""
+					}
+					if statuses[statusIdxByHop[prev+1]].Status != "passed" {
+						statuses[statusIdxByHop[prev+1]].Status = "passed"
+						statuses[statusIdxByHop[prev+1]].Error = ""
+					}
+					if hopStart[prev+1].IsZero() {
+						hopStart[prev+1] = chainStart
+					}
 				}
 				if idx < nHops-1 {
 					start := hopStart[idx]
@@ -650,18 +679,20 @@ func testChainGraphWithOptions(
 					if ms < 1 {
 						ms = 1
 					}
-					// Hop idx itself has now completed its handshake and dialed hop idx+1.
-					statuses[statusIdxByHop[idx]].Status = "passed"
-					statuses[statusIdxByHop[idx]].Latency = ms
-					statuses[statusIdxByHop[idx]].Error = ""
 					edgeStatuses[idx+1].Status = "passed"
 					edgeStatuses[idx+1].Latency = ms
 					edgeStatuses[idx+1].Error = ""
+					statuses[statusIdxByHop[idx+1]].Status = "passed"
+					statuses[statusIdxByHop[idx+1]].Latency = ms
+					statuses[statusIdxByHop[idx+1]].Error = ""
 
 					hopStart[idx+1] = time.Now()
-					statuses[statusIdxByHop[idx+1]].Status = "testing"
 					edgeStatuses[idx+2].Status = "testing"
-					nextNodeID := activeHops[idx+1].CanvasNodeID()
+					nextNodeID := model.GraphExitNodeID
+					if idx+2 < nHops {
+						statuses[statusIdxByHop[idx+2]].Status = "testing"
+						nextNodeID = activeHops[idx+2].CanvasNodeID()
+					}
 					emitLocked("step", nextNodeID, edgeStatuses[idx+2].EdgeKey, idx+3, nil)
 				}
 			},
@@ -778,6 +809,12 @@ func testChainGraphWithOptions(
 	}
 
 	if failedEdgeIdx >= 0 && failedEdgeIdx < len(edgeStatuses) {
+		for k := 0; k < failedEdgeIdx; k++ {
+			if edgeStatuses[k].Status == "pending" || edgeStatuses[k].Status == "testing" {
+				edgeStatuses[k].Status = "passed"
+				edgeStatuses[k].Error = ""
+			}
+		}
 		edgeStatuses[failedEdgeIdx].Status = "failed"
 		edgeStatuses[failedEdgeIdx].Latency = -1
 		edgeStatuses[failedEdgeIdx].Error = errMsg
@@ -790,6 +827,13 @@ func testChainGraphWithOptions(
 	failedNodeKey := ""
 	failedLabel := ""
 	if failedHopIdx >= 0 && failedHopIdx < nHops {
+		for k := 0; k < failedHopIdx; k++ {
+			st := &statuses[statusIdxByHop[k]]
+			if st.Status == "pending" || st.Status == "testing" {
+				st.Status = "passed"
+				st.Error = ""
+			}
+		}
 		sIdx := statusIdxByHop[failedHopIdx]
 		statuses[sIdx].Status = "failed"
 		statuses[sIdx].Latency = -1
@@ -1025,12 +1069,15 @@ func testLBGraphWithOptions(
 				edgeStatuses[inIdx].Status = "passed"
 				edgeStatuses[inIdx].Latency = ms
 				edgeStatuses[inIdx].Error = ""
+				statuses[sIdx].Status = "passed"
+				statuses[sIdx].Latency = ms
+				statuses[sIdx].Error = ""
 				edgeStatuses[outIdx].Status = "testing"
 				emit(model.GraphTestProgress{
 					RunID:        opts.RunID,
 					GraphID:      cg.ID(),
 					Phase:        "step",
-					ActiveNodeID: b.canvasNodeID,
+					ActiveNodeID: model.GraphExitNodeID,
 					ActiveEdge:   edgeStatuses[outIdx].EdgeKey,
 					StepIndex:    i*2 + 2,
 					TotalSteps:   totalSteps,

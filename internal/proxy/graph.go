@@ -138,6 +138,7 @@ func (t *tracePassTransport) ListenUDP(ctx context.Context, addr string) (net.Pa
 
 func (t *tracePassTransport) SupportUDP() bool { return t.inner.SupportUDP() }
 func (t *tracePassTransport) IsDirect() bool   { return t.inner.IsDirect() }
+func (t *tracePassTransport) poolKey() string  { return t.inner.poolKey() }
 
 type traceRejectTransport struct {
 	graphID   string
@@ -160,6 +161,7 @@ func (t *traceRejectTransport) ListenUDP(context.Context, string) (net.PacketCon
 
 func (t *traceRejectTransport) SupportUDP() bool { return false }
 func (t *traceRejectTransport) IsDirect() bool   { return false }
+func (t *traceRejectTransport) poolKey() string  { return "" }
 
 type singleDialTransport struct {
 	unit  *singleUnit
@@ -189,10 +191,16 @@ func (t *singleDialTransport) DialTCP(ctx context.Context, addr string) (net.Con
 	if t.entry.IsDirect() {
 		conn, err = d.DialContext(dctx, "tcp", addr)
 	} else {
+		callCtx := dctx
+		if HasBranchOverrides(dctx) {
+			callCtx = WithUpstreamPoolKey(dctx, "")
+		} else {
+			callCtx = WithUpstreamPoolKey(dctx, t.entry.poolKey())
+		}
 		upstream := func(c context.Context, _, a string) (net.Conn, error) {
 			return t.entry.DialTCP(c, a)
 		}
-		conn, err = d.DialThrough(dctx, upstream, "tcp", addr)
+		conn, err = d.DialThrough(callCtx, upstream, "tcp", addr)
 	}
 	if err != nil {
 		if tr := DialTraceFromContext(dctx); tr != nil {
@@ -226,6 +234,9 @@ func (t *singleDialTransport) SupportUDP() bool {
 }
 
 func (t *singleDialTransport) IsDirect() bool { return false }
+func (t *singleDialTransport) poolKey() string {
+	return joinPoolKey(t.entry.poolKey(), "node:"+t.unit.targetID)
+}
 
 // graphRefUnit delegates to another CompiledGraph asset, sharing its runtime LB state.
 type graphRefUnit struct {
@@ -310,6 +321,9 @@ func (t *graphRefTransport) SupportUDP() bool {
 }
 
 func (t *graphRefTransport) IsDirect() bool { return false }
+func (t *graphRefTransport) poolKey() string {
+	return joinPoolKey(t.entry.poolKey(), "graph:"+t.unit.targetGraphID)
+}
 
 // chainUnit composes hops sequentially: exit of hop[i] becomes entry of hop[i+1].
 type chainUnit struct {
@@ -355,6 +369,7 @@ func (t *chainNoUDPTransport) ListenUDP(context.Context, string) (net.PacketConn
 
 func (t *chainNoUDPTransport) SupportUDP() bool { return false }
 func (t *chainNoUDPTransport) IsDirect() bool   { return false }
+func (t *chainNoUDPTransport) poolKey() string  { return t.inner.poolKey() }
 
 func (u *chainUnit) EffectiveLatency() int {
 	if probed := u.registry.LatencyOf(u.key); probed != 0 {
@@ -736,6 +751,9 @@ func (t *lbTransport) SupportUDP() bool {
 }
 
 func (t *lbTransport) IsDirect() bool { return false }
+func (t *lbTransport) poolKey() string {
+	return joinPoolKey(t.entry.poolKey(), "lb:"+t.unit.key)
+}
 
 // CompiledGraph implements proxy.Dialer for a compiled ProxyGraph asset.
 type CompiledGraph struct {
@@ -785,7 +803,7 @@ func (g *CompiledGraph) DialThrough(ctx context.Context, upstream ContextDialer,
 	if upstream == nil {
 		return g.DialContext(ctx, network, addr)
 	}
-	return g.root.Wrap(newFuncTransport(upstream)).DialTCP(ctx, addr)
+	return g.root.Wrap(newKeyedFuncTransport(upstream, UpstreamPoolKeyFromContext(ctx))).DialTCP(ctx, addr)
 }
 
 func (g *CompiledGraph) ListenPacket(ctx context.Context, addr string) (net.PacketConn, error) {

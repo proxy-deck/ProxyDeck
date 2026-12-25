@@ -218,15 +218,19 @@ func (d *ChainDialer) DialThrough(ctx context.Context, upstream ContextDialer, n
 	}
 
 	var curDial ContextDialer = upstream
+	curKey := UpstreamPoolKeyFromContext(ctx)
 	if curDial == nil {
 		curDial = d.registry.hooks.DialContext
+		curKey = sshDirectPoolKey
 	}
 	for _, hop := range flat {
 		h := hop
 		prev := curDial
+		hopPoolKey := curKey
 		curDial = func(c context.Context, n, a string) (net.Conn, error) {
-			return h.DialThrough(c, prev, n, a)
+			return h.DialThrough(WithUpstreamPoolKey(c, hopPoolKey), prev, n, a)
 		}
+		curKey = joinPoolKey(curKey, "node:"+h.ID())
 	}
 	return curDial(ctx, network, addr)
 }

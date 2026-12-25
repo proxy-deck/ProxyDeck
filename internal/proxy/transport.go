@@ -13,6 +13,17 @@ type Transport interface {
 	ListenUDP(ctx context.Context, addr string) (net.PacketConn, error)
 	SupportUDP() bool
 	IsDirect() bool
+	poolKey() string
+}
+
+func joinPoolKey(base, seg string) string {
+	if base == "" {
+		return seg
+	}
+	if seg == "" {
+		return base
+	}
+	return base + "|" + seg
 }
 
 type directTransport struct {
@@ -36,6 +47,7 @@ func (t *directTransport) ListenUDP(ctx context.Context, _ string) (net.PacketCo
 
 func (t *directTransport) SupportUDP() bool { return true }
 func (t *directTransport) IsDirect() bool   { return true }
+func (t *directTransport) poolKey() string  { return sshDirectPoolKey }
 
 type rejectTransport struct{}
 
@@ -51,13 +63,19 @@ func (t *rejectTransport) ListenUDP(context.Context, string) (net.PacketConn, er
 
 func (t *rejectTransport) SupportUDP() bool { return false }
 func (t *rejectTransport) IsDirect() bool   { return false }
+func (t *rejectTransport) poolKey() string  { return "" }
 
 type funcTransport struct {
 	dial ContextDialer
+	key  string
 }
 
 func newFuncTransport(dial ContextDialer) Transport {
 	return &funcTransport{dial: dial}
+}
+
+func newKeyedFuncTransport(dial ContextDialer, key string) Transport {
+	return &funcTransport{dial: dial, key: key}
 }
 
 func (t *funcTransport) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
@@ -70,6 +88,7 @@ func (t *funcTransport) ListenUDP(context.Context, string) (net.PacketConn, erro
 
 func (t *funcTransport) SupportUDP() bool { return false }
 func (t *funcTransport) IsDirect() bool   { return false }
+func (t *funcTransport) poolKey() string  { return t.key }
 
 // TraceStep records one hop successfully traversed during a graph dial.
 type TraceStep struct {
@@ -100,6 +119,33 @@ type DialTrace struct {
 
 type dialTraceCtxKey struct{}
 type branchOverrideCtxKey struct{}
+type upstreamPoolKeyCtxKey struct{}
+
+// WithUpstreamPoolKey attaches a stable canonical identifier for the upstream
+// transport chain so stateful dialers (such as SSH) can safely pool persistent
+// connections per upstream path without cross-path leakage.
+func WithUpstreamPoolKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, upstreamPoolKeyCtxKey{}, key)
+}
+
+// UpstreamPoolKeyFromContext returns the canonical upstream pool key, or "" if none.
+func UpstreamPoolKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	k, _ := ctx.Value(upstreamPoolKeyCtxKey{}).(string)
+	return k
+}
+
+// HasBranchOverrides reports whether ctx pins explicit load-balance branches
+// (e.g. during targeted single-branch testing).
+func HasBranchOverrides(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	m, _ := ctx.Value(branchOverrideCtxKey{}).(map[string]string)
+	return len(m) > 0
+}
 
 // WithBranchOverrides attaches a map of "<graphId>" -> "<canvasNodeId>" pinning
 // explicit branches inside load-balance graphs during targeted tests.
