@@ -31,6 +31,16 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "ProxyDeck", "config.json"), nil
 }
 
+// DefaultFlagFont returns the platform-appropriate default flag emoji font.
+// macOS ships complete country flag glyphs natively in Apple Color Emoji;
+// Windows (Segoe UI Emoji) lacks flag glyphs and defaults to bundled Twemoji.
+func DefaultFlagFont() string {
+	if runtime.GOOS == "darwin" {
+		return "system"
+	}
+	return "twemoji"
+}
+
 // DefaultConfig creates a clean default configuration aligned with the ProxyDeck prototype.
 func DefaultConfig() model.Config {
 	tunName := "utun"
@@ -82,7 +92,7 @@ func DefaultConfig() model.Config {
 			ThemeMode:      "light",
 			PrimaryColor:   "#1677ff",
 			WindowPlatform: "auto",
-			FlagFont:       "twemoji",
+			FlagFont:       DefaultFlagFont(),
 			AutoStart:      false,
 			AutoStartTun:   false,
 			StartMinimized:   false,
@@ -322,7 +332,9 @@ func (s *Store) normalizeLocked() {
 	if s.cfg.Settings.WindowPlatform == "" {
 		s.cfg.Settings.WindowPlatform = def.Settings.WindowPlatform
 	}
-	if s.cfg.Settings.FlagFont == "" {
+	switch s.cfg.Settings.FlagFont {
+	case "system", "twemoji", "noto", "openmoji":
+	default:
 		s.cfg.Settings.FlagFont = def.Settings.FlagFont
 	}
 	if s.cfg.Settings.CloseAction == "" {

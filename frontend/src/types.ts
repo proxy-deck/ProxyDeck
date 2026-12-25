@@ -404,7 +404,7 @@ export interface AppSettings {
   themeMode: 'light' | 'dark' | 'system' | string;
   primaryColor: string;
   windowPlatform: 'auto' | 'mac' | 'win' | string;
-  flagFont: 'twemoji' | 'noto' | 'openmoji' | string;
+  flagFont: 'system' | 'twemoji' | 'noto' | 'openmoji' | string;
   autoStart: boolean;
   autoStartTun: boolean;
   startMinimized: boolean;

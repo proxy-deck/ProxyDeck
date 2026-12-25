@@ -1,10 +1,11 @@
 import type { AppSettings, DNSConfig, RuntimeInfo } from '../types';
+import { DEFAULT_FLAG_FONT_ID } from './flagFonts';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'light',
   primaryColor: '#1677ff',
   windowPlatform: 'auto',
-  flagFont: 'twemoji',
+  flagFont: DEFAULT_FLAG_FONT_ID,
   autoStart: false,
   autoStartTun: false,
   startMinimized: false,

@@ -4,7 +4,7 @@ import { Check, Copy, Cpu, Database, FolderOpen, Globe, Plus, Radio, RefreshCw, 
 import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
 import { api, isWailsRuntime } from '../api/client';
 import { formatBytes, PRIMARY_COLORS } from '../utils/format';
-import { DEFAULT_FLAG_FONT_ID, FLAG_FONT_OPTIONS, flagFontFamily, resolveFlagFont } from '../constants/flagFonts';
+import { defaultFlagFontId, FLAG_FONT_OPTIONS, flagFontStack, resolveFlagFont } from '../constants/flagFonts';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -251,20 +251,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div>
               <div className="font-medium">节点旗帜字体</div>
               <div className="opacity-60 mt-0.5">
-                Windows 不自带国旗 emoji 字形，切换内置旗帜字体样式（节点名中的 🇦🇪 等）
+                选择节点名称中国旗 emoji（如 🇦🇪 🇺🇸）的渲染字体，跟随系统将使用系统原生字体
               </div>
-              <div className="opacity-60 mt-0.5">{resolveFlagFont(settingsDraft.flagFont).description}</div>
+              <div className="opacity-60 mt-0.5">{resolveFlagFont(settingsDraft.flagFont, runtimeInfo.os).description}</div>
             </div>
             <div className="flex items-center gap-3">
               <span
                 className="text-lg leading-none whitespace-nowrap"
-                style={{ fontFamily: `${flagFontFamily(settingsDraft.flagFont)}, sans-serif` }}
+                style={{ fontFamily: flagFontStack(settingsDraft.flagFont, runtimeInfo.os) }}
                 aria-label="旗帜字体预览"
               >
                 🇦🇪 🇦🇷 🇨🇳 🇺🇸 🇯🇵
               </span>
               <Select
-                value={settingsDraft.flagFont || DEFAULT_FLAG_FONT_ID}
+                value={settingsDraft.flagFont || defaultFlagFontId(runtimeInfo.os)}
                 onChange={(v) => patchSettings({ flagFont: String(v) })}
                 style={{ width: 176 }}
                 options={FLAG_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}

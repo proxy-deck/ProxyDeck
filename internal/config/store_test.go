@@ -107,3 +107,61 @@ func TestStoreMigratesLegacyProxyGroupsJSON(t *testing.T) {
 		t.Fatalf("expected legacy ProxyGroups cleared, got %+v", cfg.ProxyGroups)
 	}
 }
+
+func TestDefaultFlagFontAndNormalization(t *testing.T) {
+	wantDefault := "twemoji"
+	if runtime.GOOS == "darwin" {
+		wantDefault = "system"
+	}
+	if got := DefaultFlagFont(); got != wantDefault {
+		t.Fatalf("DefaultFlagFont() = %q, want %q", got, wantDefault)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	if got := s.Get().Settings.FlagFont; got != wantDefault {
+		t.Fatalf("initial FlagFont = %q, want %q", got, wantDefault)
+	}
+
+	for _, choice := range []string{"system", "twemoji"} {
+		if err := s.Update(func(c *model.Config) error {
+			c.Settings.FlagFont = choice
+			return nil
+		}); err != nil {
+			t.Fatalf("Update(%q) failed: %v", choice, err)
+		}
+		reloaded, err := NewStore(path)
+		if err != nil {
+			t.Fatalf("reload NewStore(%q) failed: %v", choice, err)
+		}
+		if got := reloaded.Get().Settings.FlagFont; got != choice {
+			t.Fatalf("reloaded FlagFont = %q, want %q", got, choice)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty", raw: `{"settings":{"flagFont":""}}`},
+		{name: "invalid", raw: `{"settings":{"flagFont":"unknown-font"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(cfgPath, []byte(tc.raw), 0o600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			st, err := NewStore(cfgPath)
+			if err != nil {
+				t.Fatalf("NewStore: %v", err)
+			}
+			if got := st.Get().Settings.FlagFont; got != wantDefault {
+				t.Fatalf("normalized FlagFont = %q, want %q", got, wantDefault)
+			}
+		})
+	}
+}

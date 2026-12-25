@@ -1183,8 +1183,9 @@ export default function App() {
   }, [isDark]);
 
   useEffect(() => {
+    document.documentElement.style.setProperty('--font-sans', flagFontStack(settings.flagFont));
     const family = flagFontFamily(settings.flagFont);
-    document.documentElement.style.setProperty('--flag-font', family);
+    if (!family) return;
     // Preload the active flag font during idle time so the first visit to a tab
     // containing flag emoji (e.g. proxy groups / nodes) doesn't stall decoding it.
     const loadFlagFont = () => {

@@ -7,6 +7,10 @@ declared in `src/index.css` with a `unicode-range`, so each only applies to flag
 sequences and never overrides other characters. Users pick one in Settings →
 外观与主题 → 节点旗帜字体 (`flagFont` setting).
 
+Selecting `system` ("跟随系统") uses the OS native emoji font without loading
+any bundled subset. `system` is the default on macOS (where these subsets are
+optional), while `twemoji` is the default on Windows and other platforms.
+
 | id | file | family | source | license |
 | --- | --- | --- | --- | --- |
 | `twemoji` | `twemoji.woff2` (78 KB) | `PD Flags Twemoji` | Twemoji Country Flags subset of Twemoji Mozilla, from `country-flag-emoji-polyfill@0.1.10` | Artwork CC-BY 4.0 (`LICENSE-Twemoji-CC-BY-4.0.txt`); polyfill code MIT (`LICENSE-CountryFlagEmojiPolyfill-MIT.md`) |

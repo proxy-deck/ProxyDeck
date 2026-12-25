@@ -42,7 +42,7 @@
  * @property {string} themeMode - light | dark | system
  * @property {string} primaryColor - hex string
  * @property {string} windowPlatform - auto | mac | win
- * @property {string} flagFont - twemoji | noto | openmoji
+ * @property {string} flagFont - system | twemoji | noto | openmoji
  * @property {boolean} autoStart
  * @property {boolean} autoStartTun
  * @property {boolean} startMinimized

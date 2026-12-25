@@ -172,9 +172,9 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 		settings.LatencyTestTimeoutSec = 60
 	}
 	switch settings.FlagFont {
-	case "twemoji", "noto", "openmoji":
+	case "system", "twemoji", "noto", "openmoji":
 	default:
-		settings.FlagFont = "twemoji"
+		settings.FlagFont = config.DefaultFlagFont()
 	}
 	prevAutoStart := s.store.Get().Settings.AutoStart
 	if prevAutoStart != settings.AutoStart {

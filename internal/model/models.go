@@ -558,7 +558,7 @@ type AppSettings struct {
 	ThemeMode             string   `json:"themeMode"`      // light | dark | system
 	PrimaryColor          string   `json:"primaryColor"`   // hex string
 	WindowPlatform        string   `json:"windowPlatform"` // auto | mac | win
-	FlagFont              string   `json:"flagFont"`       // twemoji | noto | openmoji
+	FlagFont              string   `json:"flagFont"`       // system | twemoji | noto | openmoji
 	AutoStart             bool     `json:"autoStart"`
 	AutoStartTun          bool     `json:"autoStartTun"`
 	StartMinimized        bool     `json:"startMinimized"`
