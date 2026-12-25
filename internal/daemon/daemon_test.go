@@ -241,4 +241,9 @@ func TestDaemonGraphTestStream(t *testing.T) {
 	if res.RunID != "stream-1" || res.Latency > 0 {
 		t.Fatalf("unexpected stream result: %+v", res)
 	}
+	if len(res.EdgeResults) != 3 {
+		t.Fatalf("expected 3 edge results, got %+v", res.EdgeResults)
+	}
+	// Ensure logRequestMiddleware's statusRecorder preserves http.Flusher for real-time NDJSON streaming.
+	var _ http.Flusher = (*statusRecorder)(nil)
 }

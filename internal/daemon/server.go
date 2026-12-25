@@ -23,7 +23,7 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const HelperVersion = "1.0.6"
+const HelperVersion = "1.0.7"
 
 // Server runs the privileged TUN/gVisor/DNS/proxy core and serves control requests
 // over a local Unix domain socket.
@@ -195,6 +195,16 @@ type statusRecorder struct {
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }
 
 func logRequestMiddleware(next http.Handler) http.Handler {
