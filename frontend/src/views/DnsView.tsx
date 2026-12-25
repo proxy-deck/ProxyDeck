@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Tooltip, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
-import { Database, Edit3, Plus, Radio, Search, Trash2 } from 'lucide-react';
-import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, StaticDNSRule } from '../types';
+import { Database, Edit3, Pin, Plus, Radio, ScrollText, Search, ShieldOff, Trash2 } from 'lucide-react';
+import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, DnsSubTab, StaticDNSRule } from '../types';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 
@@ -13,6 +13,7 @@ type CacheSortKey = 'domain' | 'recordType' | 'ip' | 'ttl' | 'source';
 type StaticSortKey = 'domain' | 'ip' | 'remark' | 'enabled';
 
 interface DnsViewProps {
+  activeTab: DnsSubTab;
   dnsConfig: DNSConfig;
   dnsLogs: DNSLogEntry[];
   dnsLogTotal: number;
@@ -34,6 +35,7 @@ interface DnsViewProps {
 }
 
 export const DnsView: React.FC<DnsViewProps> = ({
+  activeTab,
   dnsConfig,
   dnsLogs,
   dnsLogTotal,
@@ -54,7 +56,6 @@ export const DnsView: React.FC<DnsViewProps> = ({
   onRemoveExcluded,
 }) => {
   const { token } = useThemeToken();
-  const [subTab, setSubTab] = useState<'logs' | 'cache' | 'static' | 'exclude'>('logs');
   const [logSearch, setLogSearch] = useState('');
   const [logModeFilter, setLogModeFilter] = useState('ALL');
   const [cacheSearch, setCacheSearch] = useState('');
@@ -458,14 +459,40 @@ export const DnsView: React.FC<DnsViewProps> = ({
     [onDeleteStatic, onToggleStatic]
   );
 
+  const pageHeader =
+    activeTab === 'logs'
+      ? {
+          title: 'DNS 请求日志',
+          subtitle: '在 TUN 拦截层实时记录系统 DNS 查询、解析方式与响应耗时',
+        }
+      : activeTab === 'cache'
+        ? {
+            title: '本地 DNS 缓存',
+            subtitle: '查看、编辑或清理当前模式下的本地解析缓存与 Fake-IP 映射记录',
+          }
+        : activeTab === 'static'
+          ? {
+              title: '固定 DNS 解析',
+              subtitle: '为特定域名指定静态 IP 映射，优先于 Fake-IP 与 DoH 上游解析生效',
+            }
+          : {
+              title: '排除域名',
+              subtitle: '匹配的域名将绕过 Fake-IP 与 DoH 拦截，直接交由操作系统本地 DNS 解析',
+            };
+
+  const logSummaryLabel =
+    dnsLogTotal > MAX_VISIBLE_DNS_LOGS
+      ? `DNS 请求日志 (显示 ${sortedLogs.length} / ${dnsLogTotal})`
+      : `DNS 请求日志 (${dnsLogAllTotal})`;
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
       <div className="shrink-0">
         <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-          DNS 拦截与解析引擎
+          {pageHeader.title}
         </h1>
         <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-          在 TUN 拦截层接管系统 DNS 查询，切换工作模式或查看请求日志与缓存
+          {pageHeader.subtitle}
         </p>
       </div>
 
@@ -534,53 +561,52 @@ export const DnsView: React.FC<DnsViewProps> = ({
         </div>
       </div>
 
-      {/* Sub-Tabs */}
+      {/* Sub-Tab Content */}
       <div
         className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
         style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
       >
-        {/* Single-row tab header matching prototype */}
         <div
           className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
           style={{ borderColor: token.colorBorderSecondary }}
         >
-          <div className="flex items-center gap-6 shrink-0">
-            {(
-              [
-                {
-                  key: 'logs',
-                  label:
-                    dnsLogTotal > MAX_VISIBLE_DNS_LOGS
-                      ? `DNS 请求日志 (显示 ${sortedLogs.length} / ${dnsLogTotal})`
-                      : `DNS 请求日志 (${dnsLogAllTotal})`,
-                },
-                { key: 'cache', label: `本地 DNS 缓存 (${dnsCache.length})` },
-                { key: 'static', label: `固定 DNS 解析 (${staticDns.length})` },
-                { key: 'exclude', label: `排除域名 (${excludedDomains.length})` },
-              ] as { key: 'logs' | 'cache' | 'static' | 'exclude'; label: string }[]
-            ).map((tab) => {
-              const active = subTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setSubTab(tab.key)}
-                  style={{
-                    color: active ? token.colorPrimary : token.colorTextSecondary,
-                    borderBottomColor: active ? token.colorPrimary : 'transparent',
-                  }}
-                  className={`py-3 text-[13px] border-b-2 transition-colors whitespace-nowrap cursor-pointer focus:outline-none ${
-                    active ? 'font-medium' : 'hover:opacity-80'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2 min-w-0">
+            {activeTab === 'logs' && (
+              <>
+                <ScrollText className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                  {logSummaryLabel}
+                </span>
+              </>
+            )}
+            {activeTab === 'cache' && (
+              <>
+                <Database className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                  本地 DNS 缓存 ({filteredCache.length})
+                </span>
+              </>
+            )}
+            {activeTab === 'static' && (
+              <>
+                <Pin className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                  固定 DNS 解析 ({staticDns.length})
+                </span>
+              </>
+            )}
+            {activeTab === 'exclude' && (
+              <>
+                <ShieldOff className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                  排除域名 ({excludedDomains.length})
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
-            {subTab === 'logs' && (
+            {activeTab === 'logs' && (
               <>
                 <Input
                   prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
@@ -608,7 +634,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
               </>
             )}
 
-            {subTab === 'cache' && (
+            {activeTab === 'cache' && (
               <>
                 <Input
                   prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
@@ -624,7 +650,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
               </>
             )}
 
-            {subTab === 'static' && (
+            {activeTab === 'static' && (
               <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setStaticOpen(true)}>
                 新增固定解析
               </Button>
@@ -633,7 +659,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
         </div>
 
         {/* Sub-Tab 0: DNS Request Logs */}
-        {subTab === 'logs' && (
+        {activeTab === 'logs' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <VirtualDataTable<DNSLogEntry>
               tableId="dns-logs"
@@ -655,7 +681,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
         )}
 
         {/* Sub-Tab 1: Local DNS Cache Table */}
-        {subTab === 'cache' && (
+        {activeTab === 'cache' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <VirtualDataTable<DNSCacheEntry>
               tableId="dns-cache"
@@ -673,7 +699,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
         )}
 
         {/* Sub-Tab 2: Static DNS */}
-        {subTab === 'static' && (
+        {activeTab === 'static' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <VirtualDataTable<StaticDNSRule>
               tableId="dns-static"
@@ -691,7 +717,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
         )}
 
         {/* Sub-Tab 3: Excluded Domains */}
-        {subTab === 'exclude' && (
+        {activeTab === 'exclude' && (
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             <p className="text-xs mb-0" style={{ color: token.colorTextSecondary }}>
               匹配以下模式的域名将绕过 Fake-IP 分配与 DoH 代理拦截，直接交由操作系统本地 DNS 解析（如{' '}

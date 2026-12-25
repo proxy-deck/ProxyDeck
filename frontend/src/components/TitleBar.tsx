@@ -59,6 +59,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const { token } = useThemeToken();
   const navRef = useRef<HTMLElement | null>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const hasMeasuredRef = useRef(false);
+  const [animate, setAnimate] = useState(false);
   const [indicator, setIndicator] = useState<{ left: number; width: number; visible: boolean }>({
     left: 0,
     width: 0,
@@ -74,15 +76,36 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     }
     const navRect = nav.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
-    const left = btnRect.left - navRect.left + 8;
-    const width = Math.max(0, btnRect.width - 16);
-    setIndicator({ left, width, visible: true });
+    const left = btnRect.left - navRect.left;
+    const width = btnRect.width;
+    setIndicator((prev) =>
+      prev.left === left && prev.width === width && prev.visible
+        ? prev
+        : { left, width, visible: true }
+    );
   }, [activeNav]);
 
   useLayoutEffect(() => {
     updateIndicator();
+    let rafId: number | null = null;
+    if (!hasMeasuredRef.current) {
+      hasMeasuredRef.current = true;
+      rafId = window.requestAnimationFrame(() => {
+        setAnimate(true);
+      });
+    }
+    const nav = navRef.current;
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && nav) {
+      observer = new ResizeObserver(updateIndicator);
+      observer.observe(nav);
+    }
     window.addEventListener('resize', updateIndicator);
-    return () => window.removeEventListener('resize', updateIndicator);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateIndicator);
+    };
   }, [updateIndicator]);
 
   return (
@@ -171,7 +194,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </div>
 
           {/* Horizontal Nav */}
-          <nav ref={navRef} className="wails-no-drag hidden md:flex items-center h-full gap-1 relative">
+          <nav ref={navRef} className="wails-no-drag hidden md:flex items-center gap-1 relative">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeNav === item.key;
@@ -184,8 +207,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   type="button"
                   onClick={() => onSelectNav(item.key)}
                   style={{ color: active ? primaryColor : token.colorTextSecondary }}
-                  className={`relative h-full px-3.5 inline-flex items-center gap-2 text-[13px] transition-colors duration-200 whitespace-nowrap cursor-pointer ${
-                    active ? 'font-medium' : 'hover:opacity-80'
+                  className={`relative z-10 h-[30px] px-3 rounded-[7px] inline-flex items-center gap-1.5 text-[13px] transition-colors duration-150 whitespace-nowrap cursor-pointer focus:outline-none ${
+                    active
+                      ? 'font-medium'
+                      : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-[var(--foreground)]'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -195,14 +220,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             })}
             <span
               aria-hidden="true"
-              className="absolute bottom-0 left-0 h-[2px] rounded-t-full pointer-events-none"
+              className="absolute top-0 bottom-0 left-0 rounded-[7px] pointer-events-none z-0"
               style={{
-                backgroundColor: primaryColor,
+                backgroundColor: `${primaryColor}16`,
                 width: indicator.width,
                 opacity: indicator.visible ? 1 : 0,
                 transform: `translateX(${indicator.left}px)`,
-                transition:
-                  'transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
+                transition: animate
+                  ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease'
+                  : 'none',
               }}
             />
           </nav>

@@ -447,3 +447,6 @@ export interface TelemetrySnapshot {
 }
 
 export type NavKey = 'proxies' | 'rules' | 'connections' | 'dns' | 'settings';
+export type ProxyPoolSubTab = 'subs' | 'nodes' | 'groups';
+export type ConnectionsSubTab = 'active' | 'logs';
+export type DnsSubTab = 'logs' | 'cache' | 'static' | 'exclude';

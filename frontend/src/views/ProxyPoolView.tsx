@@ -31,6 +31,7 @@ import type {
   ProxyGraph,
   ProxyGraphKind,
   ProxyNode,
+  ProxyPoolSubTab,
   Subscription,
 } from '../types';
 import {
@@ -226,6 +227,9 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
 );
 
 interface ProxyPoolViewProps {
+  activeTab: ProxyPoolSubTab;
+  onTabChange: (tab: ProxyPoolSubTab) => void;
+  graphResetSeq?: number;
   proxies: ProxyNode[];
   subscriptions: Subscription[];
   proxyGraphs: ProxyGraph[];
@@ -278,6 +282,9 @@ const GroupElapsedLabel: React.FC<GroupElapsedLabelProps> = React.memo(({ lastTe
 });
 
 export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
+  activeTab,
+  onTabChange,
+  graphResetSeq = 0,
   proxies,
   subscriptions,
   proxyGraphs,
@@ -307,7 +314,6 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
 }) => {
   const { token } = useThemeToken();
   const { modal, message } = useApp();
-  const [subTab, setSubTab] = useState<'subs' | 'nodes' | 'groups'>('subs');
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -335,13 +341,19 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   );
 
   useEffect(() => {
-    if (subTab !== 'nodes') return;
+    if (graphResetSeq > 0) {
+      setGraphStack([]);
+    }
+  }, [graphResetSeq]);
+
+  useEffect(() => {
+    if (activeTab !== 'nodes') return;
     setNowSec(Math.floor(Date.now() / 1000));
     const timer = window.setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [subTab]);
+  }, [activeTab]);
   const [testJob, setTestJob] = useState<TestJob | null>(null);
   const testJobRef = useRef<TestJob | null>(null);
   const [completedTestIds, setCompletedTestIds] = useState<Record<string, boolean>>({});
@@ -462,7 +474,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
       setNewGraphOpen(false);
       setNewGraphName('');
       setNewGraphRemark('');
-      setSubTab('groups');
+      onTabChange('groups');
       setGraphStack([created.id]);
     } catch {
       // toast shown by parent
@@ -715,55 +727,51 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
     }
   };
 
+  const isWorkspaceOpen = activeTab === 'groups' && Boolean(activeWorkspaceGraph);
+  const pageHeader =
+    activeTab === 'subs'
+      ? {
+          title: 'Clash 订阅源',
+          subtitle: '通过 Clash 订阅链接自动拉取并定时更新代理节点、策略组与分流规则',
+        }
+      : activeTab === 'nodes'
+        ? {
+            title: '代理节点',
+            subtitle: '支持手动录入 SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / SS 节点，按来源分组展示并测速',
+          }
+        : {
+            title: '代理图',
+            subtitle: '可视化编排负载均衡（LB）与多跳链式代理（Chain）拓扑，支持嵌套引用与逐跳检测',
+          };
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="shrink-0">
-        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-          代理池与订阅管理
-        </h1>
-        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-          支持手动录入 SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / SS 节点，或通过 Clash 订阅链接自动拉取并更新
-        </p>
-      </div>
+      {!isWorkspaceOpen && (
+        <div className="shrink-0">
+          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+            {pageHeader.title}
+          </h1>
+          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+            {pageHeader.subtitle}
+          </p>
+        </div>
+      )}
 
       <div
         className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
         style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
       >
-        {/* Single-row tab header matching prototype */}
-        <div
-          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
-          style={{ borderColor: token.colorBorderSecondary }}
-        >
-          <div className="flex items-center gap-6 shrink-0">
-            {(
-              [
-                { key: 'subs', label: `Clash 订阅源 (${subscriptions.length})` },
-                { key: 'nodes', label: `代理节点 (${proxies.length})` },
-                { key: 'groups', label: `代理图 (${proxyGraphs.length})` },
-              ] as const
-            ).map((tab) => {
-              const active = subTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setSubTab(tab.key)}
-                  style={{
-                    color: active ? token.colorPrimary : token.colorTextSecondary,
-                    borderBottomColor: active ? token.colorPrimary : 'transparent',
-                  }}
-                  className={`py-3 text-[14px] border-b-2 transition-colors whitespace-nowrap cursor-pointer focus:outline-none ${
-                    active ? 'font-medium' : 'hover:opacity-80'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {subTab === 'subs' && (
+        {activeTab === 'subs' && (
+          <div
+            className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Link2 className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+              <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                订阅源列表 ({subscriptions.length})
+              </span>
+            </div>
             <div className="flex items-center gap-2 py-2 shrink-0">
               <Button
                 icon={<RefreshCw className="w-3.5 h-3.5" />}
@@ -784,9 +792,20 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 导入 Clash 订阅
               </Button>
             </div>
-          )}
+          </div>
+        )}
 
-          {subTab === 'groups' && !activeWorkspaceGraph && (
+        {activeTab === 'groups' && !activeWorkspaceGraph && (
+          <div
+            className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <GitBranch className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+              <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                代理图列表 ({filteredProxyGraphs.length})
+              </span>
+            </div>
             <div className="flex items-center gap-2 py-2 shrink-0">
               <Select
                 size="small"
@@ -816,10 +835,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 新建代理图
               </Button>
             </div>
-          )}
+          </div>
+        )}
 
-          {subTab === 'nodes' && (
-            <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
+        {activeTab === 'nodes' && (
+          <div
+            className="flex items-center justify-between gap-2 px-4 py-2 border-b min-h-[46px] shrink-0 flex-wrap"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <div className="flex items-center gap-2 flex-wrap">
               <Input
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                 value={search}
@@ -863,6 +887,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   />
                 </Tooltip>
               </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
               <Button
                 icon={<Zap className="w-3.5 h-3.5" />}
                 loading={testingAll}
@@ -882,11 +908,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 手动添加代理
               </Button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Tab 1: Proxy Nodes (Grouped Card View) */}
-        {subTab === 'nodes' && (
+        {activeTab === 'nodes' && (
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {sortedGroupedProxies.length === 0 ? (
               <Empty
@@ -1033,7 +1059,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         )}
 
         {/* Tab 2: Clash Subscriptions */}
-        {subTab === 'subs' && (
+        {activeTab === 'subs' && (
           <div className="flex-1 min-h-0 overflow-y-auto p-4">
             {subscriptions.length === 0 ? (
               <Empty description="暂无订阅源，点击右上角「导入 Clash 订阅」" className="py-8" />
@@ -1097,7 +1123,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               icon={<Eye className="w-3.5 h-3.5" />}
                               onClick={() => {
                                 setSourceFilter(sub.name);
-                                setSubTab('nodes');
+                                onTabChange('nodes');
                               }}
                             />
                           </Tooltip>
@@ -1244,7 +1270,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         )}
 
         {/* Tab 3: Proxy Graphs (List View <-> React Flow Drill-Down Workspace) */}
-        {subTab === 'groups' && activeWorkspaceGraph && (
+        {activeTab === 'groups' && activeWorkspaceGraph && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <ProxyGraphWorkspace
               graph={activeWorkspaceGraph}
@@ -1270,7 +1296,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
           </div>
         )}
 
-        {subTab === 'groups' && !activeWorkspaceGraph && (
+        {activeTab === 'groups' && !activeWorkspaceGraph && (
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-6">
             {proxyGraphs.length === 0 ? (
               <Empty description="暂无代理图，点击右上角「新建代理图」创建负载均衡或链式画布，或导入含自动优选/均衡/链式组的 Clash 订阅" className="py-8" />

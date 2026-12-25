@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
+  Activity,
   ArrowDownLeft,
   ArrowUpRight,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   Play,
   Plus,
   Power,
+  ScrollText,
   Search,
   Trash2,
   XCircle,
@@ -32,6 +34,7 @@ import type {
   ConnectionLog,
   ConnectionLogDestination,
   ConnectionLogQuery,
+  ConnectionsSubTab,
   TrafficPoint,
 } from '../types';
 import { formatBytes, formatDuration } from '../utils/format';
@@ -83,6 +86,7 @@ const ActionTag: React.FC<{ action: string }> = ({ action }) => {
 };
 
 interface ConnectionsViewProps {
+  activeTab: ConnectionsSubTab;
   connections: ActiveConnection[];
   dnsMode: string;
   upRate: number;
@@ -112,6 +116,7 @@ interface ConnectionsViewProps {
 }
 
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
+  activeTab,
   connections,
   dnsMode,
   upRate,
@@ -141,7 +146,6 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { modal } = useApp();
-  const [subTab, setSubTab] = useState<'active' | 'logs'>('active');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ActiveConnection | null>(null);
   const [hiddenProcesses, setHiddenProcesses] = useState<Set<string>>(() => new Set());
@@ -1083,18 +1087,26 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     [token.colorFillQuaternary]
   );
 
+  const logSummaryLabel =
+    groupTotal > MAX_VISIBLE_LOGS
+      ? `连接日志 (显示 ${visibleLogs.length} / ${groupTotal} 组 · ${totalLogCount} 条)`
+      : `连接日志 (${groupTotal} 组 · ${totalLogCount} 条)`;
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
       <div className="shrink-0">
         <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-          连接监控与日志
+          {activeTab === 'active' ? '活跃连接' : '连接日志'}
         </h1>
         <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-          实时观测 TUN + gVisor 拦截的活跃连接、流量吞吐趋势，并追踪历史放行与阻断（REJECT）记录
+          {activeTab === 'active'
+            ? '实时观测 TUN + gVisor 拦截的活跃连接与上下行流量吞吐趋势'
+            : '追踪历史放行与阻断（REJECT）记录，同进程同命中规则自动合并，支持一键创建规则'}
         </p>
       </div>
 
       {/* KPI Cards + AreaChart */}
+      {activeTab === 'active' && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch shrink-0">
         <div className="grid grid-cols-2 gap-3 h-full">
           <Card size="small" className="h-full">
@@ -1206,8 +1218,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           </div>
         </Card>
       </div>
+      )}
 
-      {/* Tabs Container: Active Connections & Connection Logs */}
+      {/* Table Container: Active Connections or Connection Logs */}
       <div
         className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
         style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
@@ -1216,40 +1229,25 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
           style={{ borderColor: token.colorBorderSecondary }}
         >
-          <div className="flex items-center gap-6 shrink-0">
-            {(
-              [
-                { key: 'active', label: `活跃连接 (${filtered.length})` },
-                {
-                  key: 'logs',
-                  label:
-                    groupTotal > MAX_VISIBLE_LOGS
-                      ? `连接日志 (显示 ${visibleLogs.length} / ${groupTotal} 组 · ${totalLogCount} 条)`
-                      : `连接日志 (${groupTotal} 组 · ${totalLogCount} 条)`,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = subTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setSubTab(tab.key)}
-                  style={{
-                    color: active ? token.colorPrimary : token.colorTextSecondary,
-                    borderBottomColor: active ? token.colorPrimary : 'transparent',
-                  }}
-                  className={`py-3 text-[14px] border-b-2 transition-colors whitespace-nowrap cursor-pointer focus:outline-none ${
-                    active ? 'font-medium' : 'hover:opacity-80'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2 min-w-0">
+            {activeTab === 'active' ? (
+              <>
+                <Activity className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                  活跃连接 ({filtered.length})
+                </span>
+              </>
+            ) : (
+              <>
+                <ScrollText className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
+                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
+                  {logSummaryLabel}
+                </span>
+              </>
+            )}
           </div>
 
-          {subTab === 'active' && (
+          {activeTab === 'active' && (
             <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
               {hiddenProcesses.size > 0 && (
                 <Tooltip title={`取消隐藏 ${hiddenProcesses.size} 个进程`}>
@@ -1282,7 +1280,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </div>
           )}
 
-          {subTab === 'logs' && (
+          {activeTab === 'logs' && (
             <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
               {blockedCount > 0 && (
                 <Tag color="red" style={{ margin: 0 }}>
@@ -1326,7 +1324,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           )}
         </div>
 
-        {subTab === 'active' && (
+        {activeTab === 'active' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <VirtualDataTable<ConnTableRow>
               tableId="connections"
@@ -1348,7 +1346,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           </div>
         )}
 
-        {subTab === 'logs' && (
+        {activeTab === 'logs' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <VirtualDataTable<LogTableRow>
               tableId="logs"

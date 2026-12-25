@@ -3,6 +3,7 @@ import { System, Window } from '@wailsio/runtime';
 import { AppProvider, useApp, useThemeToken } from './components/ui';
 import { api, isWailsRuntime } from './api/client';
 import { TitleBar } from './components/TitleBar';
+import { SubNavBar, type SubNavItem } from './components/SubNavBar';
 import { TunStoppedBanner } from './components/TunStoppedBanner';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RulesView } from './views/RulesView';
@@ -17,15 +18,18 @@ import type {
   AppSettings,
   ConnectionLog,
   ConnectionLogQuery,
+  ConnectionsSubTab,
   DNSCacheEntry,
   DNSConfig,
   DNSLogEntry,
   DNSLogQuery,
+  DnsSubTab,
   GraphRuntimeState,
   GraphTestOptions,
   NavKey,
   ProxyGraph,
   ProxyNode,
+  ProxyPoolSubTab,
   RoutingRule,
   RuntimeInfo,
   StaticDNSRule,
@@ -42,6 +46,10 @@ const ProxyDeckShell: React.FC<{
   const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   const [activeNav, setActiveNav] = useState<NavKey>('proxies');
+  const [proxySubTab, setProxySubTab] = useState<ProxyPoolSubTab>('subs');
+  const [connSubTab, setConnSubTab] = useState<ConnectionsSubTab>('active');
+  const [dnsSubTab, setDnsSubTab] = useState<DnsSubTab>('logs');
+  const [proxyGraphResetSeq, setProxyGraphResetSeq] = useState(0);
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo>(DEFAULT_RUNTIME);
   const [runtimeLoaded, setRuntimeLoaded] = useState(() => !isWailsRuntime());
   const [tunLoading, setTunLoading] = useState(false);
@@ -726,6 +734,75 @@ const ProxyDeckShell: React.FC<{
     }
   }, [message]);
 
+  const subNav = useMemo<{
+    items: SubNavItem[];
+    activeKey: string;
+    onSelect: (key: string) => void;
+  } | null>(() => {
+    if (activeNav === 'proxies') {
+      return {
+        items: [
+          { key: 'subs', label: 'Clash 订阅源', count: subscriptions.length },
+          { key: 'nodes', label: '代理节点', count: proxies.length },
+          { key: 'groups', label: '代理图', count: proxyGraphs.length },
+        ],
+        activeKey: proxySubTab,
+        onSelect: (key) => {
+          if (key === 'groups' && proxySubTab === 'groups') {
+            setProxyGraphResetSeq((n) => n + 1);
+            return;
+          }
+          setProxySubTab(key as ProxyPoolSubTab);
+        },
+      };
+    }
+    if (activeNav === 'rules') {
+      return {
+        items: [{ key: 'rules', label: '分流规则引擎', count: rules.length }],
+        activeKey: 'rules',
+        onSelect: () => {},
+      };
+    }
+    if (activeNav === 'connections') {
+      return {
+        items: [
+          { key: 'active', label: '活跃连接', count: connections.length },
+          { key: 'logs', label: '连接日志', count: connLogMeta.allTotal },
+        ],
+        activeKey: connSubTab,
+        onSelect: (key) => setConnSubTab(key as ConnectionsSubTab),
+      };
+    }
+    if (activeNav === 'dns') {
+      return {
+        items: [
+          { key: 'logs', label: 'DNS 请求日志', count: dnsLogMeta.allTotal },
+          { key: 'cache', label: '本地 DNS 缓存', count: dnsCache.length },
+          { key: 'static', label: '固定 DNS 解析', count: staticDns.length },
+          { key: 'exclude', label: '排除域名', count: excludedDomains.length },
+        ],
+        activeKey: dnsSubTab,
+        onSelect: (key) => setDnsSubTab(key as DnsSubTab),
+      };
+    }
+    return null;
+  }, [
+    activeNav,
+    proxySubTab,
+    connSubTab,
+    dnsSubTab,
+    subscriptions.length,
+    proxies.length,
+    proxyGraphs.length,
+    rules.length,
+    connections.length,
+    connLogMeta.allTotal,
+    dnsLogMeta.allTotal,
+    dnsCache.length,
+    staticDns.length,
+    excludedDomains.length,
+  ]);
+
   return (
     <div
       className="h-screen w-screen overflow-hidden flex flex-col"
@@ -747,6 +824,16 @@ const ProxyDeckShell: React.FC<{
         onToggleMaximize={() => (isWailsRuntime() ? api.app.toggleMaximize() : message.info('桌面窗口最大化切换'))}
         onClose={() => (isWailsRuntime() ? api.app.close() : message.info('关闭窗口'))}
       />
+
+      {subNav && (
+        <SubNavBar
+          key={activeNav}
+          items={subNav.items}
+          activeKey={subNav.activeKey}
+          primaryColor={settings.primaryColor}
+          onSelect={subNav.onSelect}
+        />
+      )}
 
       <TunStoppedBanner
         tunStopped={runtimeLoaded && !runtimeInfo.tunRunning}
@@ -772,6 +859,9 @@ const ProxyDeckShell: React.FC<{
         >
         {activeNav === 'proxies' && (
           <ProxyPoolView
+            activeTab={proxySubTab}
+            onTabChange={setProxySubTab}
+            graphResetSeq={proxyGraphResetSeq}
             proxies={proxies}
             subscriptions={subscriptions}
             proxyGraphs={proxyGraphs}
@@ -863,12 +953,16 @@ const ProxyDeckShell: React.FC<{
               }
             }}
             onTestMatch={(proc, dom) => api.rule.testMatch(proc, dom)}
-            onJumpConnections={() => setActiveNav('connections')}
+            onJumpConnections={() => {
+              setConnSubTab('active');
+              setActiveNav('connections');
+            }}
           />
         )}
 
         {activeNav === 'connections' && (
           <ConnectionsView
+            activeTab={connSubTab}
             connections={connections}
             dnsMode={dnsConfig.mode}
             upRate={upRate}
@@ -962,6 +1056,7 @@ const ProxyDeckShell: React.FC<{
 
         {activeNav === 'dns' && (
           <DnsView
+            activeTab={dnsSubTab}
             dnsConfig={dnsConfig}
             dnsLogs={dnsLogs}
             dnsLogTotal={dnsLogMeta.total}
