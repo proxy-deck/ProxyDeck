@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -179,7 +180,7 @@ func main() {
 		Height:          860,
 		MinWidth:        960,
 		MinHeight:       680,
-		Frameless:       true,
+		Frameless:       runtime.GOOS != "darwin",
 		Hidden:          cfg.Settings.StartMinimized,
 		DevToolsEnabled: true,
 		URL:             "/",
@@ -189,9 +190,16 @@ func main() {
 			},
 		},
 		Mac: application.MacWindow{
-			TitleBar:                application.MacTitleBarHiddenInset,
-			InvisibleTitleBarHeight: 46,
-			Backdrop:                application.MacBackdropNormal,
+			TitleBar: application.MacTitleBar{
+				AppearsTransparent:   true,
+				Hide:                 false,
+				HideTitle:            true,
+				FullSizeContent:      true,
+				UseToolbar:           true,
+				HideToolbarSeparator: true,
+				ToolbarStyle:         application.MacToolbarStyleUnifiedCompact,
+			},
+			Backdrop: application.MacBackdropNormal,
 		},
 	})
 	mainWin = win
@@ -211,7 +219,14 @@ func main() {
 			win.Hide()
 			return
 		}
-		appSvc.StopTUNOnExit()
+		e.Cancel()
+		appSvc.Quit()
+	})
+	win.OnWindowEvent(events.Common.WindowFullscreen, func(_ *application.WindowEvent) {
+		app.Event.Emit("window:fullscreen", true)
+	})
+	win.OnWindowEvent(events.Common.WindowUnFullscreen, func(_ *application.WindowEvent) {
+		app.Event.Emit("window:fullscreen", false)
 	})
 
 	// Taskbar traffic speed indicator (Windows taskbar next to system tray).

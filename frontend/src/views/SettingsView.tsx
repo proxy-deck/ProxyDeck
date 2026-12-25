@@ -218,19 +218,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Divider style={{ margin: '12px 0' }} />
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="font-medium">窗口按钮风格</div>
-              <div className="opacity-60 mt-0.5">切换标题栏无边框窗口控制按钮的位置</div>
-            </div>
-            <Segmented
-              value={settingsDraft.windowPlatform}
-              onChange={(v) => patchSettings({ windowPlatform: String(v) })}
-              options={[
-                { value: 'auto', label: '自动' },
-                { value: 'mac', label: 'macOS（左侧）' },
-                { value: 'win', label: 'Windows（右侧）' },
-              ]}
-            />
+            {isWailsRuntime() && runtimeInfo.os === 'darwin' ? (
+              <>
+                <div>
+                  <div className="font-medium">窗口按钮风格</div>
+                  <div className="opacity-60 mt-0.5">macOS 已使用系统原生窗口控制按钮</div>
+                </div>
+                <Tag>系统原生</Tag>
+              </>
+            ) : (
+              <>
+                <div>
+                  <div className="font-medium">窗口按钮风格</div>
+                  <div className="opacity-60 mt-0.5">切换标题栏无边框窗口控制按钮的位置</div>
+                </div>
+                <Segmented
+                  value={settingsDraft.windowPlatform}
+                  onChange={(v) => patchSettings({ windowPlatform: String(v) })}
+                  options={[
+                    { value: 'auto', label: '自动' },
+                    { value: 'mac', label: 'macOS（左侧）' },
+                    { value: 'win', label: 'Windows（右侧）' },
+                  ]}
+                />
+              </>
+            )}
           </div>
 
           <Divider style={{ margin: '12px 0' }} />

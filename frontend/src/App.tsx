@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { System, Window } from '@wailsio/runtime';
 import { AppProvider, useApp, useThemeToken } from './components/ui';
 import { api, isWailsRuntime } from './api/client';
 import { TitleBar } from './components/TitleBar';
@@ -246,6 +247,24 @@ const ProxyDeckShell: React.FC<{
     if (settings.windowPlatform === 'win') return 'win';
     return runtimeInfo.os === 'windows' ? 'win' : 'mac';
   }, [settings.windowPlatform, runtimeInfo.os]);
+
+  const isNativeMac = useMemo(
+    () => isWailsRuntime() && (System.IsMac() || (runtimeLoaded && runtimeInfo.os === 'darwin')),
+    [runtimeLoaded, runtimeInfo.os]
+  );
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeMac) {
+      setIsFullscreen(false);
+      return;
+    }
+    Window.IsFullscreen()
+      .then((v) => setIsFullscreen(Boolean(v)))
+      .catch(() => {});
+    const unsub = api.subscribeWindowFullscreen(setIsFullscreen);
+    return unsub;
+  }, [isNativeMac]);
 
   const resolveTargetLabel = useCallback(
     (targetId: string): string => {
@@ -716,6 +735,8 @@ const ProxyDeckShell: React.FC<{
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         platform={effectivePlatform}
+        nativeMacTitleBar={isNativeMac}
+        isFullscreen={isFullscreen}
         primaryColor={settings.primaryColor}
         tunRunning={runtimeInfo.tunRunning}
         tunLoading={tunLoading}
@@ -728,10 +749,14 @@ const ProxyDeckShell: React.FC<{
       />
 
       <TunStoppedBanner
-        visible={runtimeLoaded && !runtimeInfo.tunRunning}
-        loading={tunLoading}
+        tunStopped={runtimeLoaded && !runtimeInfo.tunRunning}
+        helperOutdated={runtimeLoaded && Boolean(runtimeInfo.helperRunning && runtimeInfo.helperOutdated)}
+        tunLoading={tunLoading}
+        helperUpdating={helperAction === 'install'}
+        helperBusy={Boolean(helperAction)}
         tunError={runtimeInfo.tunError}
-        onEnable={() => handleToggleTun(true)}
+        onEnableTun={() => handleToggleTun(true)}
+        onUpdateHelper={handleInstallHelper}
       />
 
       <main

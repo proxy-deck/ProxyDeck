@@ -232,4 +232,13 @@ export const api = {
       return () => {};
     }
   },
+  subscribeWindowFullscreen: (cb: (fullscreen: boolean) => void): (() => void) => {
+    try {
+      return Events.On('window:fullscreen', (evt: { data: boolean }) => {
+        if (typeof evt?.data === 'boolean') cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
+  },
 };

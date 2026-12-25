@@ -20,6 +20,8 @@ interface TitleBarProps {
   activeNav: NavKey;
   onSelectNav: (nav: NavKey) => void;
   platform: 'mac' | 'win';
+  nativeMacTitleBar?: boolean;
+  isFullscreen?: boolean;
   primaryColor: string;
   tunRunning: boolean;
   tunLoading?: boolean;
@@ -42,6 +44,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   activeNav,
   onSelectNav,
   platform,
+  nativeMacTitleBar = false,
+  isFullscreen = false,
   primaryColor,
   tunRunning,
   tunLoading,
@@ -83,7 +87,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   return (
     <header
-      className={`wails-drag shrink-0 z-30 select-none border-b ${platform === 'mac' ? 'pl-3.5 pr-3.5' : 'pl-3.5 pr-0'}`}
+      className={`wails-drag shrink-0 z-30 select-none border-b ${
+        nativeMacTitleBar
+          ? `${isFullscreen ? 'pl-3.5' : 'pl-[84px]'} pr-3.5 transition-[padding] duration-200`
+          : platform === 'mac'
+            ? 'pl-3.5 pr-3.5'
+            : 'pl-3.5 pr-0'
+      }`}
       style={{
         backgroundColor: token.colorBgContainer,
         borderColor: token.colorBorderSecondary,
@@ -92,7 +102,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       <div className="h-[46px] w-full flex items-center justify-between gap-3">
         {/* Left: traffic lights + brand + nav */}
         <div className="flex items-center gap-4 min-w-0 h-full">
-          {platform === 'mac' && (
+          {!nativeMacTitleBar && platform === 'mac' && (
             <div className="wails-no-drag group flex items-center gap-2 shrink-0 pr-1">
               <Tooltip title="关闭" placement="bottom">
                 <button
@@ -254,7 +264,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             </button>
           </Tooltip>
 
-          {platform === 'win' && (
+          {!nativeMacTitleBar && platform === 'win' && (
             <div
               className="wails-no-drag flex items-center h-full ml-1 border-l"
               style={{ borderColor: token.colorBorderSecondary }}
