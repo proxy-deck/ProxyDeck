@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Empty, Input, Modal, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { Button, Card, Empty, Input, Modal, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   ArrowDown,
@@ -70,8 +70,8 @@ export const RulesView: React.FC<RulesViewProps> = ({
   onTestMatch,
   onJumpConnections,
 }) => {
-  const { token } = theme.useToken();
-  const { modal } = App.useApp();
+  const { token } = useThemeToken();
+  const { modal } = useApp();
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
   const [simOpen, setSimOpen] = useState(false);

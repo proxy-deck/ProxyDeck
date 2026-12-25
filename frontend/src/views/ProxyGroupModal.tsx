@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Input, InputNumber, Modal, Select, Tag, theme } from 'antd';
+import { Button, Checkbox, Input, InputNumber, Modal, Select, Tag, useThemeToken } from '../components/ui';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search, X } from 'lucide-react';
 import type { ProxyGroup, ProxyNode } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
@@ -27,7 +27,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
   onCancel,
   onSave,
 }) => {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const [name, setName] = useState('');
   const [remark, setRemark] = useState('');
   const [mode, setMode] = useState<'load-balance' | 'chain'>('load-balance');
@@ -78,6 +78,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
   }, [open, editing, defaultTestUrl]);
 
   const candidates = useMemo(() => {
+    if (!open) return [];
     const q = search.trim().toLowerCase();
     const filtered = proxies.filter((p) => {
       const okSrc = sourceFilter === 'ALL' || p.source === sourceFilter;
@@ -116,7 +117,7 @@ export const ProxyGroupModal: React.FC<ProxyGroupModalProps> = ({
         }
       }
     });
-  }, [proxies, search, sourceFilter, sortBy]);
+  }, [open, proxies, search, sourceFilter, sortBy]);
 
   const toggleMember = (id: string) => {
     setMembers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));

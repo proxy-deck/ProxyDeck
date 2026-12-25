@@ -225,6 +225,7 @@
  * @property {string} [realityShortId]
  * @property {boolean} [realitySupportMLKEM]
  * @property {string} [grpcServiceName] - gRPC options
+ * @property {number} [timeoutSec] - SSH options connection & handshake timeout in seconds (default 30)
  */
 
 /**

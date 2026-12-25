@@ -5,7 +5,6 @@
 import * as $models from "./models.js";
 
 /**
- * TaskbarWidget renders live upload/download speeds inside the Windows taskbar
- * immediately to the left of the system tray area (TrayNotifyWnd).
+ * TaskbarWidget is a no-op stub on non-Windows platforms.
  * @typedef {$models.TaskbarWidget} TaskbarWidget
  */

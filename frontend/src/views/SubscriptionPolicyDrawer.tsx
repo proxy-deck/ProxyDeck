@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Drawer, Empty, Input, Select, Tabs, Tag, theme } from 'antd';
+import { Drawer, Empty, Input, Select, Tabs, Tag, useThemeToken } from '../components/ui';
 import { Search } from 'lucide-react';
 import type { Subscription } from '../types';
 
@@ -22,7 +22,7 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
   onClose,
   onSelectGroupMember,
 }) => {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const [ruleSearch, setRuleSearch] = useState('');
   const [switchingGroup, setSwitchingGroup] = useState<string | null>(null);
 

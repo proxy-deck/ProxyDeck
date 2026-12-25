@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { App as AntdApp, ConfigProvider, theme } from 'antd';
-import zhCN from 'antd/locale/zh_CN';
+import { AppProvider, useApp, useThemeToken } from './components/ui';
 import { api, isWailsRuntime } from './api/client';
 import { TitleBar } from './components/TitleBar';
 import { ProxyPoolView } from './views/ProxyPoolView';
@@ -34,8 +33,8 @@ const ProxyDeckShell: React.FC<{
   settings: AppSettings;
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
 }> = ({ settings, setSettings }) => {
-  const { message, modal } = AntdApp.useApp();
-  const { token } = theme.useToken();
+  const { message, modal } = useApp();
+  const { token } = useThemeToken();
 
   const [activeNav, setActiveNav] = useState<NavKey>('proxies');
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo>(DEFAULT_RUNTIME);
@@ -354,7 +353,7 @@ const ProxyDeckShell: React.FC<{
     }
   };
 
-  const handleSaveProxy = async (node: ProxyNode) => {
+  const handleSaveProxy = useCallback(async (node: ProxyNode) => {
     try {
       if (isWailsRuntime()) {
         await api.proxy.save(node);
@@ -368,7 +367,196 @@ const ProxyDeckShell: React.FC<{
     } catch (err) {
       message.error(`保存节点失败：${String(err)}`);
     }
-  };
+  }, [message]);
+
+  const defaultTestUrl = settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204';
+  const testUrls = useMemo(
+    () =>
+      settings.latencyTestUrls && settings.latencyTestUrls.length > 0
+        ? settings.latencyTestUrls
+        : [defaultTestUrl],
+    [settings.latencyTestUrls, defaultTestUrl]
+  );
+
+  const handleDeleteProxy = useCallback(async (id: string, name: string) => {
+    if (isWailsRuntime()) {
+      await api.proxy.remove(id);
+      setProxies(await api.proxy.list());
+      setProxyGroups(await api.proxy.listGroups());
+    } else {
+      setProxies((prev) => prev.filter((p) => p.id !== id));
+    }
+    message.info(`已删除节点「${name}」`);
+  }, [message]);
+
+  const handleTestOne = useCallback(async (id: string) => {
+    if (!isWailsRuntime()) {
+      message.info('浏览器预览模式不支持真实代理测速');
+      return;
+    }
+    const res = await api.proxy.testOne(id);
+    setProxies(await api.proxy.list());
+    if (res && res.latency < 0) {
+      message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
+    } else {
+      message.success('单节点测速完成');
+    }
+  }, [message]);
+
+  const handleTestGroup = useCallback(async (source: string) => {
+    if (!isWailsRuntime()) return;
+    await api.proxy.testGroup(source);
+    setProxies(await api.proxy.list());
+    message.success(`已完成「${source}」分组测速`);
+  }, [message]);
+
+  const handleTestAll = useCallback(async () => {
+    if (!isWailsRuntime()) return;
+    await api.proxy.testAll();
+    setProxies(await api.proxy.list());
+    message.success('已完成全部代理节点延迟测速');
+  }, [message]);
+
+  const handleAddSub = useCallback(async (req: Parameters<typeof api.proxy.addSub>[0]) => {
+    try {
+      if (isWailsRuntime()) {
+        const sub = await api.proxy.addSub(req);
+        setSubscriptions(await api.proxy.listSubs());
+        setProxies(await api.proxy.list());
+        message.success(`订阅「${sub.name}」已拉取 ${sub.nodeCount} 个节点`);
+      }
+    } catch (err) {
+      message.error(`拉取订阅失败：${String(err)}`);
+      throw err;
+    }
+  }, [message]);
+
+  const handleUpdateSub = useCallback(async (sub: Subscription) => {
+    try {
+      if (isWailsRuntime()) {
+        const updated = await api.proxy.updateSub(sub);
+        setSubscriptions(await api.proxy.listSubs());
+        setProxies(await api.proxy.list());
+        message.success(`订阅「${updated.name || sub.name}」已保存`);
+      } else {
+        setSubscriptions((prev) =>
+          prev.map((s) => (s.id === sub.id ? { ...s, ...sub } : s))
+        );
+        message.success(`订阅「${sub.name}」已保存`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      message.error(`保存订阅失败：${msg}`);
+      throw err;
+    }
+  }, [message]);
+
+  const handleSyncSub = useCallback(async (sub: Subscription) => {
+    try {
+      if (isWailsRuntime()) {
+        const updated = await api.proxy.syncSub(sub.id);
+        setSubscriptions(await api.proxy.listSubs());
+        setProxies(await api.proxy.list());
+        message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      message.error(`更新「${sub.name}」失败：${msg}`);
+      throw err;
+    }
+  }, [message]);
+
+  const handleSyncSubs = useCallback(async (subs: Subscription[]) => {
+    const failedMap: Record<string, string> = {};
+    if (!isWailsRuntime() || subs.length === 0) return failedMap;
+    const results = await Promise.allSettled(subs.map((sub) => api.proxy.syncSub(sub.id)));
+    setSubscriptions(await api.proxy.listSubs());
+    setProxies(await api.proxy.list());
+    const failedNames: string[] = [];
+    results.forEach((r, idx) => {
+      if (r.status === 'rejected') {
+        const sub = subs[idx];
+        const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
+        failedMap[sub.id] = msg;
+        failedNames.push(sub.name);
+      }
+    });
+    const failed = failedNames.length;
+    const ok = results.length - failed;
+    if (failed > 0) {
+      message.warning(`已完成 ${ok} 个订阅更新，${failed} 个失败：${failedNames.join('、')}`);
+    } else {
+      message.success(`已完成全部 ${ok} 个订阅更新`);
+    }
+    return failedMap;
+  }, [message]);
+
+  const handleToggleSubAuto = useCallback(async (sub: Subscription, autoUpdate: boolean) => {
+    const next = { ...sub, autoUpdate };
+    if (isWailsRuntime()) {
+      await api.proxy.updateSub(next);
+      setSubscriptions(await api.proxy.listSubs());
+    } else {
+      setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? next : s)));
+    }
+  }, []);
+
+  const handleDeleteSub = useCallback(async (sub: Subscription) => {
+    if (isWailsRuntime()) {
+      await api.proxy.removeSub(sub.id);
+      setSubscriptions(await api.proxy.listSubs());
+      setProxies(await api.proxy.list());
+    }
+    message.info(`已删除订阅「${sub.name}」`);
+  }, [message]);
+
+  const handleSaveGroup = useCallback(async (grp: ProxyGroup) => {
+    try {
+      if (isWailsRuntime()) {
+        await api.proxy.saveGroup(grp);
+        setProxyGroups(await api.proxy.listGroups());
+      } else {
+        setProxyGroups((prev) =>
+          grp.id ? prev.map((g) => (g.id === grp.id ? grp : g)) : [{ ...grp, id: `g-${Date.now()}` }, ...prev]
+        );
+      }
+      message.success(`已保存代理组「${grp.name}」`);
+    } catch (err) {
+      message.error(`保存代理组失败：${String(err)}`);
+      throw err;
+    }
+  }, [message]);
+
+  const handleDeleteGroup = useCallback(async (grp: ProxyGroup) => {
+    if (isWailsRuntime()) {
+      await api.proxy.removeGroup(grp.id);
+      setProxyGroups(await api.proxy.listGroups());
+    } else {
+      setProxyGroups((prev) => prev.filter((g) => g.id !== grp.id));
+    }
+    message.info(`已删除代理组「${grp.name}」`);
+  }, [message]);
+
+  const handleSelectSubGroupMember = useCallback(async (subId: string, groupName: string, member: string) => {
+    if (isWailsRuntime()) {
+      await api.proxy.selectSubGroupMember(subId, groupName, member);
+      setSubscriptions(await api.proxy.listSubs());
+    } else {
+      setSubscriptions((prev) =>
+        prev.map((s) =>
+          s.id === subId
+            ? {
+                ...s,
+                proxyGroups: (s.proxyGroups || []).map((g) =>
+                  g.name === groupName ? { ...g, selected: member } : g
+                ),
+              }
+            : s
+        )
+      );
+    }
+    message.success(`已切换「${groupName}」→ ${member}`);
+  }, [message]);
 
   return (
     <div
@@ -406,180 +594,22 @@ const ProxyDeckShell: React.FC<{
             proxies={proxies}
             subscriptions={subscriptions}
             proxyGroups={proxyGroups}
-            defaultTestUrl={settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204'}
-            testUrls={
-              settings.latencyTestUrls && settings.latencyTestUrls.length > 0
-                ? settings.latencyTestUrls
-                : [settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204']
-            }
+            defaultTestUrl={defaultTestUrl}
+            testUrls={testUrls}
             onSaveProxy={handleSaveProxy}
-            onDeleteProxy={async (id, name) => {
-              if (isWailsRuntime()) {
-                await api.proxy.remove(id);
-                setProxies(await api.proxy.list());
-                setProxyGroups(await api.proxy.listGroups());
-              } else {
-                setProxies((prev) => prev.filter((p) => p.id !== id));
-              }
-              message.info(`已删除节点「${name}」`);
-            }}
-            onTestOne={async (id) => {
-              if (!isWailsRuntime()) {
-                message.info('浏览器预览模式不支持真实代理测速');
-                return;
-              }
-              const res = await api.proxy.testOne(id);
-              setProxies(await api.proxy.list());
-              if (res && res.latency < 0) {
-                message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
-              } else {
-                message.success('单节点测速完成');
-              }
-            }}
-            onTestGroup={async (source) => {
-              if (!isWailsRuntime()) return;
-              await api.proxy.testGroup(source);
-              setProxies(await api.proxy.list());
-              message.success(`已完成「${source}」分组测速`);
-            }}
-            onTestAll={async () => {
-              if (!isWailsRuntime()) return;
-              await api.proxy.testAll();
-              setProxies(await api.proxy.list());
-              message.success('已完成全部代理节点延迟测速');
-            }}
-            onAddSub={async (req) => {
-              try {
-                if (isWailsRuntime()) {
-                  const sub = await api.proxy.addSub(req);
-                  setSubscriptions(await api.proxy.listSubs());
-                  setProxies(await api.proxy.list());
-                  message.success(`订阅「${sub.name}」已拉取 ${sub.nodeCount} 个节点`);
-                }
-              } catch (err) {
-                message.error(`拉取订阅失败：${String(err)}`);
-                throw err;
-              }
-            }}
-            onUpdateSub={async (sub) => {
-              try {
-                if (isWailsRuntime()) {
-                  const updated = await api.proxy.updateSub(sub);
-                  setSubscriptions(await api.proxy.listSubs());
-                  setProxies(await api.proxy.list());
-                  message.success(`订阅「${updated.name || sub.name}」已保存`);
-                } else {
-                  setSubscriptions((prev) =>
-                    prev.map((s) => (s.id === sub.id ? { ...s, ...sub } : s))
-                  );
-                  message.success(`订阅「${sub.name}」已保存`);
-                }
-              } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                message.error(`保存订阅失败：${msg}`);
-                throw err;
-              }
-            }}
-            onSyncSub={async (sub) => {
-              try {
-                if (isWailsRuntime()) {
-                  const updated = await api.proxy.syncSub(sub.id);
-                  setSubscriptions(await api.proxy.listSubs());
-                  setProxies(await api.proxy.list());
-                  message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
-                }
-              } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                message.error(`更新「${sub.name}」失败：${msg}`);
-                throw err;
-              }
-            }}
-            onSyncSubs={async (subs) => {
-              const failedMap: Record<string, string> = {};
-              if (!isWailsRuntime() || subs.length === 0) return failedMap;
-              const results = await Promise.allSettled(subs.map((sub) => api.proxy.syncSub(sub.id)));
-              setSubscriptions(await api.proxy.listSubs());
-              setProxies(await api.proxy.list());
-              const failedNames: string[] = [];
-              results.forEach((r, idx) => {
-                if (r.status === 'rejected') {
-                  const sub = subs[idx];
-                  const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-                  failedMap[sub.id] = msg;
-                  failedNames.push(sub.name);
-                }
-              });
-              const failed = failedNames.length;
-              const ok = results.length - failed;
-              if (failed > 0) {
-                message.warning(`已完成 ${ok} 个订阅更新，${failed} 个失败：${failedNames.join('、')}`);
-              } else {
-                message.success(`已完成全部 ${ok} 个订阅更新`);
-              }
-              return failedMap;
-            }}
-            onToggleSubAuto={async (sub, autoUpdate) => {
-              const next = { ...sub, autoUpdate };
-              if (isWailsRuntime()) {
-                await api.proxy.updateSub(next);
-                setSubscriptions(await api.proxy.listSubs());
-              } else {
-                setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? next : s)));
-              }
-            }}
-            onDeleteSub={async (sub) => {
-              if (isWailsRuntime()) {
-                await api.proxy.removeSub(sub.id);
-                setSubscriptions(await api.proxy.listSubs());
-                setProxies(await api.proxy.list());
-              }
-              message.info(`已删除订阅「${sub.name}」`);
-            }}
-            onSaveGroup={async (grp) => {
-              try {
-                if (isWailsRuntime()) {
-                  await api.proxy.saveGroup(grp);
-                  setProxyGroups(await api.proxy.listGroups());
-                } else {
-                  setProxyGroups((prev) =>
-                    grp.id ? prev.map((g) => (g.id === grp.id ? grp : g)) : [{ ...grp, id: `g-${Date.now()}` }, ...prev]
-                  );
-                }
-                message.success(`已保存代理组「${grp.name}」`);
-              } catch (err) {
-                message.error(`保存代理组失败：${String(err)}`);
-                throw err;
-              }
-            }}
-            onDeleteGroup={async (grp) => {
-              if (isWailsRuntime()) {
-                await api.proxy.removeGroup(grp.id);
-                setProxyGroups(await api.proxy.listGroups());
-              } else {
-                setProxyGroups((prev) => prev.filter((g) => g.id !== grp.id));
-              }
-              message.info(`已删除代理组「${grp.name}」`);
-            }}
-            onSelectSubGroupMember={async (subId, groupName, member) => {
-              if (isWailsRuntime()) {
-                await api.proxy.selectSubGroupMember(subId, groupName, member);
-                setSubscriptions(await api.proxy.listSubs());
-              } else {
-                setSubscriptions((prev) =>
-                  prev.map((s) =>
-                    s.id === subId
-                      ? {
-                          ...s,
-                          proxyGroups: (s.proxyGroups || []).map((g) =>
-                            g.name === groupName ? { ...g, selected: member } : g
-                          ),
-                        }
-                      : s
-                  )
-                );
-              }
-              message.success(`已切换「${groupName}」→ ${member}`);
-            }}
+            onDeleteProxy={handleDeleteProxy}
+            onTestOne={handleTestOne}
+            onTestGroup={handleTestGroup}
+            onTestAll={handleTestAll}
+            onAddSub={handleAddSub}
+            onUpdateSub={handleUpdateSub}
+            onSyncSub={handleSyncSub}
+            onSyncSubs={handleSyncSubs}
+            onToggleSubAuto={handleToggleSubAuto}
+            onDeleteSub={handleDeleteSub}
+            onSaveGroup={handleSaveGroup}
+            onDeleteGroup={handleDeleteGroup}
+            onSelectSubGroupMember={handleSelectSubGroupMember}
           />
         )}
 
@@ -885,24 +915,35 @@ export default function App() {
   }, [isDark]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--flag-font', flagFontFamily(settings.flagFont));
+    const family = flagFontFamily(settings.flagFont);
+    document.documentElement.style.setProperty('--flag-font', family);
+    // Preload the active flag font during idle time so the first visit to a tab
+    // containing flag emoji (e.g. proxy groups / nodes) doesn't stall decoding it.
+    const loadFlagFont = () => {
+      document.fonts?.load?.(`14px ${family}`, '\u{1F1F8}\u{1F1EC}').catch(() => {});
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(loadFlagFont);
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(loadFlagFont, 200);
+    return () => window.clearTimeout(timer);
   }, [settings.flagFont]);
 
+  useEffect(() => {
+    const primary = (settings.primaryColor || '#1677ff').trim();
+    document.documentElement.style.setProperty('--primary', primary);
+    document.documentElement.style.setProperty('--primary-foreground', '#ffffff');
+    document.documentElement.style.setProperty('--ring', primary);
+  }, [settings.primaryColor]);
+
   return (
-    <ConfigProvider
-      locale={zhCN}
-      theme={{
-        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
-        token: {
-          colorPrimary: settings.primaryColor || '#1677ff',
-          borderRadius: 6,
-          fontFamily: flagFontStack(settings.flagFont),
-        },
-      }}
-    >
-      <AntdApp message={{ top: 58 }}>
-        <ProxyDeckShell settings={settings} setSettings={setSettings} />
-      </AntdApp>
-    </ConfigProvider>
+    <AppProvider isDark={isDark}>
+      <ProxyDeckShell settings={settings} setSettings={setSettings} />
+    </AppProvider>
   );
 }

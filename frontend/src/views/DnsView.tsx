@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Tooltip, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import { Database, Edit3, Plus, Radio, Search, Trash2 } from 'lucide-react';
 import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, StaticDNSRule } from '../types';
@@ -53,7 +53,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
   onAddExcluded,
   onRemoveExcluded,
 }) => {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const [subTab, setSubTab] = useState<'logs' | 'cache' | 'static' | 'exclude'>('logs');
   const [logSearch, setLogSearch] = useState('');
   const [logModeFilter, setLogModeFilter] = useState('ALL');

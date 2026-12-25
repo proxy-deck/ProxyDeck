@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Switch, Tooltip, theme } from 'antd';
+import { Switch, Tooltip, useThemeToken } from './ui';
 import {
   Activity,
   ArrowDownLeft,
@@ -52,7 +52,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onToggleMaximize,
   onClose,
 }) => {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const navRef = useRef<HTMLElement | null>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [indicator, setIndicator] = useState<{ left: number; width: number; visible: boolean }>({

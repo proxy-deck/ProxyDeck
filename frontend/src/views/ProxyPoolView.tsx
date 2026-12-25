@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, theme } from 'antd';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -32,26 +33,181 @@ import { ProxyGroupModal } from './ProxyGroupModal';
 import { SubscriptionModal } from './SubscriptionModal';
 import { SubscriptionPolicyDrawer } from './SubscriptionPolicyDrawer';
 import { enNumericCollator, sortRows, useTableSort, zhCollator } from '../utils/sort';
-import { VirtualDataTable } from '../components/VirtualDataTable';
 import { api, isWailsRuntime } from '../api/client';
 
 type NodeSortKey = 'name' | 'protocol' | 'server' | 'features' | 'latency';
 
 type TestJob = { kind: 'all' } | { kind: 'group'; source: string } | { kind: 'node'; id: string };
 
-type ProxyTableRow =
-  | {
-      kind: 'group';
-      rowKey: string;
-      source: string;
-      items: ProxyNode[];
-      lastUpdated?: string;
-    }
-  | {
-      kind: 'node';
-      rowKey: string;
-      node: ProxyNode;
-    };
+interface ProxyNodeCardProps {
+  node: ProxyNode;
+  inJobScope: boolean;
+  isNodePending: boolean;
+  isTesting: boolean;
+  onTestOne: (id: string) => void;
+  onEdit: (node: ProxyNode) => void;
+  onDelete: (node: ProxyNode) => void;
+}
+
+const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
+  ({ node: p, inJobScope, isNodePending, isTesting, onTestOne, onEdit, onDelete }) => {
+    const { token } = useThemeToken();
+    const supported = isSupportedProtocol(p.protocol);
+    const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
+    const hasCustomRemark = Boolean(p.remark && p.remark.trim() && p.remark.trim() !== 'Clash 订阅自动同步');
+
+    const latencyEl = !supported ? (
+      <span
+        className="opacity-45 cursor-not-allowed text-[11px] whitespace-nowrap shrink-0"
+        title={`当前暂不支持 ${p.protocol} 协议`}
+      >
+        不支持
+      </span>
+    ) : (
+      <button
+        type="button"
+        disabled={isTesting}
+        onClick={() => onTestOne(p.id)}
+        title={
+          isNodePending
+            ? '正在测速...'
+            : isTesting
+            ? '测速任务进行中，结果会实时更新'
+            : errorText
+            ? undefined
+            : '点击重新测速'
+        }
+        className={`tabular-nums font-medium text-[12px] whitespace-nowrap shrink-0 bg-transparent border-0 p-0 leading-none ${
+          isNodePending
+            ? 'inline-flex items-center gap-1 opacity-70 cursor-wait'
+            : inJobScope
+            ? `opacity-80 cursor-wait ${latencyColorClass(p.latency)}`
+            : isTesting
+            ? 'opacity-60 cursor-wait'
+            : `hover:underline cursor-pointer ${latencyColorClass(p.latency)}`
+        }`}
+      >
+        {isNodePending ? (
+          <>
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            测速中
+          </>
+        ) : p.latency > 0 ? (
+          `${p.latency} ms`
+        ) : p.latency < 0 ? (
+          errorText ? (
+            <span className="underline decoration-dotted underline-offset-2">
+              {latencyErrorLabel(errorText)}
+            </span>
+          ) : (
+            '失败'
+          )
+        ) : (
+          '测速'
+        )}
+      </button>
+    );
+
+    return (
+      <div
+        className="group rounded-[8px] border px-3 py-2.5 flex flex-col gap-1.5 min-w-0 transition-[box-shadow,border-color] hover:shadow-sm"
+        style={{
+          backgroundColor: token.colorBgContainer,
+          borderColor: token.colorBorderSecondary,
+        }}
+        title={p.remark ? `${p.name}\n${p.remark}` : p.name}
+      >
+        {/* Row 1: Name + Latency */}
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <span
+            className="font-medium text-[13px] truncate min-w-0 leading-snug"
+            style={{ color: token.colorText }}
+          >
+            {p.name}
+          </span>
+          {!isNodePending && errorText ? (
+            <Tooltip
+              title={
+                <div className="max-w-[360px] break-all font-mono text-[11px]">
+                  <div>{errorText}</div>
+                  <div className="mt-1 opacity-70 font-sans">点击重新测速</div>
+                </div>
+              }
+            >
+              {latencyEl}
+            </Tooltip>
+          ) : (
+            latencyEl
+          )}
+        </div>
+
+        {/* Row 2: Host:Port (+ optional custom remark) */}
+        <div
+          className="font-mono text-[11px] truncate leading-tight"
+          style={{ color: token.colorTextSecondary }}
+          title={`${p.host}:${p.port}`}
+        >
+          {p.host}:{p.port}
+        </div>
+        {hasCustomRemark && (
+          <div
+            className="text-[11px] truncate leading-tight opacity-75"
+            style={{ color: token.colorTextSecondary }}
+            title={p.remark}
+          >
+            {p.remark}
+          </div>
+        )}
+
+        {/* Row 3: Tags + Actions */}
+        <div className="flex items-center justify-between gap-1.5 mt-auto pt-1 min-w-0">
+          <div className="flex items-center gap-1 min-w-0 flex-wrap">
+            <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
+              {p.protocol}
+            </Tag>
+            {!supported && (
+              <Tag color="warning" style={{ margin: 0 }}>
+                不支持
+              </Tag>
+            )}
+            {p.udp && (
+              <Tag color="cyan" style={{ margin: 0 }}>
+                UDP
+              </Tag>
+            )}
+            {p.protocol === 'SSH' && (
+              <Tag color="purple" style={{ margin: 0 }}>
+                {p.authType || 'Key'}
+              </Tag>
+            )}
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity -mr-1">
+            <button
+              type="button"
+              aria-label="编辑"
+              title="编辑"
+              onClick={() => onEdit(p)}
+              className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer hover:bg-[var(--fill-secondary)]"
+              style={{ color: token.colorTextSecondary }}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="删除"
+              title="删除"
+              onClick={() => onDelete(p)}
+              className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer hover:bg-[var(--error-bg)]"
+              style={{ color: token.colorError }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
 
 interface ProxyPoolViewProps {
   proxies: ProxyNode[];
@@ -75,7 +231,137 @@ interface ProxyPoolViewProps {
   onSelectSubGroupMember?: (subId: string, groupName: string, member: string) => Promise<void>;
 }
 
-export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
+interface GroupElapsedLabelProps {
+  lastTestedAt: number;
+}
+
+const GroupElapsedLabel: React.FC<GroupElapsedLabelProps> = React.memo(({ lastTestedAt }) => {
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    if (lastTestedAt <= 0) return;
+    setNowSec(Math.floor(Date.now() / 1000));
+    const timer = window.setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lastTestedAt]);
+
+  if (lastTestedAt <= 0) return <>尚未测试</>;
+  const diff = Math.max(0, nowSec - lastTestedAt);
+  if (diff < 3600) return <>{diff}s 前</>;
+  if (diff < 86400) return <>{Math.floor(diff / 60)}m 前</>;
+  return <>{Math.floor(diff / 3600)}h 前</>;
+});
+
+interface SubProxyGroupCardProps {
+  subId: string;
+  subName: string;
+  group: NonNullable<Subscription['proxyGroups']>[number];
+  onSelectMember?: (subId: string, groupName: string, member: string) => Promise<void>;
+}
+
+const SUB_GROUP_TAG_COLORS: Record<string, string> = {
+  select: 'blue',
+  'url-test': 'green',
+  fallback: 'orange',
+  relay: 'purple',
+};
+
+const SubProxyGroupCard: React.FC<SubProxyGroupCardProps> = React.memo(
+  ({ subId, subName, group, onSelectMember }) => {
+    const { token } = useThemeToken();
+    const [editing, setEditing] = useState(false);
+    const isSelect = group.type.toLowerCase() === 'select';
+    const currentVal = group.selected || group.proxies[0] || '';
+
+    const options = useMemo(
+      () => (editing ? group.proxies.map((m) => ({ value: m, label: m })) : []),
+      [editing, group.proxies]
+    );
+
+    const previewText = useMemo(() => {
+      if (isSelect) return '';
+      return `${group.proxies.slice(0, 6).join(' · ')}${group.proxies.length > 6 ? ` … (${group.proxies.length})` : ''}`;
+    }, [isSelect, group.proxies]);
+
+    const fullTooltip = useMemo(
+      () => (isSelect ? '' : group.proxies.join(' · ')),
+      [isSelect, group.proxies]
+    );
+
+    const handleChange = useCallback(
+      (val: string) => {
+        setEditing(false);
+        onSelectMember?.(subId, group.name, val);
+      },
+      [onSelectMember, subId, group.name]
+    );
+
+    return (
+      <div
+        className="rounded-[8px] border p-3.5 flex flex-col gap-2.5"
+        style={{
+          backgroundColor: token.colorFillAlter,
+          borderColor: token.colorBorderSecondary,
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-medium text-[13px] truncate" title={group.name}>
+            {group.name}
+          </div>
+          <Tag
+            color={SUB_GROUP_TAG_COLORS[group.type] || 'cyan'}
+            style={{ margin: 0, flexShrink: 0 }}
+          >
+            {group.type}
+          </Tag>
+        </div>
+        {isSelect ? (
+          editing ? (
+            <Select
+              size="small"
+              className="w-full"
+              showSearch
+              autoFocus
+              defaultOpen
+              value={currentVal}
+              onChange={handleChange}
+              onOpenChange={(open) => {
+                if (!open) setEditing(false);
+              }}
+              options={options}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="w-full h-[24px] px-[7px] rounded-[4px] border flex items-center justify-between gap-1.5 text-left text-[12px] leading-[22px] cursor-pointer transition-colors"
+              style={{
+                backgroundColor: token.colorBgContainer,
+                borderColor: token.colorBorder,
+                color: token.colorText,
+              }}
+              title={currentVal}
+            >
+              <span className="truncate min-w-0">{currentVal || '—'}</span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-45" />
+            </button>
+          )
+        ) : (
+          <div className="text-[11px] opacity-65 font-mono truncate" title={fullTooltip}>
+            {previewText}
+          </div>
+        )}
+        <div className="text-[11px] opacity-55 tabular-nums">
+          共 {group.proxies.length} 个成员 · 来自 {subName}
+        </div>
+      </div>
+    );
+  }
+);
+
+export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   proxies,
   subscriptions,
   proxyGroups,
@@ -96,9 +382,9 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   onDeleteGroup,
   onSelectSubGroupMember,
 }) => {
-  const { token } = theme.useToken();
-  const { modal } = App.useApp();
-  const [subTab, setSubTab] = useState<'nodes' | 'subs' | 'groups'>('nodes');
+  const { token } = useThemeToken();
+  const { modal } = useApp();
+  const [subTab, setSubTab] = useState<'subs' | 'nodes' | 'groups'>('subs');
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -118,12 +404,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
   );
 
   useEffect(() => {
-    if (subTab !== 'groups' && subTab !== 'nodes') return;
+    if (subTab !== 'nodes') return;
     setNowSec(Math.floor(Date.now() / 1000));
-    const intervalMs = subTab === 'groups' ? 1000 : 30000;
     const timer = window.setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
-    }, intervalMs);
+    }, 30000);
     return () => window.clearInterval(timer);
   }, [subTab]);
   const [testJob, setTestJob] = useState<TestJob | null>(null);
@@ -162,6 +447,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
     });
     return map;
   }, [subscriptions]);
+
+  const proxyById = useMemo(() => {
+    const map = new Map<string, ProxyNode>();
+    proxies.forEach((p) => {
+      map.set(p.id, p);
+    });
+    return map;
+  }, [proxies]);
 
   const sourceOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -233,147 +526,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
     [groupedProxies, nodeSort]
   );
 
-  const nodeRowCacheRef = useRef<Map<string, Extract<ProxyTableRow, { kind: 'node' }>>>(new Map());
-
-  const proxyTableData = useMemo<ProxyTableRow[]>(() => {
-    const cache = nodeRowCacheRef.current;
-    const seen = new Set<string>();
-    const rows: ProxyTableRow[] = [];
-    for (const group of sortedGroupedProxies) {
-      rows.push({
-        kind: 'group',
-        rowKey: `group:${group.source}`,
-        source: group.source,
-        items: group.items,
-        lastUpdated: subscriptionByName.get(group.source)?.lastUpdated,
-      });
-      if (isGroupCollapsed(group.source)) continue;
-      for (const node of group.items) {
-        seen.add(node.id);
-        const existing = cache.get(node.id);
-        if (existing && existing.node === node) {
-          rows.push(existing);
-        } else {
-          const created: Extract<ProxyTableRow, { kind: 'node' }> = {
-            kind: 'node',
-            rowKey: `node:${node.id}`,
-            node,
-          };
-          cache.set(node.id, created);
-          rows.push(created);
-        }
-      }
-    }
-    if (cache.size > seen.size + 50) {
-      for (const id of Array.from(cache.keys())) {
-        if (!seen.has(id)) cache.delete(id);
-      }
-    }
-    return rows;
-  }, [sortedGroupedProxies, subscriptionByName, isGroupCollapsed]);
-
-  const renderGroupHeader = useCallback(
-    (
-      row: Extract<ProxyTableRow, { kind: 'group' }>,
-      options?: { isSticky?: boolean; scrollToGroupTop?: () => void }
-    ) => {
-      let availableCount = 0;
-      let testedCount = 0;
-      row.items.forEach((p) => {
-        if (!isSupportedProtocol(p.protocol)) return;
-        if (p.latency !== 0) testedCount += 1;
-        if (p.latency > 0) availableCount += 1;
-      });
-      const isManual = row.source === '手动添加';
-      const groupTesting = testingAll || (testJob?.kind === 'group' && testJob.source === row.source);
-      const lastUpdatedSec = parseLocalDateTimeSec(row.lastUpdated);
-      const isCollapsed = isGroupCollapsed(row.source);
-      return (
-        <div
-          className="flex items-center justify-between gap-2 cursor-pointer select-none w-full"
-          onClick={() => {
-            if (options?.isSticky && options.scrollToGroupTop) {
-              options.scrollToGroupTop();
-              return;
-            }
-            setCollapsed((prev) => ({ ...prev, [row.source]: !isCollapsed }));
-          }}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Tooltip title={options?.isSticky ? '点击回到分组顶部' : undefined}>
-              <ChevronDown
-                className="w-4 h-4 opacity-50 shrink-0 table-group-chevron"
-                data-collapsed={isCollapsed ? 'true' : 'false'}
-              />
-            </Tooltip>
-            <Tooltip title={row.source}>
-              <span className="font-medium text-xs truncate" style={{ color: token.colorText }}>
-                {row.source}
-              </span>
-            </Tooltip>
-            <Tag color={isManual ? 'default' : 'geekblue'} style={{ margin: 0 }}>
-              {row.items.length} 个节点
-            </Tag>
-            {testedCount > 0 ? (
-              <Tooltip title={`已测速 ${testedCount} / ${row.items.length} 个节点`}>
-                <Tag
-                  color={availableCount > 0 ? 'success' : 'error'}
-                  style={{ margin: 0 }}
-                >
-                  {availableCount} 个可用
-                </Tag>
-              </Tooltip>
-            ) : (
-              <Tooltip title="尚未进行测速">
-                <Tag color="default" style={{ margin: 0 }}>
-                  未测速
-                </Tag>
-              </Tooltip>
-            )}
-            {lastUpdatedSec > 0 && (
-              <Tooltip title={`上次更新：${row.lastUpdated}`}>
-                <span
-                  className="inline-flex items-center gap-1 text-[11px] font-normal whitespace-nowrap tabular-nums"
-                  style={{ color: token.colorTextSecondary }}
-                >
-                  <Clock className="w-3 h-3 opacity-70" />
-                  {formatRelativeAgo(lastUpdatedSec, nowSec)}
-                </span>
-              </Tooltip>
-            )}
-          </div>
-          <div onClick={(e) => e.stopPropagation()}>
-            <Button
-              type="text"
-              size="small"
-              icon={<Zap className="w-3 h-3" />}
-              loading={groupTesting}
-              disabled={isTesting}
-              onClick={() => handleTestGroup(row.source)}
-            >
-              {groupTesting ? '测速中...' : '测速本组'}
-            </Button>
-          </div>
-        </div>
-      );
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isGroupCollapsed, isTesting, nowSec, testJob, testingAll, token.colorText, token.colorTextSecondary]
-  );
-
-  const nodeSorting = useMemo<SortingState>(
-    () => [{ id: nodeSort.key, desc: nodeSort.dir === 'desc' }],
-    [nodeSort.key, nodeSort.dir]
-  );
-
-  const handleNodeSortChange = useCallback(
-    (columnId: string) => {
-      onNodeSort(columnId as NodeSortKey);
-    },
-    [onNodeSort]
-  );
-
-  const runTestJob = async (job: TestJob, action: () => Promise<void>) => {
+  const runTestJob = useCallback(async (job: TestJob, action: () => Promise<void>) => {
     if (testJobRef.current) return;
     testJobRef.current = job;
     setCompletedTestIds({});
@@ -385,249 +538,34 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
       setTestJob(null);
       setCompletedTestIds({});
     }
-  };
+  }, []);
 
-  const handleTestAll = () => runTestJob({ kind: 'all' }, onTestAll);
-  const handleTestGroup = (source: string) => runTestJob({ kind: 'group', source }, () => onTestGroup(source));
-  const handleTestOne = (id: string) => runTestJob({ kind: 'node', id }, () => onTestOne(id));
-
-  const nodeColumns = useMemo<ColumnDef<ProxyTableRow, unknown>[]>(
-    () => [
-      {
-        id: 'name',
-        header: '节点名称',
-        size: 260,
-        minSize: 140,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const item = row.original;
-          if (item.kind === 'group') return null;
-          const p = item.node;
-          return (
-            <div className="pl-5 min-w-0 w-full flex items-center gap-2">
-              <Tooltip title={p.name}>
-                <span
-                  className="font-medium truncate text-[13px] min-w-0"
-                  style={{ color: token.colorText }}
-                >
-                  {p.name}
-                </span>
-              </Tooltip>
-              {p.remark && (
-                <Tooltip title={p.remark}>
-                  <span
-                    className="text-[11px] truncate min-w-0 flex-1"
-                    style={{ color: token.colorTextSecondary }}
-                  >
-                    {p.remark}
-                  </span>
-                </Tooltip>
-              )}
-            </div>
-          );
-        },
-      },
-      {
-        id: 'protocol',
-        header: '协议',
-        size: 120,
-        minSize: 72,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const item = row.original;
-          if (item.kind === 'group') return null;
-          const p = item.node;
-          return (
-            <div className="inline-flex items-center gap-1">
-              <Tag color={protocolColor(p.protocol)} style={{ margin: 0 }}>
-                {p.protocol}
-              </Tag>
-              {!isSupportedProtocol(p.protocol) && (
-                <Tooltip title={`当前暂不支持 ${p.protocol} 协议的拨号与测速`}>
-                  <Tag color="warning" style={{ margin: 0 }}>
-                    不支持
-                  </Tag>
-                </Tooltip>
-              )}
-            </div>
-          );
-        },
-      },
-      {
-        id: 'server',
-        header: '服务器地址',
-        size: 220,
-        minSize: 100,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const item = row.original;
-          if (item.kind === 'group') return null;
-          const p = item.node;
-          return (
-            <Tooltip title={`${p.host}:${p.port}`}>
-              <span
-                className="font-mono text-xs truncate"
-                style={{ color: token.colorTextSecondary }}
-              >
-                {p.host}:{p.port}
-              </span>
-            </Tooltip>
-          );
-        },
-      },
-      {
-        id: 'features',
-        header: '特性',
-        size: 100,
-        minSize: 64,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const item = row.original;
-          if (item.kind === 'group') return null;
-          const p = item.node;
-          return (
-            <div className="flex items-center gap-1">
-              {p.udp && <Tag color="cyan" style={{ margin: 0 }}>UDP</Tag>}
-              {p.protocol === 'SSH' && <Tag color="purple" style={{ margin: 0 }}>{p.authType || 'Key'}</Tag>}
-            </div>
-          );
-        },
-      },
-      {
-        id: 'latency',
-        header: '延迟',
-        size: 104,
-        minSize: 72,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const item = row.original;
-          if (item.kind === 'group') return null;
-          const p = item.node;
-          if (!isSupportedProtocol(p.protocol)) {
-            return (
-              <Tooltip title={`当前暂不支持 ${p.protocol} 协议`}>
-                <span className="opacity-45 cursor-not-allowed text-xs">不支持</span>
-              </Tooltip>
-            );
-          }
-          const inJobScope =
-            testJob?.kind === 'all' ||
-            (testJob?.kind === 'group' && p.source === testJob.source) ||
-            (testJob?.kind === 'node' && testJob.id === p.id);
-          const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
-          const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
-          const btnTooltip = isNodePending
-            ? '正在测速...'
-            : isTesting
-            ? '测速任务进行中，结果会实时更新'
-            : errorText
-            ? undefined
-            : '点击重新测速';
-          const btn = (
-            <button
-              type="button"
-              disabled={isTesting}
-              onClick={() => handleTestOne(p.id)}
-              className={`tabular-nums font-medium text-xs whitespace-nowrap bg-transparent border-0 p-0 ${
-                isNodePending
-                  ? 'inline-flex items-center gap-1 opacity-70 cursor-wait'
-                  : inJobScope
-                  ? `opacity-80 cursor-wait ${latencyColorClass(p.latency)}`
-                  : isTesting
-                  ? 'opacity-60 cursor-wait'
-                  : `hover:underline cursor-pointer ${latencyColorClass(p.latency)}`
-              }`}
-            >
-              {isNodePending ? (
-                <>
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  测速中...
-                </>
-              ) : p.latency > 0 ? (
-                `${p.latency} ms`
-              ) : p.latency < 0 ? (
-                errorText ? (
-                  <span className="underline decoration-dotted underline-offset-2">
-                    {latencyErrorLabel(errorText)}
-                  </span>
-                ) : (
-                  '失败'
-                )
-              ) : (
-                '测速'
-              )}
-            </button>
-          );
-          if (!isNodePending && errorText) {
-            return (
-              <Tooltip
-                title={
-                  <div className="max-w-[360px] break-all font-mono text-[11px]">
-                    <div>{errorText}</div>
-                    <div className="mt-1 opacity-70 font-sans">点击重新测速</div>
-                  </div>
-                }
-              >
-                {btn}
-              </Tooltip>
-            );
-          }
-          return btnTooltip ? <Tooltip title={btnTooltip}>{btn}</Tooltip> : btn;
-        },
-      },
-      {
-        id: 'actions',
-        header: '操作',
-        size: 112,
-        minSize: 100,
-        enableSorting: false,
-        enableResizing: false,
-        meta: { align: 'right' },
-        cell: ({ row }) => {
-          const item = row.original;
-          if (item.kind === 'group') return null;
-          const p = item.node;
-          return (
-            <div className="inline-flex items-center gap-1 whitespace-nowrap">
-              <Tooltip title="编辑">
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label="编辑"
-                  icon={<Edit3 className="w-3.5 h-3.5" />}
-                  onClick={() => {
-                    setEditingProxy(p);
-                    setProxyModalOpen(true);
-                  }}
-                />
-              </Tooltip>
-              <Button
-                type="text"
-                danger
-                size="small"
-                icon={<Trash2 className="w-3.5 h-3.5" />}
-                onClick={() => {
-                  modal.confirm({
-                    title: `确认删除节点「${p.name}」？`,
-                    okText: '删除',
-                    okButtonProps: { danger: true },
-                    cancelText: '取消',
-                    onOk: () => onDeleteProxy(p.id, p.name),
-                  });
-                }}
-              />
-            </div>
-          );
-        },
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [completedTestIds, isTesting, modal, onDeleteProxy, testJob, token.colorText, token.colorTextSecondary]
+  const handleTestAll = useCallback(() => runTestJob({ kind: 'all' }, onTestAll), [runTestJob, onTestAll]);
+  const handleTestGroup = useCallback(
+    (source: string) => runTestJob({ kind: 'group', source }, () => onTestGroup(source)),
+    [runTestJob, onTestGroup]
+  );
+  const handleTestOne = useCallback(
+    (id: string) => runTestJob({ kind: 'node', id }, () => onTestOne(id)),
+    [runTestJob, onTestOne]
   );
 
-  const estimateNodeRowHeight = useCallback(
-    (row: ProxyTableRow) => (row.kind === 'group' ? 42 : 46),
-    []
+  const handleEditProxyCard = useCallback((p: ProxyNode) => {
+    setEditingProxy(p);
+    setProxyModalOpen(true);
+  }, []);
+
+  const handleDeleteProxyCard = useCallback(
+    (p: ProxyNode) => {
+      modal.confirm({
+        title: `确认删除节点「${p.name}」？`,
+        okText: '删除',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: () => onDeleteProxy(p.id, p.name),
+      });
+    },
+    [modal, onDeleteProxy]
   );
 
   const handleSync = async (sub: Subscription) => {
@@ -693,8 +631,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           <div className="flex items-center gap-6 shrink-0">
             {(
               [
-                { key: 'nodes', label: `代理节点 (${proxies.length})` },
                 { key: 'subs', label: `Clash 订阅源 (${subscriptions.length})` },
+                { key: 'nodes', label: `代理节点 (${proxies.length})` },
                 { key: 'groups', label: `代理组 (${proxyGroups.length + subscriptions.reduce((acc, s) => acc + (s.proxyGroups?.length || 0), 0)})` },
               ] as const
             ).map((tab) => {
@@ -764,17 +702,43 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索节点名、主机或协议..."
                 allowClear
-                style={{ width: 224 }}
+                style={{ width: 204 }}
               />
               <Select
                 value={sourceFilter}
                 onChange={setSourceFilter}
-                className="min-w-[140px] max-w-[220px]"
+                className="min-w-[132px] max-w-[200px]"
                 options={[
                   { value: 'ALL', label: `全部来源 (${proxies.length})` },
                   ...sourceOptions.map((o) => ({ value: o.name, label: `${o.name} (${o.count})` })),
                 ]}
               />
+              <div className="inline-flex items-center gap-1 shrink-0">
+                <Select
+                  value={nodeSort.key}
+                  onChange={(val) => onNodeSort(val as NodeSortKey)}
+                  className="w-[100px]"
+                  options={[
+                    { value: 'name', label: '按名称' },
+                    { value: 'latency', label: '按延迟' },
+                    { value: 'protocol', label: '按协议' },
+                    { value: 'server', label: '按地址' },
+                  ]}
+                />
+                <Tooltip title={nodeSort.dir === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序'}>
+                  <Button
+                    icon={
+                      nodeSort.dir === 'asc' ? (
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      )
+                    }
+                    aria-label="切换排序方向"
+                    onClick={() => onNodeSort(nodeSort.key)}
+                  />
+                </Tooltip>
+              </div>
               <Button
                 icon={<Zap className="w-3.5 h-3.5" />}
                 loading={testingAll}
@@ -797,27 +761,150 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
           )}
         </div>
 
-        {/* Tab 1: Proxy Nodes Table (TanStack Table + TanStack Virtual) */}
+        {/* Tab 1: Proxy Nodes (Grouped Card View) */}
         {subTab === 'nodes' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <VirtualDataTable<ProxyTableRow>
-              tableId="proxy-nodes"
-              data={proxyTableData}
-              columns={nodeColumns}
-              getRowKey={(row) => row.rowKey}
-              estimateRowHeight={estimateNodeRowHeight}
-              isGroupRow={(row) => row.kind === 'group'}
-              renderGroupRow={(row, opts) =>
-                row.kind === 'group' ? renderGroupHeader(row, opts) : null
-              }
-              sorting={nodeSorting}
-              onSortChange={handleNodeSortChange}
-              flexColumnId="name"
-              stickyRightColumnId="actions"
-              emptyContent={
-                <Empty description="暂无代理节点，请点击「手动添加代理」，或在「Clash 订阅源」中导入订阅" />
-              }
-            />
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+            {sortedGroupedProxies.length === 0 ? (
+              <Empty
+                description={
+                  search.trim() || sourceFilter !== 'ALL'
+                    ? '未找到匹配的代理节点'
+                    : '暂无代理节点，请点击「手动添加代理」，或在「Clash 订阅源」中导入订阅'
+                }
+                className="py-10"
+              />
+            ) : (
+              sortedGroupedProxies.map((group) => {
+                let availableCount = 0;
+                let testedCount = 0;
+                group.items.forEach((p) => {
+                  if (!isSupportedProtocol(p.protocol)) return;
+                  if (p.latency !== 0) testedCount += 1;
+                  if (p.latency > 0) availableCount += 1;
+                });
+                const isManual = group.source === '手动添加';
+                const lastUpdated = subscriptionByName.get(group.source)?.lastUpdated;
+                const lastUpdatedSec = parseLocalDateTimeSec(lastUpdated);
+                const isCollapsed = isGroupCollapsed(group.source);
+                const groupTesting =
+                  testingAll || (testJob?.kind === 'group' && testJob.source === group.source);
+
+                return (
+                  <section
+                    key={group.source}
+                    className="rounded-[10px] border overflow-hidden"
+                    style={{
+                      backgroundColor: token.colorFillAlter,
+                      borderColor: token.colorBorderSecondary,
+                    }}
+                  >
+                    {/* Group Header */}
+                    <div
+                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer select-none transition-colors"
+                      style={
+                        !isCollapsed
+                          ? { borderBottom: `1px solid ${token.colorBorderSecondary}` }
+                          : undefined
+                      }
+                      onClick={() =>
+                        setCollapsed((prev) => ({ ...prev, [group.source]: !isCollapsed }))
+                      }
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={!isCollapsed}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setCollapsed((prev) => ({ ...prev, [group.source]: !isCollapsed }));
+                        }
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 opacity-50 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 opacity-50 shrink-0" />
+                        )}
+                        <span
+                          className="font-semibold text-[13px] truncate"
+                          style={{ color: token.colorText }}
+                          title={group.source}
+                        >
+                          {group.source}
+                        </span>
+                        <Tag color={isManual ? 'default' : 'geekblue'} style={{ margin: 0 }}>
+                          {group.items.length} 个节点
+                        </Tag>
+                        {testedCount > 0 ? (
+                          <Tag
+                            color={availableCount > 0 ? 'success' : 'error'}
+                            style={{ margin: 0 }}
+                          >
+                            {availableCount} 个可用
+                          </Tag>
+                        ) : (
+                          <Tag color="default" style={{ margin: 0 }}>
+                            未测速
+                          </Tag>
+                        )}
+                        {lastUpdatedSec > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] font-normal whitespace-nowrap tabular-nums"
+                            style={{ color: token.colorTextSecondary }}
+                            title={`上次更新：${lastUpdated}`}
+                          >
+                            <Clock className="w-3 h-3 opacity-70" />
+                            {formatRelativeAgo(lastUpdatedSec, nowSec)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<Zap className="w-3 h-3" />}
+                          loading={groupTesting}
+                          disabled={isTesting}
+                          onClick={() => handleTestGroup(group.source)}
+                        >
+                          {groupTesting ? '测速中...' : '测速本组'}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Group Card Grid */}
+                    {!isCollapsed && (
+                      <div
+                        className="grid gap-2.5 p-3"
+                        style={{
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(236px, 1fr))',
+                        }}
+                      >
+                        {group.items.map((p) => {
+                          const inJobScope =
+                            testJob?.kind === 'all' ||
+                            (testJob?.kind === 'group' && p.source === testJob.source) ||
+                            (testJob?.kind === 'node' && testJob.id === p.id);
+                          const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
+                          return (
+                            <ProxyNodeCard
+                              key={p.id}
+                              node={p}
+                              inJobScope={inJobScope}
+                              isNodePending={isNodePending}
+                              isTesting={isTesting}
+                              onTestOne={handleTestOne}
+                              onEdit={handleEditProxyCard}
+                              onDelete={handleDeleteProxyCard}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })
+            )}
           </div>
         )}
 
@@ -1032,7 +1119,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                   const toggleExpanded = () =>
                     setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }));
                   const members = grp.members
-                    .map((id) => proxies.find((p) => p.id === id))
+                    .map((id) => proxyById.get(id))
                     .filter((x): x is ProxyNode => Boolean(x));
                   const activeMember =
                     !isChain && grp.strategy === 'lowest-latency'
@@ -1046,13 +1133,6 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                     (latest, cur) => (cur.lastTestedAt && cur.lastTestedAt > latest ? cur.lastTestedAt : latest),
                     0
                   );
-                  const elapsedLabel = (() => {
-                    if (lastTestedAt <= 0) return '尚未测试';
-                    const diff = Math.max(0, nowSec - lastTestedAt);
-                    if (diff < 3600) return `${diff}s 前`;
-                    if (diff < 86400) return `${Math.floor(diff / 60)}m 前`;
-                    return `${Math.floor(diff / 3600)}h 前`;
-                  })();
                   const shortStrategy =
                     grp.strategy === 'lowest-latency'
                       ? '最低延迟'
@@ -1409,7 +1489,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                             >
                               <span className="inline-flex items-center gap-1 shrink-0 opacity-80">
                                 <Clock className="w-3 h-3" />
-                                {elapsedLabel}
+                                <GroupElapsedLabel lastTestedAt={lastTestedAt} />
                               </span>
                             </Tooltip>
                           )}
@@ -1446,64 +1526,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
                         )}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 items-start">
-                        {sub.proxyGroups!.map((g) => {
-                          const isSelect = g.type.toLowerCase() === 'select';
-                          const currentVal = g.selected || g.proxies[0] || '';
-                          return (
-                            <div
-                              key={`${sub.id}:${g.name}`}
-                              className="rounded-[8px] border p-3.5 flex flex-col gap-2.5"
-                              style={{
-                                backgroundColor: token.colorFillAlter,
-                                borderColor: token.colorBorderSecondary,
-                              }}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <Tooltip title={g.name}>
-                                  <div className="font-medium text-[13px] truncate">
-                                    {g.name}
-                                  </div>
-                                </Tooltip>
-                                <Tag
-                                  color={
-                                    g.type === 'select'
-                                      ? 'blue'
-                                      : g.type === 'url-test'
-                                      ? 'green'
-                                      : g.type === 'fallback'
-                                      ? 'orange'
-                                      : g.type === 'relay'
-                                      ? 'purple'
-                                      : 'cyan'
-                                  }
-                                  style={{ margin: 0, flexShrink: 0 }}
-                                >
-                                  {g.type}
-                                </Tag>
-                              </div>
-                              {isSelect ? (
-                                <Select
-                                  size="small"
-                                  className="w-full"
-                                  showSearch
-                                  value={currentVal}
-                                  onChange={(val) => onSelectSubGroupMember?.(sub.id, g.name, val)}
-                                  options={g.proxies.map((m) => ({ value: m, label: m }))}
-                                />
-                              ) : (
-                                <Tooltip title={g.proxies.join(' · ')}>
-                                  <div className="text-[11px] opacity-65 font-mono truncate">
-                                    {g.proxies.slice(0, 6).join(' · ')}
-                                    {g.proxies.length > 6 ? ` … (${g.proxies.length})` : ''}
-                                  </div>
-                                </Tooltip>
-                              )}
-                              <div className="text-[11px] opacity-55 tabular-nums">
-                                共 {g.proxies.length} 个成员 · 来自 {sub.name}
-                              </div>
-                            </div>
-                          );
-                        })}
+                        {sub.proxyGroups!.map((g) => (
+                          <SubProxyGroupCard
+                            key={`${sub.id}:${g.name}`}
+                            subId={sub.id}
+                            subName={sub.name}
+                            group={g}
+                            onSelectMember={onSelectSubGroupMember}
+                          />
+                        ))}
                       </div>
                     </div>
                   ))}
@@ -1573,4 +1604,4 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = ({
       />
     </div>
   );
-};
+});

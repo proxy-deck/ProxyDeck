@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Tooltip } from 'antd';
+import { Tooltip } from './ui';
 import { Check, Copy } from 'lucide-react';
 
 const copyTextFallback = (text: string) => {

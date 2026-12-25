@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, App, Button, Card, Divider, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, theme } from 'antd';
+import { Alert, Button, Card, Divider, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import { Check, Copy, Cpu, Database, FolderOpen, Globe, Plus, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
 import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGroup, ProxyNode, RuntimeInfo } from '../types';
 import { api, isWailsRuntime } from '../api/client';
@@ -50,8 +50,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onInstallHelper,
   onUninstallHelper,
 }) => {
-  const { token } = theme.useToken();
-  const { message } = App.useApp();
+  const { token } = useThemeToken();
+  const { message } = useApp();
   const [dnsDraft, setDnsDraft] = useState<DNSConfig>(dnsConfig);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(settings);
   const [newDohUrl, setNewDohUrl] = useState('');

@@ -8,7 +8,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
-import { Tooltip, theme } from 'antd';
+import { Tooltip, useThemeToken } from './ui';
 import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
 const STORAGE_PREFIX = 'proxydeck.virtualColWidths.';
@@ -96,7 +96,7 @@ export function VirtualDataTable<T>({
   scrollToKey,
   className = '',
 }: VirtualDataTableProps<T>) {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const storageKey = STORAGE_PREFIX + tableId;
 

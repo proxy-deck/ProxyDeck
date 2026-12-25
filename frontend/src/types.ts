@@ -13,6 +13,7 @@ export interface ProxyExtra {
   wsPath?: string;
   wsHost?: string;
   wsHeaders?: Record<string, string>;
+  timeoutSec?: number;
 }
 
 export interface ProxyNode {

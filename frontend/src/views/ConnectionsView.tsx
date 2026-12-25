@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, theme } from 'antd';
+import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
@@ -139,8 +139,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   onClearLogs,
   onQuickAddLogRule,
 }) => {
-  const { token } = theme.useToken();
-  const { modal } = App.useApp();
+  const { token } = useThemeToken();
+  const { modal } = useApp();
   const [subTab, setSubTab] = useState<'active' | 'logs'>('active');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ActiveConnection | null>(null);

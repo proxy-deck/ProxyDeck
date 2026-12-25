@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Modal, Radio, Segmented, Select, Tag, Tooltip, theme } from 'antd';
+import { Input, Modal, Segmented, Select, Tag, Tooltip, useThemeToken } from '../components/ui';
 import { Edit3 } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, RoutingRule, Subscription } from '../types';
 import { TargetPickerModal } from '../components/TargetPickerModal';
@@ -87,7 +87,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   onCancel,
   onSave,
 }) => {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const [formName, setFormName] = useState('');
   const [formProcessesText, setFormProcessesText] = useState('');
   const [formDestsText, setFormDestsText] = useState('*');
@@ -302,18 +302,27 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                 className="rounded border p-3 space-y-2.5"
                 style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillQuaternary }}
               >
-                <Radio.Group
-                  value={formSubMode}
-                  onChange={(e) => setFormSubMode(e.target.value)}
-                  className="flex flex-col gap-1.5"
-                >
-                  <Radio value="follow">
-                    <span className="text-xs">使用订阅规则里的代理组策略（原样执行）</span>
-                  </Radio>
-                  <Radio value="override">
-                    <span className="text-xs">手动指定出站策略（保留 DIRECT / REJECT，其余统一走指定代理）</span>
-                  </Radio>
-                </Radio.Group>
+                <div className="flex flex-col gap-2">
+                  {[
+                    { value: 'follow', label: '使用订阅规则里的代理组策略（原样执行）' },
+                    { value: 'override', label: '手动指定出站策略（保留 DIRECT / REJECT，其余统一走指定代理）' },
+                  ].map((opt) => (
+                    <label
+                      key={opt.value}
+                      className="inline-flex items-center gap-2 text-xs cursor-pointer select-none"
+                    >
+                      <input
+                        type="radio"
+                        name="formSubMode"
+                        value={opt.value}
+                        checked={formSubMode === opt.value}
+                        onChange={() => setFormSubMode(opt.value as 'follow' | 'override')}
+                        className="accent-[var(--primary)] cursor-pointer"
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                </div>
 
                 {formSubMode === 'override' && (
                   <Tooltip title="点击选择出站策略">

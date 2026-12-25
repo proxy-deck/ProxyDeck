@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* Windows (Segoe UI Emoji) has no glyphs for flag emoji, so Chromium/WebView2
    renders them as two-letter region codes. Each bundled font is a flags-only
@@ -31,6 +32,85 @@
   --flag-font: "PD Flags Twemoji";
   /* Keep Tailwind's font-sans utility (and its preflight default) on the flag stack too. */
   --font-sans: var(--flag-font), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+
+  /* shadcn/ui (New York / Zinc) neutral surfaces + dynamic theme primary accent (Light) */
+  --primary: #1677ff;
+  --primary-foreground: #ffffff;
+  --ring: #1677ff;
+  --bg-layout: #fafafa;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --foreground: #09090b;
+  --muted-foreground: #71717a;
+  --text-tertiary: #a1a1aa;
+  --text-disabled: #d4d4d8;
+  --border: #e4e4e7;
+  --border-secondary: #e4e4e7;
+  --fill-alter: #fafafa;
+  --fill-secondary: #f4f4f5;
+  --fill-tertiary: #f4f4f5;
+  --fill-quaternary: #fafafa;
+  --switch-off: #e4e4e7;
+
+  --success: #16a34a;
+  --success-bg: #f0fdf4;
+  --success-border: #bbf7d0;
+  --success-text: #15803d;
+
+  --warning: #d97706;
+  --warning-bg: #fffbeb;
+  --warning-border: #fde68a;
+  --warning-text: #b45309;
+
+  --destructive: #ef4444;
+  --error-bg: #fef2f2;
+  --error-border: #fecaca;
+  --error-text: #b91c1c;
+
+  --info: var(--primary);
+  --info-bg: color-mix(in srgb, var(--primary) 10%, transparent);
+  --info-border: color-mix(in srgb, var(--primary) 26%, transparent);
+  --info-text: var(--primary);
+}
+
+:root[data-theme='dark'] {
+  --primary: #1677ff;
+  --primary-foreground: #ffffff;
+  --ring: #1677ff;
+  --bg-layout: #09090b;
+  --card: #09090b;
+  --popover: #09090b;
+  --foreground: #fafafa;
+  --muted-foreground: #a1a1aa;
+  --text-tertiary: #71717a;
+  --text-disabled: #52525b;
+  --border: #27272a;
+  --border-secondary: #27272a;
+  --fill-alter: #18181b;
+  --fill-secondary: #27272a;
+  --fill-tertiary: #27272a;
+  --fill-quaternary: #18181b;
+  --switch-off: #27272a;
+
+  --success: #22c55e;
+  --success-bg: #052e16;
+  --success-border: #14532d;
+  --success-text: #4ade80;
+
+  --warning: #f59e0b;
+  --warning-bg: #291a03;
+  --warning-border: #78350f;
+  --warning-text: #fbbf24;
+
+  --destructive: #dc2626;
+  --error-bg: #2c0b0e;
+  --error-border: #7f1d1d;
+  --error-text: #f87171;
+
+  --info: var(--primary);
+  --info-bg: color-mix(in srgb, var(--primary) 16%, transparent);
+  --info-border: color-mix(in srgb, var(--primary) 34%, transparent);
+  --info-text: color-mix(in srgb, var(--primary) 82%, white);
 }
 
 * {

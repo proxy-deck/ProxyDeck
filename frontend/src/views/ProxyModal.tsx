@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AutoComplete, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { Input, InputNumber, Modal, Select, Switch } from '../components/ui';
 import { api } from '../api/client';
 import type { ProxyNode } from '../types';
 
@@ -11,11 +11,25 @@ interface ProxyModalProps {
 }
 
 export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel, onSave }) => {
-  const [form] = Form.useForm();
+  const [name, setName] = useState('');
+  const [protocol, setProtocol] = useState('SOCKS5');
+  const [host, setHost] = useState('');
+  const [port, setPort] = useState(1080);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [authType, setAuthType] = useState('Password');
+  const [privateKeyPath, setPrivateKeyPath] = useState('');
+  const [timeoutSec, setTimeoutSec] = useState(30);
+  const [udp, setUdp] = useState(true);
+  const [remark, setRemark] = useState('');
+  const [cipher, setCipher] = useState('aes-256-gcm');
+  const [uuid, setUuid] = useState('');
+  const [sni, setSni] = useState('');
+  const [tls, setTls] = useState(false);
+  const [skipCertVerify, setSkipCertVerify] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [sshKeys, setSshKeys] = useState<string[]>([]);
-  const protocol = Form.useWatch('protocol', form) || 'SOCKS5';
-  const authType = Form.useWatch('authType', form) || 'Password';
 
   useEffect(() => {
     if (!open || protocol !== 'SSH') return;
@@ -25,10 +39,7 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
       .then((keys) => {
         if (cancelled) return;
         setSshKeys(keys);
-        const current = String(form.getFieldValue('privateKeyPath') || '').trim();
-        if (!current && keys.length > 0 && form.getFieldValue('authType') === 'PrivateKey') {
-          form.setFieldValue('privateKeyPath', keys[0]);
-        }
+        setPrivateKeyPath((prev) => (!prev.trim() && keys.length > 0 && authType === 'PrivateKey' ? keys[0] : prev));
       })
       .catch(() => {
         if (!cancelled) setSshKeys([]);
@@ -36,68 +47,85 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
     return () => {
       cancelled = true;
     };
-  }, [open, protocol, authType, form]);
+  }, [open, protocol, authType]);
 
   useEffect(() => {
-    if (open) {
-      if (editing) {
-        form.setFieldsValue({
-          name: editing.name,
-          protocol: editing.protocol,
-          host: editing.host,
-          port: editing.port,
-          username: editing.username || '',
-          password: editing.password || '',
-          authType: editing.authType || 'Password',
-          privateKeyPath: editing.privateKeyPath || '',
-          udp: editing.udp,
-          remark: editing.remark || '',
-          cipher: editing.extra?.cipher || 'aes-256-gcm',
-          uuid: editing.extra?.uuid || '',
-          sni: editing.extra?.sni || '',
-          tls: editing.extra?.tls || false,
-          skipCertVerify: editing.extra?.skipCertVerify || false,
-        });
-      } else {
-        form.resetFields();
-        form.setFieldsValue({
-          protocol: 'SOCKS5',
-          port: 1080,
-          authType: 'Password',
-          udp: true,
-          cipher: 'aes-256-gcm',
-        });
-      }
+    if (!open) return;
+    setErrors({});
+    if (editing) {
+      setName(editing.name);
+      setProtocol(editing.protocol);
+      setHost(editing.host);
+      setPort(editing.port);
+      setUsername(editing.username || '');
+      setPassword(editing.password || '');
+      setAuthType(editing.authType || 'Password');
+      setPrivateKeyPath(editing.privateKeyPath || '');
+      setTimeoutSec(editing.extra?.timeoutSec && editing.extra.timeoutSec > 0 ? editing.extra.timeoutSec : 30);
+      setUdp(editing.udp);
+      setRemark(editing.remark || '');
+      setCipher(editing.extra?.cipher || 'aes-256-gcm');
+      setUuid(editing.extra?.uuid || '');
+      setSni(editing.extra?.sni || '');
+      setTls(Boolean(editing.extra?.tls));
+      setSkipCertVerify(Boolean(editing.extra?.skipCertVerify));
+    } else {
+      setName('');
+      setProtocol('SOCKS5');
+      setHost('');
+      setPort(1080);
+      setUsername('');
+      setPassword('');
+      setAuthType('Password');
+      setPrivateKeyPath('');
+      setTimeoutSec(30);
+      setUdp(true);
+      setRemark('');
+      setCipher('aes-256-gcm');
+      setUuid('');
+      setSni('');
+      setTls(false);
+      setSkipCertVerify(false);
     }
-  }, [open, editing, form]);
+  }, [open, editing]);
 
   const handleOk = async () => {
-    const vals = await form.validateFields();
+    const nextErr: Record<string, string> = {};
+    if (!name.trim()) nextErr.name = '请填写节点名称';
+    if (!host.trim()) nextErr.host = '请填写服务器地址';
+    if (protocol === 'VMess' && !uuid.trim()) nextErr.uuid = '请填写 UUID';
+    if ((protocol === 'SS' || protocol === 'Trojan') && !password) nextErr.password = '请填写密码';
+    if (Object.keys(nextErr).length > 0) {
+      setErrors(nextErr);
+      return;
+    }
+    setErrors({});
     setSaving(true);
     try {
       const node: ProxyNode = {
         id: editing?.id || '',
-        name: vals.name.trim(),
-        protocol: vals.protocol,
-        host: vals.host.trim(),
-        port: Number(vals.port) || 1080,
-        username: vals.username?.trim() || '',
-        password: vals.password || '',
-        authType: vals.authType || 'Password',
-        privateKeyPath: vals.privateKeyPath?.trim() || '',
-        udp: Boolean(vals.udp),
+        name: name.trim(),
+        protocol: protocol as ProxyNode['protocol'],
+        host: host.trim(),
+        port: Number(port) || 1080,
+        username: username.trim(),
+        password,
+        authType: authType as ProxyNode['authType'],
+        privateKeyPath: privateKeyPath.trim(),
+        udp,
         source: editing?.source || '手动添加',
         subscriptionId: editing?.subscriptionId,
         latency: editing?.latency || 0,
         status: editing?.status || 'unknown',
-        remark: vals.remark?.trim() || '',
+        remark: remark.trim(),
         extra: {
           ...editing?.extra,
-          cipher: vals.cipher,
-          uuid: vals.uuid,
-          sni: vals.sni,
-          tls: vals.protocol === 'Trojan' || vals.protocol === 'HTTPS' ? true : Boolean(vals.tls),
-          skipCertVerify: Boolean(vals.skipCertVerify),
+          cipher,
+          uuid,
+          sni,
+          tls: protocol === 'Trojan' || protocol === 'HTTPS' ? true : tls,
+          skipCertVerify,
+          ...(protocol === 'SSH' ? { timeoutSec: Math.max(1, Math.floor(Number(timeoutSec) || 30)) } : {}),
         },
       };
       await onSave(node);
@@ -118,21 +146,28 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
       destroyOnHidden
       width={540}
     >
-      <Form form={form} layout="vertical" size="middle" className="mt-3">
+      <div className="space-y-3 mt-1">
         <div className="grid grid-cols-3 gap-3">
-          <Form.Item
-            label="节点名称"
-            name="name"
-            className="col-span-2 mb-3"
-            rules={[{ required: true, message: '请填写节点名称' }]}
-          >
-            <Input placeholder="例如：代理 D · 首尔高速" />
-          </Form.Item>
-          <Form.Item label="协议类型" name="protocol" className="mb-3" rules={[{ required: true }]}>
+          <div className="col-span-2">
+            <label className="block text-[13px] font-medium mb-1">
+              <span className="text-[var(--destructive)] mr-1">*</span>节点名称
+            </label>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：代理 D · 首尔高速"
+            />
+            {errors.name && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.name}</div>}
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">协议类型</label>
             <Select
+              className="w-full"
+              value={protocol}
               onChange={(proto) => {
+                setProtocol(proto);
                 const defaultPort = proto === 'SSH' ? 22 : proto === 'HTTP' ? 8080 : proto === 'Trojan' || proto === 'HTTPS' ? 443 : 1080;
-                form.setFieldValue('port', defaultPort);
+                setPort(defaultPort);
               }}
               options={[
                 { value: 'SOCKS5', label: 'SOCKS5' },
@@ -144,36 +179,61 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
                 { value: 'SS', label: 'SS' },
               ]}
             />
-          </Form.Item>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-3">
-          <Form.Item
-            label="服务器地址"
-            name="host"
-            className="col-span-2 mb-3"
-            rules={[{ required: true, message: '请填写服务器地址' }]}
-          >
-            <Input placeholder="1.2.3.4 或 proxy.example.com" className="font-mono" />
-          </Form.Item>
-          <Form.Item label="端口" name="port" className="mb-3" rules={[{ required: true }]}>
-            <InputNumber min={1} max={65535} className="w-full font-mono" />
-          </Form.Item>
+          <div className="col-span-2">
+            <label className="block text-[13px] font-medium mb-1">
+              <span className="text-[var(--destructive)] mr-1">*</span>服务器地址
+            </label>
+            <Input
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              placeholder="1.2.3.4 或 proxy.example.com"
+              className="font-mono"
+            />
+            {errors.host && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.host}</div>}
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">端口</label>
+            <InputNumber
+              min={1}
+              max={65535}
+              value={port}
+              onChange={(v) => setPort(v ?? 1080)}
+              className="w-full font-mono"
+            />
+          </div>
         </div>
 
         {protocol === 'VMess' ? (
           <div className="grid grid-cols-2 gap-3">
-            <Form.Item label="UUID" name="uuid" className="mb-3" rules={[{ required: true, message: '请填写 UUID' }]}>
-              <Input className="font-mono" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
-            </Form.Item>
-            <Form.Item label="SNI (TLS)" name="sni" className="mb-3">
-              <Input className="font-mono" placeholder="可选" />
-            </Form.Item>
+            <div>
+              <label className="block text-[13px] font-medium mb-1">
+                <span className="text-[var(--destructive)] mr-1">*</span>UUID
+              </label>
+              <Input
+                value={uuid}
+                onChange={(e) => setUuid(e.target.value)}
+                className="font-mono"
+                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+              />
+              {errors.uuid && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.uuid}</div>}
+            </div>
+            <div>
+              <label className="block text-[13px] font-medium mb-1">SNI (TLS)</label>
+              <Input value={sni} onChange={(e) => setSni(e.target.value)} className="font-mono" placeholder="可选" />
+            </div>
           </div>
         ) : protocol === 'SS' ? (
           <div className="grid grid-cols-2 gap-3">
-            <Form.Item label="加密方式" name="cipher" className="mb-3">
+            <div>
+              <label className="block text-[13px] font-medium mb-1">加密方式</label>
               <Select
+                className="w-full"
+                value={cipher}
+                onChange={setCipher}
                 options={[
                   { value: 'aes-256-gcm', label: 'aes-256-gcm' },
                   { value: 'aes-128-gcm', label: 'aes-128-gcm' },
@@ -182,80 +242,121 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
                   { value: '2022-blake3-aes-256-gcm', label: '2022-blake3-aes-256-gcm' },
                 ]}
               />
-            </Form.Item>
-            <Form.Item label="密码" name="password" className="mb-3" rules={[{ required: true }]}>
-              <Input.Password />
-            </Form.Item>
+            </div>
+            <div>
+              <label className="block text-[13px] font-medium mb-1">
+                <span className="text-[var(--destructive)] mr-1">*</span>密码
+              </label>
+              <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
+              {errors.password && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.password}</div>}
+            </div>
           </div>
         ) : protocol === 'Trojan' ? (
           <div className="grid grid-cols-2 gap-3">
-            <Form.Item label="密码" name="password" className="mb-3" rules={[{ required: true }]}>
-              <Input.Password />
-            </Form.Item>
-            <Form.Item label="SNI" name="sni" className="mb-3">
-              <Input className="font-mono" placeholder="可选" />
-            </Form.Item>
+            <div>
+              <label className="block text-[13px] font-medium mb-1">
+                <span className="text-[var(--destructive)] mr-1">*</span>密码
+              </label>
+              <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
+              {errors.password && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.password}</div>}
+            </div>
+            <div>
+              <label className="block text-[13px] font-medium mb-1">SNI</label>
+              <Input value={sni} onChange={(e) => setSni(e.target.value)} className="font-mono" placeholder="可选" />
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
-            <Form.Item label="用户名（可选）" name="username" className="mb-3">
-              <Input autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-            </Form.Item>
+            <div>
+              <label className="block text-[13px] font-medium mb-1">用户名（可选）</label>
+              <Input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+            </div>
             {protocol === 'SSH' ? (
-              <Form.Item label="认证方式" name="authType" className="mb-3">
+              <div>
+                <label className="block text-[13px] font-medium mb-1">认证方式</label>
                 <Select
+                  className="w-full"
+                  value={authType}
+                  onChange={setAuthType}
                   options={[
                     { value: 'PrivateKey', label: 'SSH 私钥' },
                     { value: 'Password', label: '密码认证' },
                   ]}
                 />
-              </Form.Item>
+              </div>
             ) : (
-              <Form.Item label="密码（可选）" name="password" className="mb-3">
-                <Input.Password />
-              </Form.Item>
+              <div>
+                <label className="block text-[13px] font-medium mb-1">密码（可选）</label>
+                <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
             )}
           </div>
         )}
 
         {protocol === 'SSH' && (
-          <div className="grid grid-cols-2 gap-3">
-            <Form.Item label="私钥路径" name="privateKeyPath" className="mb-3">
-              <AutoComplete
-                className="font-mono"
-                options={sshKeys.map((p) => ({ value: p, label: p }))}
-                placeholder={sshKeys[0] || '未检测到 ~/.ssh 私钥，可输入绝对路径'}
-                filterOption={(inputValue, option) =>
-                  String(option?.value || '').toLowerCase().includes(inputValue.toLowerCase())
-                }
-              />
-            </Form.Item>
-            <Form.Item label="密码 / 私钥口令" name="password" className="mb-3">
-              <Input.Password />
-            </Form.Item>
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[13px] font-medium mb-1">私钥路径</label>
+                <Input
+                  list="ssh-key-options"
+                  value={privateKeyPath}
+                  onChange={(e) => setPrivateKeyPath(e.target.value)}
+                  className="font-mono"
+                  placeholder={sshKeys[0] || '未检测到 ~/.ssh 私钥，可输入绝对路径'}
+                />
+                {sshKeys.length > 0 && (
+                  <datalist id="ssh-key-options">
+                    {sshKeys.map((p) => (
+                      <option key={p} value={p} />
+                    ))}
+                  </datalist>
+                )}
+              </div>
+              <div>
+                <label className="block text-[13px] font-medium mb-1">密码 / 私钥口令</label>
+                <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[13px] font-medium mb-1">超时时间（秒）</label>
+                <InputNumber
+                  min={1}
+                  max={300}
+                  value={timeoutSec}
+                  onChange={(v) => setTimeoutSec(v ?? 30)}
+                  className="w-full font-mono"
+                  placeholder="30"
+                />
+              </div>
+            </div>
+          </>
         )}
 
         {(protocol === 'Trojan' || protocol === 'VMess' || protocol === 'HTTPS') && (
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center justify-between">
             <span className="text-xs opacity-75">跳过 TLS 证书校验（skip-cert-verify）</span>
-            <Form.Item name="skipCertVerify" valuePropName="checked" noStyle>
-              <Switch size="small" />
-            </Form.Item>
+            <Switch size="small" checked={skipCertVerify} onChange={setSkipCertVerify} />
           </div>
         )}
 
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between">
           <span className="text-xs opacity-75">启用 UDP 转发（适用于 SOCKS5 / QUIC / Trojan / SS）</span>
-          <Form.Item name="udp" valuePropName="checked" noStyle>
-            <Switch size="small" />
-          </Form.Item>
+          <Switch size="small" checked={udp} onChange={setUdp} />
         </div>
 
-        <Form.Item label="备注" name="remark" className="mb-0">
-          <Input placeholder="用途说明" />
-        </Form.Item>
-      </Form>
+        <div>
+          <label className="block text-[13px] font-medium mb-1">备注</label>
+          <Input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="用途说明" />
+        </div>
+      </div>
     </Modal>
   );
 };

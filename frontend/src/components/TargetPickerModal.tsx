@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, Modal, Select, Tag, theme } from 'antd';
+import { Button, Empty, Input, Modal, Select, Tag, useThemeToken } from './ui';
 import { ArrowDown, ArrowUp, Ban, Check, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
 import type { ProxyGroup, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
@@ -68,7 +68,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   onSelect,
   onCancel,
 }) => {
-  const { token } = theme.useToken();
+  const { token } = useThemeToken();
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | EntryKind>('all');
   const [sectionFilter, setSectionFilter] = useState('all');

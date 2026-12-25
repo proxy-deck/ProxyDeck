@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Form, Input, InputNumber, Modal, Switch } from 'antd';
+import { Input, InputNumber, Modal, Switch } from '../components/ui';
 import type { AddSubscriptionRequest, Subscription } from '../types';
 
 interface SubscriptionModalProps {
@@ -15,34 +15,44 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   onCancel,
   onSave,
 }) => {
-  const [form] = Form.useForm();
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [autoUpdate, setAutoUpdate] = useState(true);
+  const [intervalHours, setIntervalHours] = useState(12);
+  const [urlError, setUrlError] = useState('');
   const [saving, setSaving] = useState(false);
   const isEdit = Boolean(editing);
 
   useEffect(() => {
     if (!open) return;
-    form.resetFields();
+    setUrlError('');
     if (editing) {
-      form.setFieldsValue({
-        name: editing.name,
-        url: editing.url,
-        autoUpdate: editing.autoUpdate,
-        intervalHours: editing.intervalHours || 12,
-      });
+      setName(editing.name);
+      setUrl(editing.url);
+      setAutoUpdate(Boolean(editing.autoUpdate));
+      setIntervalHours(editing.intervalHours || 12);
     } else {
-      form.setFieldsValue({ autoUpdate: true, intervalHours: 12 });
+      setName('');
+      setUrl('');
+      setAutoUpdate(true);
+      setIntervalHours(12);
     }
-  }, [open, editing, form]);
+  }, [open, editing]);
 
   const handleOk = async () => {
-    const vals = await form.validateFields();
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) {
+      setUrlError('请填写订阅链接');
+      return;
+    }
+    setUrlError('');
     setSaving(true);
     try {
       await onSave({
-        name: String(vals.name ?? '').trim(),
-        url: vals.url.trim(),
-        autoUpdate: Boolean(vals.autoUpdate),
-        intervalHours: Number(vals.intervalHours) || 12,
+        name: name.trim(),
+        url: trimmedUrl,
+        autoUpdate,
+        intervalHours: Number(intervalHours) || 12,
       });
     } finally {
       setSaving(false);
@@ -60,40 +70,51 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
       onOk={handleOk}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical" className="mt-3">
-        <Form.Item label="订阅名称（选填）" name="name">
+      <div className="space-y-4 mt-1">
+        <div>
+          <label className="block text-[13px] font-medium mb-1.5">订阅名称（选填）</label>
           <Input
-            placeholder={
-              isEdit ? '留空则保留当前名称' : '选填，留空则自动使用订阅返回的名称'
-            }
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={isEdit ? '留空则保留当前名称' : '选填，留空则自动使用订阅返回的名称'}
           />
-        </Form.Item>
-        <Form.Item
-          label="Clash 订阅 URL"
-          name="url"
-          rules={[{ required: true, message: '请填写订阅链接' }]}
-        >
+        </div>
+        <div>
+          <label className="block text-[13px] font-medium mb-1.5">
+            <span className="text-[var(--destructive)] mr-1">*</span>Clash 订阅 URL
+          </label>
           <Input.TextArea
             rows={3}
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              if (urlError) setUrlError('');
+            }}
             className="font-mono text-xs"
             placeholder="https://example.com/api/v1/client/subscribe?token=..."
           />
-        </Form.Item>
+          {urlError && (
+            <div className="text-[12px] text-[var(--destructive)] mt-1">{urlError}</div>
+          )}
+        </div>
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <span className="text-xs opacity-75">定时自动拉取更新</span>
-            <Form.Item name="autoUpdate" valuePropName="checked" noStyle>
-              <Switch size="small" />
-            </Form.Item>
+            <Switch size="small" checked={autoUpdate} onChange={setAutoUpdate} />
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs opacity-75">更新间隔 (小时)</span>
-            <Form.Item name="intervalHours" noStyle>
-              <InputNumber min={1} max={168} size="small" className="w-20" />
-            </Form.Item>
+            <InputNumber
+              min={1}
+              max={168}
+              size="small"
+              className="w-20"
+              value={intervalHours}
+              onChange={(v) => setIntervalHours(v ?? 12)}
+            />
           </div>
         </div>
-      </Form>
+      </div>
     </Modal>
   );
 };
