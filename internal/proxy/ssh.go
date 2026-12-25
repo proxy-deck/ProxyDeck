@@ -17,6 +17,9 @@ import (
 	"proxydeck/internal/model"
 )
 
+// DefaultSSHTimeout is the default connection and handshake timeout for SSH nodes.
+const DefaultSSHTimeout = 30 * time.Second
+
 // SSHDialer tunnels TCP traffic over an SSH connection with lazy pooling.
 type SSHDialer struct {
 	node   model.ProxyNode
@@ -129,6 +132,13 @@ func ExpandSSHKeyPath(raw string) string {
 	return keyPath
 }
 
+func (d *SSHDialer) timeout() time.Duration {
+	if d.node.Extra != nil && d.node.Extra.TimeoutSec > 0 {
+		return time.Duration(d.node.Extra.TimeoutSec) * time.Second
+	}
+	return DefaultSSHTimeout
+}
+
 func (d *SSHDialer) buildSSHConfig() (*ssh.ClientConfig, error) {
 	var authMethods []ssh.AuthMethod
 	useKey := strings.EqualFold(d.node.AuthType, "PrivateKey") || d.node.PrivateKeyPath != ""
@@ -163,7 +173,7 @@ func (d *SSHDialer) buildSSHConfig() (*ssh.ClientConfig, error) {
 		User:            user,
 		Auth:            authMethods,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         15 * time.Second,
+		Timeout:         d.timeout(),
 	}, nil
 }
 
@@ -178,15 +188,21 @@ func (d *SSHDialer) getPooledClient(ctx context.Context) (*ssh.Client, error) {
 		return nil, err
 	}
 	serverAddr := net.JoinHostPort(d.node.Host, strconv.Itoa(d.node.Port))
-	rawConn, err := d.hooks.DialContext(ctx, "tcp", serverAddr)
+	dialCtx, cancel := context.WithTimeout(ctx, d.timeout())
+	defer cancel()
+	rawConn, err := d.hooks.DialContext(dialCtx, "tcp", serverAddr)
 	if err != nil {
 		return nil, fmt.Errorf("ssh dial %s: %w", serverAddr, err)
+	}
+	if deadline, ok := dialCtx.Deadline(); ok {
+		_ = rawConn.SetDeadline(deadline)
 	}
 	c, chans, reqs, err := ssh.NewClientConn(rawConn, serverAddr, cfg)
 	if err != nil {
 		_ = rawConn.Close()
 		return nil, fmt.Errorf("ssh handshake %s: %w", serverAddr, err)
 	}
+	_ = rawConn.SetDeadline(time.Time{})
 	d.client = ssh.NewClient(c, chans, reqs)
 	return d.client, nil
 }
@@ -233,15 +249,21 @@ func (d *SSHDialer) DialThrough(ctx context.Context, upstream ContextDialer, net
 		return nil, err
 	}
 	serverAddr := net.JoinHostPort(d.node.Host, strconv.Itoa(d.node.Port))
-	rawConn, err := upstream(ctx, "tcp", serverAddr)
+	dialCtx, cancel := context.WithTimeout(ctx, d.timeout())
+	defer cancel()
+	rawConn, err := upstream(dialCtx, "tcp", serverAddr)
 	if err != nil {
 		return nil, fmt.Errorf("ssh chain dial %s: %w", serverAddr, err)
+	}
+	if deadline, ok := dialCtx.Deadline(); ok {
+		_ = rawConn.SetDeadline(deadline)
 	}
 	c, chans, reqs, err := ssh.NewClientConn(rawConn, serverAddr, cfg)
 	if err != nil {
 		_ = rawConn.Close()
 		return nil, fmt.Errorf("ssh chain handshake %s: %w", serverAddr, err)
 	}
+	_ = rawConn.SetDeadline(time.Time{})
 	client := ssh.NewClient(c, chans, reqs)
 	conn, err := client.DialContext(ctx, "tcp", addr)
 	if err != nil {

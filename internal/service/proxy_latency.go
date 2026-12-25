@@ -27,8 +27,14 @@ func timeoutLatencyResult(id string, err error) model.LatencyResult {
 	return model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: errText}
 }
 
-func (s *ProxyService) latencyTestTimeout() time.Duration {
-	timeoutSec := s.store.Get().Settings.LatencyTestTimeoutSec
+func (s *ProxyService) latencyTestTimeoutForProxy(id string) time.Duration {
+	cfg := s.store.Get()
+	for _, p := range cfg.Proxies {
+		if p.ID == id && p.Extra != nil && p.Extra.TimeoutSec > 0 {
+			return time.Duration(p.Extra.TimeoutSec) * time.Second
+		}
+	}
+	timeoutSec := cfg.Settings.LatencyTestTimeoutSec
 	if timeoutSec <= 0 {
 		timeoutSec = model.DefaultLatencyTestTimeoutSec
 	}
@@ -36,7 +42,7 @@ func (s *ProxyService) latencyTestTimeout() time.Duration {
 }
 
 func (s *ProxyService) testOneLatency(id string, useHelper bool, method string, testURL string) model.LatencyResult {
-	timeout := s.latencyTestTimeout()
+	timeout := s.latencyTestTimeoutForProxy(id)
 	if useHelper {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 		defer cancel()

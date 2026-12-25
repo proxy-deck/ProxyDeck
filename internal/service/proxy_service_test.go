@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"proxydeck/internal/config"
 	"proxydeck/internal/model"
@@ -262,5 +263,75 @@ func TestSyncSubscriptionPreservesLatency(t *testing.T) {
 	}
 	if byName["NewTop"].Latency != 0 {
 		t.Fatalf("NewTop should remain untested, got latency=%d", byName["NewTop"].Latency)
+	}
+}
+
+func TestLatencyTestTimeoutForProxy(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	if err := store.Update(func(cfg *model.Config) error {
+		cfg.Settings.LatencyTestTimeoutSec = 8
+		cfg.Proxies = []model.ProxyNode{
+			{
+				ID:       "with-node-timeout",
+				Name:     "SSH 30s",
+				Protocol: "SSH",
+				Host:     "example.com",
+				Port:     22,
+				Extra:    &model.ProxyExtra{TimeoutSec: 30},
+			},
+			{
+				ID:       "with-zero-timeout",
+				Name:     "SSH default",
+				Protocol: "SSH",
+				Host:     "example.com",
+				Port:     22,
+				Extra:    &model.ProxyExtra{TimeoutSec: 0},
+			},
+			{
+				ID:       "without-extra",
+				Name:     "SOCKS5",
+				Protocol: "SOCKS5",
+				Host:     "example.com",
+				Port:     1080,
+			},
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("update store: %v", err)
+	}
+
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+
+	cases := []struct {
+		id   string
+		want time.Duration
+	}{
+		{"with-node-timeout", 30 * time.Second},
+		{"with-zero-timeout", 8 * time.Second},
+		{"without-extra", 8 * time.Second},
+		{"missing", 8 * time.Second},
+	}
+	for _, tc := range cases {
+		if got := svc.latencyTestTimeoutForProxy(tc.id); got != tc.want {
+			t.Fatalf("latencyTestTimeoutForProxy(%q) = %v, want %v", tc.id, got, tc.want)
+		}
+	}
+
+	if err := store.Update(func(cfg *model.Config) error {
+		cfg.Settings.LatencyTestTimeoutSec = 0
+		return nil
+	}); err != nil {
+		t.Fatalf("update global timeout: %v", err)
+	}
+	wantDefault := time.Duration(model.DefaultLatencyTestTimeoutSec) * time.Second
+	if got := svc.latencyTestTimeoutForProxy("without-extra"); got != wantDefault {
+		t.Fatalf("latencyTestTimeoutForProxy fallback = %v, want %v", got, wantDefault)
+	}
+	if got := svc.latencyTestTimeoutForProxy("with-node-timeout"); got != 30*time.Second {
+		t.Fatalf("latencyTestTimeoutForProxy node override = %v, want 30s", got)
 	}
 }

@@ -29,6 +29,8 @@ type ProxyExtra struct {
 	RealitySupportMLKEM bool   `json:"realitySupportMLKEM,omitempty"`
 	// gRPC options
 	GRPCServiceName string `json:"grpcServiceName,omitempty"`
+	// SSH options
+	TimeoutSec int `json:"timeoutSec,omitempty"` // connection & handshake timeout in seconds (default 30)
 }
 
 // ProxyNode represents an upstream proxy server.
