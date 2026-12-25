@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppProvider, useApp, useThemeToken } from './components/ui';
 import { api, isWailsRuntime } from './api/client';
 import { TitleBar } from './components/TitleBar';
+import { TunStoppedBanner } from './components/TunStoppedBanner';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RulesView } from './views/RulesView';
 import { RuleModal } from './views/RuleModal';
@@ -19,8 +20,10 @@ import type {
   DNSConfig,
   DNSLogEntry,
   DNSLogQuery,
+  GraphRuntimeState,
+  GraphTestOptions,
   NavKey,
-  ProxyGroup,
+  ProxyGraph,
   ProxyNode,
   RoutingRule,
   RuntimeInfo,
@@ -35,15 +38,18 @@ const ProxyDeckShell: React.FC<{
 }> = ({ settings, setSettings }) => {
   const { message, modal } = useApp();
   const { token } = useThemeToken();
+  const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   const [activeNav, setActiveNav] = useState<NavKey>('proxies');
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo>(DEFAULT_RUNTIME);
+  const [runtimeLoaded, setRuntimeLoaded] = useState(() => !isWailsRuntime());
   const [tunLoading, setTunLoading] = useState(false);
   const [helperAction, setHelperAction] = useState<'install' | 'uninstall' | null>(null);
 
   const [proxies, setProxies] = useState<ProxyNode[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-  const [proxyGroups, setProxyGroups] = useState<ProxyGroup[]>([]);
+  const [proxyGraphs, setProxyGraphs] = useState<ProxyGraph[]>([]);
+  const [graphRuntimeStates, setGraphRuntimeStates] = useState<Record<string, GraphRuntimeState>>({});
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [connections, setConnections] = useState<ActiveConnection[]>([]);
   const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
@@ -76,13 +82,14 @@ const ProxyDeckShell: React.FC<{
   const loadAll = useCallback(async () => {
     if (!isWailsRuntime()) return;
     try {
-      const [rt, st, prx, subs, grps, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
+      const [rt, st, prx, subs, grps, gStates, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
         await Promise.all([
           api.app.getRuntimeInfo(),
           api.app.getSettings(),
           api.proxy.list(),
           api.proxy.listSubs(),
-          api.proxy.listGroups(),
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
           api.rule.list(),
           api.dns.getConfig(),
           api.dns.listStatic(),
@@ -97,7 +104,8 @@ const ProxyDeckShell: React.FC<{
       setSettings(st);
       setProxies(prx);
       setSubscriptions(subs);
-      setProxyGroups(grps);
+      setProxyGraphs(grps);
+      setGraphRuntimeStates(gStates);
       setRules(rls);
       setDnsConfig(dnsCfg);
       setStaticDns(stDns);
@@ -111,6 +119,8 @@ const ProxyDeckShell: React.FC<{
       setDnsCache(dCache);
     } catch (err) {
       message.error(`初始化数据失败：${String(err)}`);
+    } finally {
+      setRuntimeLoaded(true);
     }
   }, [message, setSettings]);
 
@@ -122,6 +132,7 @@ const ProxyDeckShell: React.FC<{
   useEffect(() => {
     if (!isWailsRuntime()) return;
     const unsub = api.subscribeTelemetry((snap) => {
+      setRuntimeLoaded(true);
       setRuntimeInfo((prev) =>
         prev.tunRunning === snap.tunRunning ? prev : { ...prev, tunRunning: snap.tunRunning }
       );
@@ -171,7 +182,21 @@ const ProxyDeckShell: React.FC<{
         )
       );
     });
-    return unsub;
+    const unsubGraph = api.subscribeGraphLatency((res) => {
+      setGraphRuntimeStates((prev) => ({
+        ...prev,
+        [res.id]: {
+          ...(prev[res.id] || { id: res.id, ready: true, latency: 0 }),
+          latency: res.latency,
+          lastTestedAt: res.lastTestedAt || Math.floor(Date.now() / 1000),
+          error: res.latency > 0 ? '' : res.error || '',
+        },
+      }));
+    });
+    return () => {
+      unsub();
+      unsubGraph();
+    };
   }, []);
 
   // Keep connection/DNS logs (queried from SQLite) and DNS cache live while their pages are visible.
@@ -247,12 +272,12 @@ const ProxyDeckShell: React.FC<{
         }
         return rest;
       }
-      const grp = proxyGroups.find((g) => g.id === targetId);
-      if (grp) return `${grp.name} (${grp.mode === 'chain' ? 'Chain' : 'LB'})`;
+      const grp = proxyGraphs.find((g) => g.id === targetId);
+      if (grp) return `${grp.name} (${grp.kind === 'chain' ? 'Chain' : 'LB'})`;
       const found = proxies.find((p) => p.id === targetId);
       return found ? found.name : targetId;
     },
-    [proxies, proxyGroups, subscriptions]
+    [proxies, proxyGraphs, subscriptions]
   );
 
   const resolveTargetColor = useCallback(
@@ -262,11 +287,11 @@ const ProxyDeckShell: React.FC<{
       if (targetId.startsWith('sub-group:') || targetId.startsWith('sub-policy:') || targetId.startsWith('sub-pg:')) {
         return 'geekblue';
       }
-      const grp = proxyGroups.find((g) => g.id === targetId);
-      if (grp) return grp.mode === 'chain' ? 'purple' : 'cyan';
+      const grp = proxyGraphs.find((g) => g.id === targetId);
+      if (grp) return grp.kind === 'chain' ? 'purple' : 'cyan';
       return 'blue';
     },
-    [proxyGroups]
+    [proxyGraphs]
   );
 
   const activeConnCountByRule = useMemo(() => {
@@ -379,14 +404,18 @@ const ProxyDeckShell: React.FC<{
   );
 
   const handleDeleteProxy = useCallback(async (id: string, name: string) => {
-    if (isWailsRuntime()) {
-      await api.proxy.remove(id);
-      setProxies(await api.proxy.list());
-      setProxyGroups(await api.proxy.listGroups());
-    } else {
-      setProxies((prev) => prev.filter((p) => p.id !== id));
+    try {
+      if (isWailsRuntime()) {
+        await api.proxy.remove(id);
+        setProxies(await api.proxy.list());
+        setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
+      } else {
+        setProxies((prev) => prev.filter((p) => p.id !== id));
+      }
+      message.info(`已删除节点「${name}」`);
+    } catch (err) {
+      message.error(`删除节点失败：${formatErr(err)}`);
     }
-    message.info(`已删除节点「${name}」`);
   }, [message]);
 
   const handleTestOne = useCallback(async (id: string) => {
@@ -394,35 +423,55 @@ const ProxyDeckShell: React.FC<{
       message.info('浏览器预览模式不支持真实代理测速');
       return;
     }
-    const res = await api.proxy.testOne(id);
-    setProxies(await api.proxy.list());
-    if (res && res.latency < 0) {
-      message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
-    } else {
-      message.success('单节点测速完成');
+    try {
+      const res = await api.proxy.testOne(id);
+      setProxies(await api.proxy.list());
+      if (res && res.latency < 0) {
+        message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
+      } else {
+        message.success('单节点测速完成');
+      }
+    } catch (err) {
+      message.error(`测速失败：${formatErr(err)}`);
     }
   }, [message]);
 
   const handleTestGroup = useCallback(async (source: string) => {
     if (!isWailsRuntime()) return;
-    await api.proxy.testGroup(source);
-    setProxies(await api.proxy.list());
-    message.success(`已完成「${source}」分组测速`);
+    try {
+      await api.proxy.testGroup(source);
+      setProxies(await api.proxy.list());
+      message.success(`已完成「${source}」分组测速`);
+    } catch (err) {
+      message.error(`分组测速失败：${formatErr(err)}`);
+    }
   }, [message]);
 
   const handleTestAll = useCallback(async () => {
     if (!isWailsRuntime()) return;
-    await api.proxy.testAll();
-    setProxies(await api.proxy.list());
-    message.success('已完成全部代理节点延迟测速');
+    try {
+      await api.proxy.testAll();
+      setProxies(await api.proxy.list());
+      message.success('已完成全部代理节点延迟测速');
+    } catch (err) {
+      message.error(`全部测速失败：${formatErr(err)}`);
+    }
   }, [message]);
 
   const handleAddSub = useCallback(async (req: Parameters<typeof api.proxy.addSub>[0]) => {
     try {
       if (isWailsRuntime()) {
         const sub = await api.proxy.addSub(req);
-        setSubscriptions(await api.proxy.listSubs());
-        setProxies(await api.proxy.list());
+        const [subs, prx, graphs, gStates] = await Promise.all([
+          api.proxy.listSubs(),
+          api.proxy.list(),
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setSubscriptions(subs);
+        setProxies(prx);
+        setProxyGraphs(graphs);
+        setGraphRuntimeStates(gStates);
         message.success(`订阅「${sub.name}」已拉取 ${sub.nodeCount} 个节点`);
       }
     } catch (err) {
@@ -435,8 +484,16 @@ const ProxyDeckShell: React.FC<{
     try {
       if (isWailsRuntime()) {
         const updated = await api.proxy.updateSub(sub);
-        setSubscriptions(await api.proxy.listSubs());
-        setProxies(await api.proxy.list());
+        const [subs, prx, graphs, gStates] = await Promise.all([
+          api.proxy.listSubs(),
+          api.proxy.list(),
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setSubscriptions(subs);
+        setProxies(prx);
+        setProxyGraphs(graphs);
+        setGraphRuntimeStates(gStates);
         message.success(`订阅「${updated.name || sub.name}」已保存`);
       } else {
         setSubscriptions((prev) =>
@@ -455,8 +512,16 @@ const ProxyDeckShell: React.FC<{
     try {
       if (isWailsRuntime()) {
         const updated = await api.proxy.syncSub(sub.id);
-        setSubscriptions(await api.proxy.listSubs());
-        setProxies(await api.proxy.list());
+        const [subs, prx, graphs, gStates] = await Promise.all([
+          api.proxy.listSubs(),
+          api.proxy.list(),
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setSubscriptions(subs);
+        setProxies(prx);
+        setProxyGraphs(graphs);
+        setGraphRuntimeStates(gStates);
         message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
       }
     } catch (err) {
@@ -470,8 +535,16 @@ const ProxyDeckShell: React.FC<{
     const failedMap: Record<string, string> = {};
     if (!isWailsRuntime() || subs.length === 0) return failedMap;
     const results = await Promise.allSettled(subs.map((sub) => api.proxy.syncSub(sub.id)));
-    setSubscriptions(await api.proxy.listSubs());
-    setProxies(await api.proxy.list());
+    const [nextSubs, prx, graphs, gStates] = await Promise.all([
+      api.proxy.listSubs(),
+      api.proxy.list(),
+      api.proxy.listGraphs(),
+      api.proxy.getGraphRuntimeStates(),
+    ]);
+    setSubscriptions(nextSubs);
+    setProxies(prx);
+    setProxyGraphs(graphs);
+    setGraphRuntimeStates(gStates);
     const failedNames: string[] = [];
     results.forEach((r, idx) => {
       if (r.status === 'rejected') {
@@ -493,69 +566,145 @@ const ProxyDeckShell: React.FC<{
 
   const handleToggleSubAuto = useCallback(async (sub: Subscription, autoUpdate: boolean) => {
     const next = { ...sub, autoUpdate };
-    if (isWailsRuntime()) {
-      await api.proxy.updateSub(next);
-      setSubscriptions(await api.proxy.listSubs());
-    } else {
-      setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? next : s)));
-    }
-  }, []);
-
-  const handleDeleteSub = useCallback(async (sub: Subscription) => {
-    if (isWailsRuntime()) {
-      await api.proxy.removeSub(sub.id);
-      setSubscriptions(await api.proxy.listSubs());
-      setProxies(await api.proxy.list());
-    }
-    message.info(`已删除订阅「${sub.name}」`);
-  }, [message]);
-
-  const handleSaveGroup = useCallback(async (grp: ProxyGroup) => {
     try {
       if (isWailsRuntime()) {
-        await api.proxy.saveGroup(grp);
-        setProxyGroups(await api.proxy.listGroups());
+        await api.proxy.updateSub(next);
+        setSubscriptions(await api.proxy.listSubs());
       } else {
-        setProxyGroups((prev) =>
-          grp.id ? prev.map((g) => (g.id === grp.id ? grp : g)) : [{ ...grp, id: `g-${Date.now()}` }, ...prev]
+        setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? next : s)));
+      }
+    } catch (err) {
+      message.error(`切换自动更新失败：${formatErr(err)}`);
+    }
+  }, [message]);
+
+  const handleDeleteSub = useCallback(async (sub: Subscription) => {
+    try {
+      if (isWailsRuntime()) {
+        await api.proxy.removeSub(sub.id);
+        const [subs, prx, graphs, gStates] = await Promise.all([
+          api.proxy.listSubs(),
+          api.proxy.list(),
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setSubscriptions(subs);
+        setProxies(prx);
+        setProxyGraphs(graphs);
+        setGraphRuntimeStates(gStates);
+      } else {
+        setSubscriptions((prev) => prev.filter((s) => s.id !== sub.id));
+        setProxies((prev) =>
+          prev.filter((p) => p.subscriptionId !== sub.id && p.source !== sub.name)
         );
       }
-      message.success(`已保存代理组「${grp.name}」`);
+      message.info(`已删除订阅「${sub.name}」`);
     } catch (err) {
-      message.error(`保存代理组失败：${String(err)}`);
+      message.error(`删除订阅失败：${formatErr(err)}`);
+    }
+  }, [message]);
+
+  const handleSaveGraph = useCallback(async (graph: ProxyGraph): Promise<ProxyGraph> => {
+    try {
+      if (isWailsRuntime()) {
+        const saved = await api.proxy.saveGraph(graph);
+        const [list, states] = await Promise.all([
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setProxyGraphs(list);
+        setGraphRuntimeStates(states);
+        message.success(`已保存代理图「${saved.name}」`);
+        return saved;
+      }
+      const saved = graph.id ? graph : { ...graph, id: `graph-${Date.now()}` };
+      setProxyGraphs((prev) =>
+        graph.id ? prev.map((g) => (g.id === graph.id ? saved : g)) : [saved, ...prev]
+      );
+      message.success(`已保存代理图「${saved.name}」`);
+      return saved;
+    } catch (err) {
+      message.error(`保存代理图失败：${String(err)}`);
       throw err;
     }
   }, [message]);
 
-  const handleDeleteGroup = useCallback(async (grp: ProxyGroup) => {
-    if (isWailsRuntime()) {
-      await api.proxy.removeGroup(grp.id);
-      setProxyGroups(await api.proxy.listGroups());
-    } else {
-      setProxyGroups((prev) => prev.filter((g) => g.id !== grp.id));
+  const handleDeleteGraph = useCallback(async (graph: ProxyGraph) => {
+    try {
+      if (isWailsRuntime()) {
+        await api.proxy.removeGraph(graph.id);
+        const [list, states] = await Promise.all([
+          api.proxy.listGraphs(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setProxyGraphs(list);
+        setGraphRuntimeStates(states);
+      } else {
+        setProxyGraphs((prev) => prev.filter((g) => g.id !== graph.id));
+      }
+      message.info(`已删除代理图「${graph.name}」`);
+    } catch (err) {
+      message.error(`删除代理图失败：${String(err)}`);
     }
-    message.info(`已删除代理组「${grp.name}」`);
   }, [message]);
 
-  const handleSelectSubGroupMember = useCallback(async (subId: string, groupName: string, member: string) => {
+  const handleGetGraphReferences = useCallback(async (id: string) => {
     if (isWailsRuntime()) {
-      await api.proxy.selectSubGroupMember(subId, groupName, member);
-      setSubscriptions(await api.proxy.listSubs());
-    } else {
-      setSubscriptions((prev) =>
-        prev.map((s) =>
-          s.id === subId
-            ? {
-                ...s,
-                proxyGroups: (s.proxyGroups || []).map((g) =>
-                  g.name === groupName ? { ...g, selected: member } : g
-                ),
-              }
-            : s
-        )
-      );
+      return api.proxy.getGraphReferences(id);
     }
-    message.success(`已切换「${groupName}」→ ${member}`);
+    return { graphIds: [], graphNames: [], ruleIds: [], ruleNames: [], subscriptionIds: [], subscriptionNames: [], usedByDns: false };
+  }, []);
+
+  const handleTestGraph = useCallback(async (id: string) => {
+    if (!isWailsRuntime()) {
+      throw new Error('浏览器预览模式不支持真实链路测试');
+    }
+    const res = await api.proxy.testGraph(id);
+    setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
+    return res;
+  }, []);
+
+  const handleTestGraphWithOptions = useCallback(async (id: string, opts: GraphTestOptions) => {
+    if (!isWailsRuntime()) {
+      throw new Error('浏览器预览模式不支持真实链路测试');
+    }
+    const res = await api.proxy.testGraphWithOptions(id, opts);
+    setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
+    return res;
+  }, []);
+
+  const handleCancelGraphTest = useCallback(async (runId: string) => {
+    if (!isWailsRuntime()) return;
+    try {
+      await api.proxy.cancelGraphTest(runId);
+    } catch {
+      // ignore cancel errors
+    }
+  }, []);
+
+  const handleSelectSubGroupMember = useCallback(async (subId: string, groupName: string, member: string) => {
+    try {
+      if (isWailsRuntime()) {
+        await api.proxy.selectSubGroupMember(subId, groupName, member);
+        setSubscriptions(await api.proxy.listSubs());
+      } else {
+        setSubscriptions((prev) =>
+          prev.map((s) =>
+            s.id === subId
+              ? {
+                  ...s,
+                  proxyGroups: (s.proxyGroups || []).map((g) =>
+                    g.name === groupName ? { ...g, selected: member } : g
+                  ),
+                }
+              : s
+          )
+        );
+      }
+      message.success(`已切换「${groupName}」→ ${member}`);
+    } catch (err) {
+      message.error(`切换策略组成员失败：${formatErr(err)}`);
+    }
   }, [message]);
 
   return (
@@ -578,6 +727,13 @@ const ProxyDeckShell: React.FC<{
         onClose={() => (isWailsRuntime() ? api.app.close() : message.info('关闭窗口'))}
       />
 
+      <TunStoppedBanner
+        visible={runtimeLoaded && !runtimeInfo.tunRunning}
+        loading={tunLoading}
+        tunError={runtimeInfo.tunError}
+        onEnable={() => handleToggleTun(true)}
+      />
+
       <main
         className={`flex-1 min-w-0 min-h-0 p-4 lg:p-5 ${
           activeNav === 'settings' ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'
@@ -593,7 +749,8 @@ const ProxyDeckShell: React.FC<{
           <ProxyPoolView
             proxies={proxies}
             subscriptions={subscriptions}
-            proxyGroups={proxyGroups}
+            proxyGraphs={proxyGraphs}
+            graphRuntimeStates={graphRuntimeStates}
             defaultTestUrl={defaultTestUrl}
             testUrls={testUrls}
             onSaveProxy={handleSaveProxy}
@@ -607,9 +764,15 @@ const ProxyDeckShell: React.FC<{
             onSyncSubs={handleSyncSubs}
             onToggleSubAuto={handleToggleSubAuto}
             onDeleteSub={handleDeleteSub}
-            onSaveGroup={handleSaveGroup}
-            onDeleteGroup={handleDeleteGroup}
+            onSaveGraph={handleSaveGraph}
+            onDeleteGraph={handleDeleteGraph}
+            onGetGraphReferences={handleGetGraphReferences}
+            onTestGraph={handleTestGraph}
+            onTestGraphWithOptions={handleTestGraphWithOptions}
+            onCancelGraphTest={handleCancelGraphTest}
             onSelectSubGroupMember={handleSelectSubGroupMember}
+            resolveTargetLabel={resolveTargetLabel}
+            resolveTargetColor={resolveTargetColor}
           />
         )}
 
@@ -617,7 +780,7 @@ const ProxyDeckShell: React.FC<{
           <RulesView
             rules={rules}
             proxies={proxies}
-            proxyGroups={proxyGroups}
+            proxyGraphs={proxyGraphs}
             subscriptions={subscriptions}
             activeConnCountByRule={activeConnCountByRule}
             resolveTargetLabel={resolveTargetLabel}
@@ -625,10 +788,15 @@ const ProxyDeckShell: React.FC<{
             highlightedRuleId={highlightedRuleId}
             onClearHighlightedRule={clearHighlightedRule}
             onSaveRule={async (rule) => {
-              if (isWailsRuntime()) {
-                setRules(await api.rule.save(rule));
+              try {
+                if (isWailsRuntime()) {
+                  setRules(await api.rule.save(rule));
+                }
+                message.success('规则已保存并实时热加载');
+              } catch (err) {
+                message.error(`保存规则失败：${formatErr(err)}`);
+                throw err;
               }
-              message.success('规则已保存并实时热加载');
             }}
             onDeleteRule={async (id) => {
               try {
@@ -641,21 +809,33 @@ const ProxyDeckShell: React.FC<{
               }
             }}
             onReorderRules={async (ids) => {
-              if (isWailsRuntime()) {
-                setRules(await api.rule.reorder(ids));
+              try {
+                if (isWailsRuntime()) {
+                  setRules(await api.rule.reorder(ids));
+                }
+                message.success('规则优先级已更新');
+              } catch (err) {
+                message.error(`更新规则优先级失败：${formatErr(err)}`);
               }
-              message.success('规则优先级已更新');
             }}
             onToggleRule={async (id, enabled) => {
-              if (isWailsRuntime()) {
-                setRules(await api.rule.toggle(id, enabled));
+              try {
+                if (isWailsRuntime()) {
+                  setRules(await api.rule.toggle(id, enabled));
+                }
+              } catch (err) {
+                message.error(`切换规则状态失败：${formatErr(err)}`);
               }
             }}
             onUpdateTarget={async (id, target) => {
-              if (isWailsRuntime()) {
-                setRules(await api.rule.updateTarget(id, target));
+              try {
+                if (isWailsRuntime()) {
+                  setRules(await api.rule.updateTarget(id, target));
+                }
+                message.success(`已切换至 ${resolveTargetLabel(target)}`);
+              } catch (err) {
+                message.error(`切换规则目标失败：${formatErr(err)}`);
               }
-              message.success(`已切换至 ${resolveTargetLabel(target)}`);
             }}
             onTestMatch={(proc, dom) => api.rule.testMatch(proc, dom)}
             onJumpConnections={() => setActiveNav('connections')}
@@ -682,18 +862,26 @@ const ProxyDeckShell: React.FC<{
               }
             }}
             onCloseConn={async (id) => {
-              if (isWailsRuntime()) {
-                await api.conn.close(id);
-                setConnections(await api.conn.listActive());
+              try {
+                if (isWailsRuntime()) {
+                  await api.conn.close(id);
+                  setConnections(await api.conn.listActive());
+                }
+                message.info('已断开该连接');
+              } catch (err) {
+                message.error(`断开连接失败：${formatErr(err)}`);
               }
-              message.info('已断开该连接');
             }}
             onCloseAll={async () => {
-              if (isWailsRuntime()) {
-                await api.conn.closeAll();
-                setConnections([]);
+              try {
+                if (isWailsRuntime()) {
+                  await api.conn.closeAll();
+                  setConnections([]);
+                }
+                message.info('已断开全部活跃连接');
+              } catch (err) {
+                message.error(`断开全部连接失败：${formatErr(err)}`);
               }
-              message.info('已断开全部活跃连接');
             }}
             onKillProcess={async (conn) => {
               if (isWailsRuntime()) {
@@ -724,10 +912,14 @@ const ProxyDeckShell: React.FC<{
             blockedCount={connLogMeta.blockedCount}
             onLogQueryChange={setConnLogQuery}
             onClearLogs={async () => {
-              if (isWailsRuntime()) await api.conn.clearLogs();
-              setConnLogs([]);
-              setConnLogMeta({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0 });
-              message.info('已清空连接日志');
+              try {
+                if (isWailsRuntime()) await api.conn.clearLogs();
+                setConnLogs([]);
+                setConnLogMeta({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0 });
+                message.info('已清空连接日志');
+              } catch (err) {
+                message.error(`清空连接日志失败：${formatErr(err)}`);
+              }
             }}
             onQuickAddLogRule={(log, mode) => {
               setPresetRuleDraft({
@@ -754,67 +946,110 @@ const ProxyDeckShell: React.FC<{
             staticDns={staticDns}
             excludedDomains={excludedDomains}
             onSetMode={async (mode) => {
-              if (isWailsRuntime()) {
-                setDnsConfig(await api.dns.setMode(mode));
-                setDnsCache(await api.dns.listCache());
-              } else {
-                setDnsConfig((prev) => ({ ...prev, mode }));
+              try {
+                if (isWailsRuntime()) {
+                  setDnsConfig(await api.dns.setMode(mode));
+                  setDnsCache(await api.dns.listCache());
+                } else {
+                  setDnsConfig((prev) => ({ ...prev, mode }));
+                }
+                message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
+              } catch (err) {
+                message.error(`切换 DNS 模式失败：${formatErr(err)}`);
               }
-              message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
             }}
             onClearLogs={async () => {
-              if (isWailsRuntime()) await api.dns.clearLogs();
-              setDnsLogs([]);
-              setDnsLogMeta({ total: 0, allTotal: 0 });
-              message.info('已清空 DNS 请求日志');
+              try {
+                if (isWailsRuntime()) await api.dns.clearLogs();
+                setDnsLogs([]);
+                setDnsLogMeta({ total: 0, allTotal: 0 });
+                message.info('已清空 DNS 请求日志');
+              } catch (err) {
+                message.error(`清空 DNS 日志失败：${formatErr(err)}`);
+              }
             }}
             onEditCache={async (domain, ip, ttl) => {
-              if (isWailsRuntime()) {
-                await api.dns.editCache(domain, ip, ttl);
-                setDnsCache(await api.dns.listCache());
+              try {
+                if (isWailsRuntime()) {
+                  await api.dns.editCache(domain, ip, ttl);
+                  setDnsCache(await api.dns.listCache());
+                }
+                message.success('已更新本地 DNS 缓存');
+              } catch (err) {
+                message.error(`更新 DNS 缓存失败：${formatErr(err)}`);
+                throw err;
               }
-              message.success('已更新本地 DNS 缓存');
             }}
             onDeleteCache={async (domain) => {
-              if (isWailsRuntime()) {
-                await api.dns.deleteCache(domain);
-                setDnsCache(await api.dns.listCache());
+              try {
+                if (isWailsRuntime()) {
+                  await api.dns.deleteCache(domain);
+                  setDnsCache(await api.dns.listCache());
+                }
+                message.info(dnsConfig.mode === 'fake-ip' ? `已移除 ${domain} 映射` : `已移除 ${domain} 缓存`);
+              } catch (err) {
+                message.error(`移除 DNS 缓存失败：${formatErr(err)}`);
               }
-              message.info(dnsConfig.mode === 'fake-ip' ? `已移除 ${domain} 映射` : `已移除 ${domain} 缓存`);
             }}
             onClearCache={async () => {
-              if (isWailsRuntime()) await api.dns.clearCache();
-              setDnsCache([]);
-              message.info(dnsConfig.mode === 'fake-ip' ? '已清空 Fake-IP 映射' : '已清空本地 DNS 缓存');
+              try {
+                if (isWailsRuntime()) await api.dns.clearCache();
+                setDnsCache([]);
+                message.info(dnsConfig.mode === 'fake-ip' ? '已清空 Fake-IP 映射' : '已清空本地 DNS 缓存');
+              } catch (err) {
+                message.error(`清空 DNS 缓存失败：${formatErr(err)}`);
+              }
             }}
             onAddStatic={async (rule) => {
-              if (isWailsRuntime()) {
-                setStaticDns(await api.dns.addStatic(rule));
+              try {
+                if (isWailsRuntime()) {
+                  setStaticDns(await api.dns.addStatic(rule));
+                }
+                message.success('已添加固定 DNS 解析');
+              } catch (err) {
+                message.error(`添加固定 DNS 解析失败：${formatErr(err)}`);
+                throw err;
               }
-              message.success('已添加固定 DNS 解析');
             }}
             onToggleStatic={async (id, enabled) => {
-              if (isWailsRuntime()) {
-                setStaticDns(await api.dns.toggleStatic(id, enabled));
+              try {
+                if (isWailsRuntime()) {
+                  setStaticDns(await api.dns.toggleStatic(id, enabled));
+                }
+              } catch (err) {
+                message.error(`切换固定 DNS 解析状态失败：${formatErr(err)}`);
               }
             }}
             onDeleteStatic={async (id) => {
-              if (isWailsRuntime()) {
-                setStaticDns(await api.dns.deleteStatic(id));
+              try {
+                if (isWailsRuntime()) {
+                  setStaticDns(await api.dns.deleteStatic(id));
+                }
+                message.info('已删除固定解析记录');
+              } catch (err) {
+                message.error(`删除固定 DNS 解析失败：${formatErr(err)}`);
               }
-              message.info('已删除固定解析记录');
             }}
             onAddExcluded={async (pat) => {
-              if (isWailsRuntime()) {
-                setExcludedDomains(await api.dns.addExcluded(pat));
+              try {
+                if (isWailsRuntime()) {
+                  setExcludedDomains(await api.dns.addExcluded(pat));
+                }
+                message.success(`已排除域名模式「${pat}」`);
+              } catch (err) {
+                message.error(`添加排除域名失败：${formatErr(err)}`);
+                throw err;
               }
-              message.success(`已排除域名模式「${pat}」`);
             }}
             onRemoveExcluded={async (pat) => {
-              if (isWailsRuntime()) {
-                setExcludedDomains(await api.dns.removeExcluded(pat));
+              try {
+                if (isWailsRuntime()) {
+                  setExcludedDomains(await api.dns.removeExcluded(pat));
+                }
+                message.info(`已移除排除规则「${pat}」`);
+              } catch (err) {
+                message.error(`移除排除域名失败：${formatErr(err)}`);
               }
-              message.info(`已移除排除规则「${pat}」`);
             }}
           />
         )}
@@ -825,7 +1060,7 @@ const ProxyDeckShell: React.FC<{
             dnsConfig={dnsConfig}
             runtimeInfo={runtimeInfo}
             proxies={proxies}
-            proxyGroups={proxyGroups}
+            proxyGraphs={proxyGraphs}
             resolveTargetLabel={resolveTargetLabel}
             onSaveSettings={async (next) => {
               try {
@@ -846,12 +1081,16 @@ const ProxyDeckShell: React.FC<{
             onInstallHelper={handleInstallHelper}
             onUninstallHelper={handleUninstallHelper}
             onSaveDns={async (next) => {
-              if (isWailsRuntime()) {
-                setDnsConfig(await api.dns.saveConfig(next));
-              } else {
-                setDnsConfig(next);
+              try {
+                if (isWailsRuntime()) {
+                  setDnsConfig(await api.dns.saveConfig(next));
+                } else {
+                  setDnsConfig(next);
+                }
+                message.success('已保存 DNS 引擎配置');
+              } catch (err) {
+                message.error(`保存 DNS 配置失败：${formatErr(err)}`);
               }
-              message.success('已保存 DNS 引擎配置');
             }}
             onAddDoh={async (name, url) => {
               try {
@@ -872,22 +1111,26 @@ const ProxyDeckShell: React.FC<{
         open={presetRuleDraft !== null}
         initialDraft={presetRuleDraft}
         proxies={proxies}
-        proxyGroups={proxyGroups}
+        proxyGraphs={proxyGraphs}
         subscriptions={subscriptions}
         resolveTargetLabel={resolveTargetLabel}
         resolveTargetColor={resolveTargetColor}
         onCancel={() => setPresetRuleDraft(null)}
         onSave={async (rule) => {
-          if (isWailsRuntime()) {
-            const prevIds = new Set(rules.map((r) => r.id));
-            const nextRules = await api.rule.save(rule);
-            setRules(nextRules);
-            const added = nextRules.find((r) => !prevIds.has(r.id));
-            setHighlightedRuleId(added?.id || null);
+          try {
+            if (isWailsRuntime()) {
+              const prevIds = new Set(rules.map((r) => r.id));
+              const nextRules = await api.rule.save(rule);
+              setRules(nextRules);
+              const added = nextRules.find((r) => !prevIds.has(r.id));
+              setHighlightedRuleId(added?.id || null);
+            }
+            message.success('规则已保存并实时热加载');
+            setPresetRuleDraft(null);
+            setActiveNav('rules');
+          } catch (err) {
+            message.error(`保存规则失败：${formatErr(err)}`);
           }
-          message.success('规则已保存并实时热加载');
-          setPresetRuleDraft(null);
-          setActiveNav('rules');
         }}
       />
     </div>

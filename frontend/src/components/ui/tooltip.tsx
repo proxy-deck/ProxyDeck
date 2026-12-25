@@ -11,7 +11,7 @@ export const TooltipProvider: React.FC<{
   </TooltipPrimitive.Provider>
 );
 
-export interface TooltipProps {
+export interface TooltipProps extends Omit<React.HTMLAttributes<HTMLElement>, 'title'> {
   title?: React.ReactNode;
   children: React.ReactNode;
   placement?: 'top' | 'bottom' | 'left' | 'right' | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
@@ -44,36 +44,65 @@ const mapSide = (
   }
 };
 
-export const Tooltip: React.FC<TooltipProps> = ({
-  title,
-  children,
-  placement,
-  side,
-  className,
-}) => {
-  if (title === undefined || title === null || title === '' || title === false) {
-    return <>{children}</>;
-  }
-  const pos = mapSide(placement, side);
-  const triggerChild = React.isValidElement(children) ? children : <span>{children}</span>;
+export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(
+  ({ title, children, placement, side, className, ...triggerProps }, ref) => {
+    const hasTriggerForwardProps = Boolean(ref) || Object.keys(triggerProps).length > 0;
+    const isDisabledChild =
+      React.isValidElement<{ disabled?: boolean; loading?: boolean }>(children) &&
+      Boolean(children.props?.disabled || children.props?.loading);
 
-  return (
-    <TooltipPrimitive.Root>
-      <TooltipPrimitive.Trigger asChild>{triggerChild}</TooltipPrimitive.Trigger>
-      <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Content
-          side={pos.side}
-          align={pos.align}
-          sideOffset={6}
-          className={cn(
-            'z-[1200] max-w-[360px] rounded-[6px] bg-neutral-900 px-2.5 py-1.5 text-[12px] leading-snug text-white shadow-md dark:bg-neutral-800 dark:border dark:border-white/10 break-words',
-            className
-          )}
+    if (title === undefined || title === null || title === '' || title === false) {
+      if (!hasTriggerForwardProps) {
+        return <>{children}</>;
+      }
+      return (
+        <TooltipPrimitive.Root open={false}>
+          <TooltipPrimitive.Trigger
+            asChild
+            ref={ref as React.Ref<HTMLButtonElement>}
+            {...(triggerProps as React.ButtonHTMLAttributes<HTMLButtonElement>)}
+          >
+            {React.isValidElement(children) ? children : <span>{children}</span>}
+          </TooltipPrimitive.Trigger>
+        </TooltipPrimitive.Root>
+      );
+    }
+
+    const pos = mapSide(placement, side);
+    const triggerChild =
+      isDisabledChild && !('onClick' in triggerProps) ? (
+        <span className="inline-flex">{children}</span>
+      ) : React.isValidElement(children) ? (
+        children
+      ) : (
+        <span>{children}</span>
+      );
+
+    return (
+      <TooltipPrimitive.Root>
+        <TooltipPrimitive.Trigger
+          asChild
+          ref={ref as React.Ref<HTMLButtonElement>}
+          {...(triggerProps as React.ButtonHTMLAttributes<HTMLButtonElement>)}
         >
-          {title}
-          <TooltipPrimitive.Arrow className="fill-neutral-900 dark:fill-neutral-800" />
-        </TooltipPrimitive.Content>
-      </TooltipPrimitive.Portal>
-    </TooltipPrimitive.Root>
-  );
-};
+          {triggerChild}
+        </TooltipPrimitive.Trigger>
+        <TooltipPrimitive.Portal>
+          <TooltipPrimitive.Content
+            side={pos.side}
+            align={pos.align}
+            sideOffset={6}
+            className={cn(
+              'z-[1200] max-w-[360px] rounded-[6px] bg-neutral-900 px-2.5 py-1.5 text-[12px] leading-snug text-white shadow-md dark:bg-neutral-800 dark:border dark:border-white/10 break-words',
+              className
+            )}
+          >
+            {title}
+            <TooltipPrimitive.Arrow className="fill-neutral-900 dark:fill-neutral-800" />
+          </TooltipPrimitive.Content>
+        </TooltipPrimitive.Portal>
+      </TooltipPrimitive.Root>
+    );
+  }
+);
+Tooltip.displayName = 'Tooltip';

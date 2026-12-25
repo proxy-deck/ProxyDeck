@@ -23,7 +23,7 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const HelperVersion = "1.0.3"
+const HelperVersion = "1.0.6"
 
 // Server runs the privileged TUN/gVisor/DNS/proxy core and serves control requests
 // over a local Unix domain socket.
@@ -53,6 +53,7 @@ func NewServer(socketPath string) (*Server, error) {
 	}
 	cfg := config.DefaultConfig()
 	hooks := proxy.NewOutboundHooks()
+	hooks.SetLogEnabled(true)
 	reg := proxy.NewRegistry(hooks)
 	s := &Server{
 		socketPath: socketPath,
@@ -148,7 +149,7 @@ func (s *Server) applyConfig(cfg model.Config) error {
 	s.cfg = cfg
 	s.mu.Unlock()
 
-	if err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions); err != nil {
+	if err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGraphs, cfg.Subscriptions); err != nil {
 		return err
 	}
 	s.router.SetRules(cfg.Rules)

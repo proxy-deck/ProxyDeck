@@ -223,10 +223,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             className="wails-no-drag flex items-center gap-2 pl-2 border-l"
             style={{ borderColor: token.colorBorderSecondary }}
           >
-            <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: token.colorText }}>
+            <span
+              className="flex items-center gap-1.5 text-xs font-medium"
+              style={{ color: tunRunning ? token.colorText : token.colorWarningText }}
+            >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  tunRunning ? 'bg-[#52c41a] shadow-[0_0_0_3px_rgba(82,196,26,0.2)]' : 'bg-[#d9d9d9]'
+                  tunRunning
+                    ? 'bg-[#52c41a] shadow-[0_0_0_3px_rgba(82,196,26,0.2)]'
+                    : 'bg-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.22)]'
                 }`}
               />
               <span className="hidden sm:inline">{tunRunning ? 'TUN 运行中' : '已停用'}</span>

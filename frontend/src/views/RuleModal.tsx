@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Input, Modal, Segmented, Select, Tag, Tooltip, useThemeToken } from '../components/ui';
 import { Edit3 } from 'lucide-react';
-import type { ProxyGroup, ProxyNode, RoutingRule, Subscription } from '../types';
+import type { ProxyGraph, ProxyNode, RoutingRule, Subscription } from '../types';
 import { TargetPickerModal } from '../components/TargetPickerModal';
 
 const LAST_RULE_TARGET_KEY = 'proxydeck:last-rule-target';
@@ -26,7 +26,7 @@ export const setLastRuleTarget = (target: string): void => {
 const isTargetAvailable = (
   target: string,
   proxies: ProxyNode[],
-  proxyGroups: ProxyGroup[],
+  proxyGraphs: ProxyGraph[],
   subscriptions: Subscription[]
 ): boolean => {
   if (!target) return false;
@@ -35,16 +35,16 @@ const isTargetAvailable = (
     const subId = target.slice('sub-group:'.length);
     return subscriptions.some((s) => s.id === subId);
   }
-  return proxyGroups.some((g) => g.id === target) || proxies.some((p) => p.id === target);
+  return proxyGraphs.some((g) => g.id === target) || proxies.some((p) => p.id === target);
 };
 
 const resolveDefaultRuleTarget = (
   proxies: ProxyNode[],
-  proxyGroups: ProxyGroup[],
+  proxyGraphs: ProxyGraph[],
   subscriptions: Subscription[]
 ): string => {
   const last = getLastRuleTarget();
-  if (isTargetAvailable(last, proxies, proxyGroups, subscriptions)) {
+  if (isTargetAvailable(last, proxies, proxyGraphs, subscriptions)) {
     return last;
   }
   return proxies[0]?.id || 'DIRECT';
@@ -67,7 +67,7 @@ interface RuleModalProps {
   /** Optional pre-filled fields when creating a new rule (e.g. from Connections/Logs). */
   initialDraft?: Partial<RoutingRule> | null;
   proxies: ProxyNode[];
-  proxyGroups: ProxyGroup[];
+  proxyGraphs: ProxyGraph[];
   subscriptions: Subscription[];
   resolveTargetLabel: (id: string) => string;
   resolveTargetColor: (id: string) => string;
@@ -80,7 +80,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   editing = null,
   initialDraft = null,
   proxies,
-  proxyGroups,
+  proxyGraphs,
   subscriptions,
   resolveTargetLabel,
   resolveTargetColor,
@@ -114,21 +114,21 @@ export const RuleModal: React.FC<RuleModalProps> = ({
         setDestMode('subscription');
         setFormSubId(editing.subscriptionId);
         setFormSubMode(editing.subMode);
-        setFormOverrideTarget(editing.overrideTarget || resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions));
+        setFormOverrideTarget(editing.overrideTarget || resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions));
       } else {
         setDestMode('custom');
         setFormSubId(defaultSub?.id || '');
         setFormSubMode('follow');
-        setFormOverrideTarget(resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions));
+        setFormOverrideTarget(resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions));
       }
     } else if (initialDraft) {
       setFormName(initialDraft.name || '');
       setFormProcessesText((initialDraft.processes || []).join('\n'));
       setFormDestsText((initialDraft.dests?.length ? initialDraft.dests : ['*']).join('\n'));
       const defTarget =
-        initialDraft.target && isTargetAvailable(initialDraft.target, proxies, proxyGroups, subscriptions)
+        initialDraft.target && isTargetAvailable(initialDraft.target, proxies, proxyGraphs, subscriptions)
           ? initialDraft.target
-          : resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions);
+          : resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions);
       setFormTarget(defTarget);
       setFormNote(initialDraft.note || '');
       setDestMode('custom');
@@ -136,7 +136,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       setFormSubMode('follow');
       setFormOverrideTarget(defTarget);
     } else {
-      const defTarget = resolveDefaultRuleTarget(proxies, proxyGroups, subscriptions);
+      const defTarget = resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions);
       setFormName('');
       setFormProcessesText('');
       setFormDestsText('*');
@@ -148,7 +148,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       setFormOverrideTarget(defTarget);
     }
     setTargetPickerOpen(false);
-  }, [open, editing, initialDraft, proxies, proxyGroups, subscriptions]);
+  }, [open, editing, initialDraft, proxies, proxyGraphs, subscriptions]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -174,6 +174,8 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       if (!isSubPolicy) {
         setLastRuleTarget(formTarget);
       }
+    } catch {
+      // Error already toasted by onSave; keep modal open.
     } finally {
       setSaving(false);
     }
@@ -367,7 +369,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
         open={targetPickerOpen}
         value={pickerFor === 'override' ? formOverrideTarget : formTarget}
         proxies={proxies}
-        proxyGroups={proxyGroups}
+        proxyGraphs={proxyGraphs}
         subscriptions={subscriptions}
         onSelect={(value) => {
           if (pickerFor === 'override') {

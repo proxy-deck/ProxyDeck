@@ -40,7 +40,7 @@ func DefaultConfig() model.Config {
 	return model.Config{
 		Proxies:       []model.ProxyNode{},
 		Subscriptions: []model.Subscription{},
-		ProxyGroups:   []model.ProxyGroup{},
+		ProxyGraphs:   []model.ProxyGraph{},
 		Rules: []model.RoutingRule{
 			{
 				ID:        "rule-catchall",
@@ -233,9 +233,26 @@ func (s *Store) normalizeLocked() {
 	if s.cfg.Subscriptions == nil {
 		s.cfg.Subscriptions = []model.Subscription{}
 	}
-	if s.cfg.ProxyGroups == nil {
-		s.cfg.ProxyGroups = []model.ProxyGroup{}
+	for i := range s.cfg.Subscriptions {
+		proxyID := strings.TrimSpace(s.cfg.Subscriptions[i].ProxyID)
+		if strings.EqualFold(proxyID, "DIRECT") {
+			proxyID = ""
+		}
+		s.cfg.Subscriptions[i].ProxyID = proxyID
 	}
+	if s.cfg.ProxyGraphs == nil {
+		s.cfg.ProxyGraphs = []model.ProxyGraph{}
+	}
+	if len(s.cfg.ProxyGraphs) == 0 && len(s.cfg.ProxyGroups) > 0 {
+		s.cfg.ProxyGraphs = model.MigrateLegacyProxyGroups(s.cfg.ProxyGroups)
+		s.cfg.ProxyGroups = nil
+	} else {
+		for i := range s.cfg.ProxyGraphs {
+			s.cfg.ProxyGraphs[i] = model.NormalizeProxyGraph(s.cfg.ProxyGraphs[i])
+		}
+		s.cfg.ProxyGroups = nil
+	}
+	model.SyncSubscriptionGraphs(&s.cfg)
 	if s.cfg.StaticDNS == nil {
 		s.cfg.StaticDNS = []model.StaticDNSRule{}
 	}

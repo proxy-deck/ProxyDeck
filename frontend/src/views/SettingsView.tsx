@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Card, Divider, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import { Check, Copy, Cpu, Database, FolderOpen, Globe, Plus, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
-import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGroup, ProxyNode, RuntimeInfo } from '../types';
+import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
 import { api, isWailsRuntime } from '../api/client';
 import { formatBytes, PRIMARY_COLORS } from '../utils/format';
 import { DEFAULT_FLAG_FONT_ID, FLAG_FONT_OPTIONS, flagFontFamily, resolveFlagFont } from '../constants/flagFonts';
@@ -11,7 +11,7 @@ interface SettingsViewProps {
   dnsConfig: DNSConfig;
   runtimeInfo: RuntimeInfo;
   proxies: ProxyNode[];
-  proxyGroups: ProxyGroup[];
+  proxyGraphs: ProxyGraph[];
   resolveTargetLabel: (id: string) => string;
   onSaveSettings: (s: AppSettings) => Promise<void>;
   onSaveDns: (d: DNSConfig) => Promise<void>;
@@ -41,7 +41,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   dnsConfig,
   runtimeInfo,
   proxies,
-  proxyGroups,
+  proxyGraphs,
   resolveTargetLabel,
   onSaveSettings,
   onSaveDns,
@@ -427,11 +427,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(v) => setDnsDraft({ ...dnsDraft, dohProxyId: v })}
                 options={[
                   { value: 'DIRECT', label: 'DIRECT · 直连（不走代理）' },
-                  ...(proxyGroups.length > 0
+                  ...(proxyGraphs.length > 0
                     ? [
                         {
-                          label: '代理组',
-                          options: proxyGroups.map((g) => ({ value: g.id, label: `${g.name} (${g.mode === 'chain' ? 'Chain' : 'LB'})` })),
+                          label: '代理图',
+                          options: proxyGraphs.map((g) => ({ value: g.id, label: `${g.name} (${g.kind === 'chain' ? 'Chain' : 'LB'})` })),
                         },
                       ]
                     : []),

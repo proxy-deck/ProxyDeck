@@ -139,12 +139,20 @@ func (e *Engine) NewConnectionEx(ctx context.Context, conn net.Conn, source M.So
 
 		dialAddr := net.JoinHostPort(domain, strconv.Itoa(int(destination.Port)))
 		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		dctx, dialTrace := proxy.WithDialTrace(dctx)
 		remote, err := dialer.DialContext(dctx, "tcp", dialAddr)
 		cancel()
 		if err != nil {
 			slog.Warn("TUN TCP dial failed", "process", procName, "pid", pid, "target", target, "dial_addr", dialAddr, "error", err)
 			closeErr = err
 			return
+		}
+		if tracePath := dialTrace.FormatPath(); tracePath != "" {
+			if resolutionPath != "" {
+				resolutionPath = resolutionPath + " · " + tracePath
+			} else {
+				resolutionPath = tracePath
+			}
 		}
 		defer func() { _ = remote.Close() }()
 

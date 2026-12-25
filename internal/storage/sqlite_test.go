@@ -35,6 +35,15 @@ func TestSQLiteNormalizedConfigRoundTrip(t *testing.T) {
 				LastUpdated:   "2026-12-24 12:00:00",
 				AutoUpdate:    true,
 				IntervalHours: 12,
+				ProxyID:       "g-1",
+			},
+			{
+				ID:            "sub-2",
+				Name:          "Direct Sub",
+				URL:           "https://example.com/direct",
+				AutoUpdate:    false,
+				IntervalHours: 24,
+				ProxyID:       "",
 			},
 		},
 		Proxies: []model.ProxyNode{
@@ -68,17 +77,32 @@ func TestSQLiteNormalizedConfigRoundTrip(t *testing.T) {
 				Status:   "unknown",
 			},
 		},
-		ProxyGroups: []model.ProxyGroup{
+		ProxyGraphs: []model.ProxyGraph{
 			{
-				ID:               "g-1",
-				Name:             "Auto Pool",
-				Mode:             "load-balance",
-				Strategy:         "lowest-latency",
-				Members:          []string{"p-1", "p-2"},
-				Remark:           "main pool",
-				ProbeIntervalSec: 60,
-				ProbeMethod:      "http",
-				ToleranceMs:      50,
+				ID:     "g-1",
+				Name:   "Auto Pool",
+				Kind:   model.GraphKindLoadBalance,
+				Remark: "main pool",
+				Probe: &model.GraphProbeConfig{
+					Method:      "http",
+					IntervalSec: 60,
+				},
+				LoadBalance: &model.LoadBalanceConfig{
+					Strategy:         "lowest-latency",
+					ProbeIntervalSec: 60,
+					ProbeMethod:      "http",
+					ToleranceMs:      50,
+				},
+				Nodes: []model.GraphCanvasNode{
+					{ID: "n-1", Kind: model.CanvasNodeKindProxy, TargetID: "p-1", Weight: 2, X: 300, Y: 60},
+					{ID: "n-2", Kind: model.CanvasNodeKindProxy, TargetID: "p-2", Weight: 1, Disabled: true, X: 300, Y: 180},
+				},
+				Edges: []model.GraphEdge{
+					{ID: "e-1", Source: model.GraphEntryNodeID, Target: "n-1"},
+					{ID: "e-2", Source: "n-1", Target: model.GraphExitNodeID},
+					{ID: "e-3", Source: model.GraphEntryNodeID, Target: "n-2"},
+					{ID: "e-4", Source: "n-2", Target: model.GraphExitNodeID},
+				},
 			},
 		},
 		Rules: []model.RoutingRule{
@@ -370,5 +394,153 @@ func TestOpenMigratesLegacyDNSLogsSchema(t *testing.T) {
 	}
 	if has, err := db.hasColumn("dns_logs", "pid"); err != nil || has {
 		t.Fatalf("legacy pid column should be dropped, has=%v err=%v", has, err)
+	}
+}
+
+func TestOpenMigratesLegacyProxyGroupsToGraphs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-groups.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	// Seed legacy tables directly as an older version would have written them.
+	if _, err := db.sqlDB.Exec(`INSERT INTO proxies (id, name, protocol, host, port) VALUES ('p-1', 'P1', 'SOCKS5', '1.1.1.1', 1080), ('p-2', 'P2', 'HTTP', '2.2.2.2', 8080)`); err != nil {
+		t.Fatalf("seed proxies: %v", err)
+	}
+	if _, err := db.sqlDB.Exec(`INSERT INTO proxy_groups (id, name, mode, strategy, remark, probe_interval_sec, probe_method, tolerance_ms, sort_order) VALUES ('grp-1', 'Legacy LB', 'load-balance', 'lowest-latency', 'old', 90, 'tcp', 30, 0)`); err != nil {
+		t.Fatalf("seed proxy_groups: %v", err)
+	}
+	if _, err := db.sqlDB.Exec(`INSERT INTO proxy_group_members (group_id, member_id, sort_order) VALUES ('grp-1', 'p-1', 0), ('grp-1', 'p-2', 1)`); err != nil {
+		t.Fatalf("seed proxy_group_members: %v", err)
+	}
+
+	cfg, ok, err := db.LoadConfig()
+	if err != nil || !ok {
+		t.Fatalf("LoadConfig: ok=%v err=%v", ok, err)
+	}
+	if len(cfg.ProxyGraphs) != 1 {
+		t.Fatalf("expected 1 migrated graph, got %d", len(cfg.ProxyGraphs))
+	}
+	g := cfg.ProxyGraphs[0]
+	if g.ID != "grp-1" || g.Name != "Legacy LB" || g.Kind != model.GraphKindLoadBalance {
+		t.Fatalf("unexpected migrated graph: %+v", g)
+	}
+	if len(g.Nodes) != 2 || len(g.Edges) != 4 {
+		t.Fatalf("expected 2 nodes and 4 edges, got nodes=%d edges=%d", len(g.Nodes), len(g.Edges))
+	}
+	if g.LoadBalance == nil || g.LoadBalance.ProbeIntervalSec != 90 || g.LoadBalance.ProbeMethod != "tcp" || g.LoadBalance.ToleranceMs != 30 {
+		t.Fatalf("unexpected migrated lb config: %+v", g.LoadBalance)
+	}
+
+	// Saving should persist proxy_graphs and clear legacy proxy_groups.
+	if err := db.SaveConfig(cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	var legacyCount int
+	if err := db.sqlDB.QueryRow(`SELECT COUNT(*) FROM proxy_groups`).Scan(&legacyCount); err != nil || legacyCount != 0 {
+		t.Fatalf("expected legacy proxy_groups cleared after save, count=%d err=%v", legacyCount, err)
+	}
+}
+
+func TestOpenMigratesLegacySubscriptionsWithoutProxyID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-subs.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy sqlite: %v", err)
+	}
+	legacy := []string{
+		`CREATE TABLE subscriptions (
+			id             TEXT PRIMARY KEY,
+			name           TEXT NOT NULL,
+			url            TEXT NOT NULL,
+			node_count     INTEGER NOT NULL DEFAULT 0,
+			used_gb        REAL NOT NULL DEFAULT 0,
+			total_gb       REAL NOT NULL DEFAULT 0,
+			expire_date    TEXT NOT NULL DEFAULT '',
+			last_updated   TEXT NOT NULL DEFAULT '',
+			auto_update    INTEGER NOT NULL DEFAULT 0,
+			interval_hours INTEGER NOT NULL DEFAULT 24,
+			sort_order     INTEGER NOT NULL DEFAULT 0
+		)`,
+		`INSERT INTO subscriptions (id, name, url, node_count, auto_update, interval_hours, sort_order)
+		 VALUES ('sub-old', 'Old Sub', 'https://example.com/sub', 1, 1, 12, 0)`,
+	}
+	for _, stmt := range legacy {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatalf("seed legacy subscriptions: %v", err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close legacy sqlite: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open legacy db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if has, err := db.hasColumn("subscriptions", "proxy_id"); err != nil || !has {
+		t.Fatalf("expected proxy_id column added on migration, has=%v err=%v", has, err)
+	}
+	cfg, ok, err := db.LoadConfig()
+	if err != nil || !ok || len(cfg.Subscriptions) != 1 {
+		t.Fatalf("LoadConfig failed: ok=%v err=%v subs=%+v", ok, err, cfg.Subscriptions)
+	}
+	if cfg.Subscriptions[0].ID != "sub-old" || cfg.Subscriptions[0].ProxyID != "" {
+		t.Fatalf("unexpected migrated subscription: %+v", cfg.Subscriptions[0])
+	}
+}
+
+func TestSaveAndLoadGraphProbeConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "probe.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	cfg := model.Config{
+		ProxyGraphs: []model.ProxyGraph{
+			{
+				ID:   "ch-1",
+				Name: "Chain 1",
+				Kind: model.GraphKindChain,
+				Probe: &model.GraphProbeConfig{
+					Method:      "tcp",
+					URL:         "https://example.com:443",
+					IntervalSec: 180,
+					TimeoutSec:  12,
+				},
+			},
+			{
+				ID:   "lb-1",
+				Name: "LB 1",
+				Kind: model.GraphKindLoadBalance,
+				Probe: &model.GraphProbeConfig{
+					Method:      "http",
+					URL:         "http://cp.cloudflare.com/generate_204",
+					IntervalSec: 60,
+					TimeoutSec:  8,
+				},
+			},
+		},
+	}
+	if err := db.SaveConfig(cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	loaded, ok, err := db.LoadConfig()
+	if err != nil || !ok || len(loaded.ProxyGraphs) != 2 {
+		t.Fatalf("LoadConfig: ok=%v err=%v graphs=%+v", ok, err, loaded.ProxyGraphs)
+	}
+	ch := loaded.ProxyGraphs[0]
+	if ch.Probe == nil || ch.Probe.Method != "tcp" || ch.Probe.URL != "https://example.com:443" || ch.Probe.IntervalSec != 180 || ch.Probe.TimeoutSec != 12 {
+		t.Fatalf("unexpected chain probe after reload: %+v", ch.Probe)
+	}
+	lb := loaded.ProxyGraphs[1]
+	if lb.Probe == nil || lb.Probe.IntervalSec != 60 || lb.Probe.TimeoutSec != 8 || lb.LoadBalance == nil || lb.LoadBalance.ProbeIntervalSec != 60 {
+		t.Fatalf("unexpected lb probe after reload: probe=%+v lb=%+v", lb.Probe, lb.LoadBalance)
 	}
 }

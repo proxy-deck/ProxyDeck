@@ -13,7 +13,7 @@ export { Tabs, type TabsProps, type TabItem } from './tabs';
 export { Input, InputNumber, type InputProps, type InputNumberProps, type TextAreaProps } from './input';
 export { Modal, type ModalProps } from './dialog';
 export { Drawer, type DrawerProps } from './sheet';
-export { Popconfirm, type PopconfirmProps } from './popover';
+export { Popover, Popconfirm, type PopoverProps, type PopconfirmProps } from './popover';
 export { Select, type SelectProps, type SelectOption } from './select';
 export { AppProvider, useApp } from './app-provider';
 export { useThemeToken, type ThemeToken } from './theme';

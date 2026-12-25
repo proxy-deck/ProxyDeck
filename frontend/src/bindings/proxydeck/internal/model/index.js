@@ -81,8 +81,58 @@ import * as $models from "./models.js";
  */
 
 /**
+ * GraphCanvasNode represents a single node placed on a ProxyGraph canvas.
+ * @typedef {$models.GraphCanvasNode} GraphCanvasNode
+ */
+
+/**
+ * GraphEdge connects a source port/node to a target node/port within a ProxyGraph canvas.
+ * @typedef {$models.GraphEdge} GraphEdge
+ */
+
+/**
+ * GraphEdgeTestStatus reports per-edge connection state and latency during or after a ProxyGraph test.
+ * @typedef {$models.GraphEdgeTestStatus} GraphEdgeTestStatus
+ */
+
+/**
+ * GraphNodeTestStatus reports per-node testing state during or after a ProxyGraph test.
+ * @typedef {$models.GraphNodeTestStatus} GraphNodeTestStatus
+ */
+
+/**
+ * GraphProbeConfig defines per-graph connectivity probing settings for both Chain and LB graphs.
+ * @typedef {$models.GraphProbeConfig} GraphProbeConfig
+ */
+
+/**
+ * GraphReferences lists every place referencing a given ProxyGraph ID.
+ * @typedef {$models.GraphReferences} GraphReferences
+ */
+
+/**
+ * GraphRuntimeState reports live readiness, latency, and active branch status of a ProxyGraph.
+ * @typedef {$models.GraphRuntimeState} GraphRuntimeState
+ */
+
+/**
+ * GraphTestOptions configures an interactive or targeted ProxyGraph connectivity test.
+ * @typedef {$models.GraphTestOptions} GraphTestOptions
+ */
+
+/**
+ * GraphTestResult reports the outcome of testing a ProxyGraph end-to-end.
+ * @typedef {$models.GraphTestResult} GraphTestResult
+ */
+
+/**
  * LatencyResult reports the outcome of testing a single proxy node.
  * @typedef {$models.LatencyResult} LatencyResult
+ */
+
+/**
+ * LoadBalanceConfig holds strategy and probe settings for a load-balance ProxyGraph.
+ * @typedef {$models.LoadBalanceConfig} LoadBalanceConfig
  */
 
 /**
@@ -91,8 +141,8 @@ import * as $models from "./models.js";
  */
 
 /**
- * ProxyGroup represents a load-balance or multi-hop chain proxy group.
- * @typedef {$models.ProxyGroup} ProxyGroup
+ * ProxyGraph is a reusable single-entry, single-exit proxy canvas asset.
+ * @typedef {$models.ProxyGraph} ProxyGraph
  */
 
 /**

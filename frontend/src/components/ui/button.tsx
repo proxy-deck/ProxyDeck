@@ -51,7 +51,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     {
       className,
       type = 'default',
-      htmlType = 'button',
+      htmlType,
       variant,
       size = 'middle',
       danger = false,
@@ -64,13 +64,19 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref
   ) => {
-    const resolvedVariant = variant ?? type;
+    const isNativeButtonType =
+      (type as string) === 'button' ||
+      (type as string) === 'submit' ||
+      (type as string) === 'reset';
+    const resolvedVariant = variant ?? (isNativeButtonType ? 'default' : type);
+    const resolvedHtmlType =
+      htmlType ?? (isNativeButtonType ? (type as 'button' | 'submit' | 'reset') : 'button');
     const isIconOnly = !children && children !== 0;
 
     return (
       <button
         ref={ref}
-        type={htmlType}
+        type={resolvedHtmlType}
         disabled={disabled || loading}
         className={cn(
           buttonVariants({ variant: resolvedVariant, size }),

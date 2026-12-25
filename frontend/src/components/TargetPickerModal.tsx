@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Modal, Select, Tag, useThemeToken } from './ui';
 import { ArrowDown, ArrowUp, Ban, Check, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
-import type { ProxyGroup, ProxyNode, Subscription } from '../types';
+import type { ProxyGraph, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
 
 interface TargetPickerModalProps {
   open: boolean;
   value: string;
   proxies: ProxyNode[];
-  proxyGroups: ProxyGroup[];
+  proxyGraphs: ProxyGraph[];
   subscriptions: Subscription[];
+  allowReject?: boolean;
+  title?: string;
   onSelect: (value: string) => void;
   onCancel: () => void;
 }
@@ -33,7 +35,7 @@ interface PickerEntry {
 
 const KIND_LABELS: Record<EntryKind, string> = {
   strategy: '基础策略',
-  group: '代理组',
+  group: '代理图',
   sub: '订阅规则组',
   node: '节点',
 };
@@ -63,8 +65,10 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   open,
   value,
   proxies,
-  proxyGroups,
+  proxyGraphs,
   subscriptions,
+  allowReject = true,
+  title = '选择代理方式',
   onSelect,
   onCancel,
 }) => {
@@ -96,27 +100,47 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         sectionKey: 'strategy',
         sectionLabel: '基础策略',
       },
-      {
-        value: 'REJECT',
-        label: 'REJECT · 阻断',
-        kind: 'strategy',
-        subtitle: '直接拒绝连接',
-        searchText: 'REJECT 阻断 reject',
-        sectionKey: 'strategy',
-        sectionLabel: '基础策略',
-      },
+      ...(allowReject
+        ? [
+            {
+              value: 'REJECT',
+              label: 'REJECT · 阻断',
+              kind: 'strategy' as EntryKind,
+              subtitle: '直接拒绝连接',
+              searchText: 'REJECT 阻断 reject',
+              sectionKey: 'strategy',
+              sectionLabel: '基础策略',
+            },
+          ]
+        : []),
     ];
 
-    proxyGroups.forEach((g) => {
-      const modeLabel = g.mode === 'chain' ? 'Chain 链式' : '负载均衡';
+    const customGraphs = proxyGraphs.filter((g) => !g.subscriptionId);
+    const subGraphs = proxyGraphs.filter((g) => Boolean(g.subscriptionId));
+
+    customGraphs.forEach((g) => {
+      const modeLabel = g.kind === 'chain' ? 'Chain 链式' : '负载均衡';
       list.push({
         value: g.id,
         label: g.name,
         kind: 'group',
-        subtitle: `${modeLabel} · ${g.members.length} 个成员`,
-        searchText: `${g.name} ${modeLabel} 代理组 group ${g.remark || ''}`.toLowerCase(),
-        sectionKey: 'proxy-group',
-        sectionLabel: '代理组',
+        subtitle: `${modeLabel} · ${g.nodes.length} 个节点`,
+        searchText: `${g.name} ${modeLabel} 代理图 代理组 graph group ${g.remark || ''}`.toLowerCase(),
+        sectionKey: 'proxy-graph',
+        sectionLabel: '自定义代理图',
+      });
+    });
+
+    subGraphs.forEach((g) => {
+      const modeLabel = g.kind === 'chain' ? 'Chain 链式' : '负载均衡';
+      list.push({
+        value: g.id,
+        label: g.name,
+        kind: 'group',
+        subtitle: `${modeLabel} · ${g.nodes.length} 个节点 · 来自 ${g.source || '订阅'}`,
+        searchText: `${g.name} ${modeLabel} ${g.source || ''} 订阅代理图 代理图 graph ${g.remark || ''}`.toLowerCase(),
+        sectionKey: 'sub-proxy-graph',
+        sectionLabel: '订阅代理图',
       });
     });
 
@@ -129,17 +153,6 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         searchText: `订阅 ${sub.name} sub-group ${sub.id}`.toLowerCase(),
         sectionKey: 'sub-group',
         sectionLabel: '订阅节点池',
-      });
-      (sub.proxyGroups || []).forEach((g) => {
-        list.push({
-          value: `sub-pg:${sub.id}:${g.name}`,
-          label: `${g.name}`,
-          kind: 'group',
-          subtitle: `Clash ${g.type} · ${g.proxies.length} 个成员 · ${sub.name}`,
-          searchText: `${g.name} ${g.type} ${sub.name} 订阅代理组`.toLowerCase(),
-          sectionKey: `sub-pg:${sub.id}`,
-          sectionLabel: `订阅代理组 · ${sub.name} (${sub.proxyGroups!.length})`,
-        });
       });
     });
 
@@ -212,7 +225,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
     }
 
     return list;
-  }, [proxies, proxyGroups, subscriptions]);
+  }, [proxies, proxyGraphs, subscriptions, allowReject]);
 
   const sectionOptions = useMemo(() => {
     const sections: { value: string; label: string; count: number }[] = [];
@@ -371,7 +384,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   return (
     <Modal
       open={open}
-      title="选择代理方式"
+      title={title}
       width={840}
       footer={
         <Button onClick={onCancel}>取消</Button>
@@ -397,7 +410,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
             options={[
               { value: 'all', label: '全部类型' },
               { value: 'strategy', label: '基础策略' },
-              { value: 'group', label: '代理组' },
+              { value: 'group', label: '代理图' },
               { value: 'sub', label: '订阅规则组' },
               { value: 'node', label: '代理节点' },
             ]}

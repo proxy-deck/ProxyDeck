@@ -69,11 +69,21 @@ type LatencyTestRequest struct {
 	TestURL     string   `json:"testUrl,omitempty"`
 }
 
+// GraphTestRequest asks the helper to probe a ProxyGraph end-to-end and return its DialTrace.
+type GraphTestRequest struct {
+	ID        string                 `json:"id"`
+	TimeoutMs int64                  `json:"timeoutMs,omitempty"`
+	Method    string                 `json:"method,omitempty"`
+	TestURL   string                 `json:"testUrl,omitempty"`
+	Options   model.GraphTestOptions `json:"options,omitempty"`
+}
+
 // FetchSubscriptionRequest asks the helper to download and parse a subscription URL.
 type FetchSubscriptionRequest struct {
 	URL       string `json:"url"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
+	ProxyID   string `json:"proxyId,omitempty"`
 	TimeoutMs int64  `json:"timeoutMs,omitempty"`
 }
 

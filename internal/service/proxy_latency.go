@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"log/slog"
 
+	"proxydeck/internal/daemon"
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 )
@@ -41,37 +43,53 @@ func (s *ProxyService) latencyTestTimeoutForProxy(id string) time.Duration {
 	return time.Duration(timeoutSec) * time.Second
 }
 
-func (s *ProxyService) testOneLatency(id string, useHelper bool, method string, testURL string) model.LatencyResult {
-	timeout := s.latencyTestTimeoutForProxy(id)
-	if useHelper {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
-		defer cancel()
-		results, err := s.helper.TestProxyLatencyWithOptions(ctx, []string{id}, 1, method, testURL, timeout)
-		if err != nil || len(results) != 1 {
-			return timeoutLatencyResult(id, err)
-		}
-		if results[0].Latency > 0 {
-			s.registry.SetLatency(id, results[0].Latency)
-		}
-		return results[0]
+func (s *ProxyService) requireHelper() error {
+	if s.helper == nil {
+		return errors.New("后台守护服务未运行，请前往「应用设置」安装或启动后台服务后重试")
 	}
-	results := proxy.TestBatchWithMethod(context.Background(), s.registry, []string{id}, 1, method, testURL, timeout)
-	if len(results) != 1 {
-		return timeoutLatencyResult(id, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ping, err := s.helper.Ping(ctx)
+	cancel()
+	if err != nil || !ping.OK {
+		return errors.New("后台守护服务未运行，请前往「应用设置」安装或启动后台服务后重试")
+	}
+	if ping.Version != daemon.HelperVersion {
+		cur := ping.Version
+		if cur == "" {
+			cur = "未知"
+		}
+		return fmt.Errorf("后台守护服务版本过旧（当前 %s，需要 %s），请前往「应用设置」重新安装 / 更新后台服务", cur, daemon.HelperVersion)
+	}
+	return nil
+}
+
+func (s *ProxyService) testOneLatency(id string, method string, testURL string) model.LatencyResult {
+	timeout := s.latencyTestTimeoutForProxy(id)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
+	defer cancel()
+	results, err := s.helper.TestProxyLatencyWithOptions(ctx, []string{id}, 1, method, testURL, timeout)
+	if err != nil || len(results) != 1 {
+		return timeoutLatencyResult(id, err)
+	}
+	if results[0].Latency > 0 {
+		s.registry.SetLatency(id, results[0].Latency)
 	}
 	return results[0]
 }
 
 // runLatencyBatch tests each node independently so completed nodes can be
 // pushed to the UI immediately instead of waiting for the whole batch.
-func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) []model.LatencyResult {
+func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) ([]model.LatencyResult, error) {
 	testURL := strings.TrimSpace(s.store.Get().Settings.LatencyTestURL)
 	return s.runLatencyBatchWithOptions(ids, concurrency, "http", testURL)
 }
 
-func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int, method string, testURL string) []model.LatencyResult {
+func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int, method string, testURL string) ([]model.LatencyResult, error) {
 	if len(ids) == 0 {
-		return []model.LatencyResult{}
+		return []model.LatencyResult{}, nil
+	}
+	if err := s.requireHelper(); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(testURL) == "" {
 		testURL = strings.TrimSpace(s.store.Get().Settings.LatencyTestURL)
@@ -82,8 +100,7 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 	if method != "tcp" {
 		method = "http"
 	}
-	useHelper := s.helper != nil && s.helper.IsRunning()
-	if useHelper && s.onChange != nil {
+	if s.onChange != nil {
 		// Sync the latest nodes/groups once before starting the worker pool.
 		s.onChange()
 	}
@@ -107,7 +124,7 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 			defer wg.Done()
 			for idx := range jobs {
 				id := ids[idx]
-				res := s.testOneLatency(id, useHelper, method, testURL)
+				res := s.testOneLatency(id, method, testURL)
 				res.LastTestedAt = time.Now().Unix()
 				results[idx] = res
 				s.persistLatencies([]model.LatencyResult{res})
@@ -116,12 +133,12 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 		}()
 	}
 	wg.Wait()
-	return results
+	return results, nil
 }
 
-// StartGroupProber runs background health checks for lowest-latency proxy groups.
-func (s *ProxyService) StartGroupProber() {
-	s.StopGroupProber()
+// StartGraphProber runs background health checks for ProxyGraphs with configured probe intervals.
+func (s *ProxyService) StartGraphProber() {
+	s.StopGraphProber()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.probeMu.Lock()
 	s.probeCancel = cancel
@@ -138,12 +155,78 @@ func (s *ProxyService) StartGroupProber() {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				groups := s.store.Get().ProxyGroups
-				for _, g := range groups {
-					if g.Mode != "load-balance" || g.Strategy != "lowest-latency" || g.ProbeIntervalSec <= 0 || len(g.Members) == 0 {
+				cfg := s.store.Get()
+				proxySet := make(map[string]struct{}, len(cfg.Proxies))
+				for _, p := range cfg.Proxies {
+					proxySet[p.ID] = struct{}{}
+				}
+				defaultTimeoutSec := cfg.Settings.LatencyTestTimeoutSec
+				if defaultTimeoutSec <= 0 {
+					defaultTimeoutSec = model.DefaultLatencyTestTimeoutSec
+				}
+				probedGraphs := make(map[string]struct{})
+
+				for _, g := range cfg.ProxyGraphs {
+					intervalSec := 0
+					method := "http"
+					probeURL := ""
+					timeoutSec := 0
+
+					if g.Probe != nil {
+						intervalSec = g.Probe.IntervalSec
+						if g.Probe.Method == "tcp" {
+							method = "tcp"
+						}
+						probeURL = strings.TrimSpace(g.Probe.URL)
+						timeoutSec = g.Probe.TimeoutSec
+					} else if g.Kind == model.GraphKindLoadBalance && g.LoadBalance != nil {
+						intervalSec = g.LoadBalance.ProbeIntervalSec
+						if g.LoadBalance.ProbeMethod == "tcp" {
+							method = "tcp"
+						}
+						probeURL = strings.TrimSpace(g.LoadBalance.ProbeURL)
+					}
+
+					if intervalSec <= 0 {
 						continue
 					}
-					interval := time.Duration(g.ProbeIntervalSec) * time.Second
+
+					timeout := time.Duration(defaultTimeoutSec)*time.Second + 3*time.Second
+					if timeoutSec > 0 {
+						timeout = time.Duration(timeoutSec) * time.Second
+					}
+
+					if g.Kind == model.GraphKindChain {
+						if _, ready, _ := model.ExtractWiredChain(g); !ready {
+							continue
+						}
+						interval := time.Duration(intervalSec) * time.Second
+						s.probeMu.Lock()
+						last := s.lastProbed[g.ID]
+						due := last.IsZero() || now.Sub(last) >= interval
+						if due {
+							s.lastProbed[g.ID] = now
+						}
+						s.probeMu.Unlock()
+						if !due {
+							continue
+						}
+						if _, dup := probedGraphs[g.ID]; !dup {
+							probedGraphs[g.ID] = struct{}{}
+							_, _ = s.testGraphWithOptions(g.ID, method, probeURL, timeout)
+						}
+						continue
+					}
+
+					// Load-balance graph
+					if g.LoadBalance == nil {
+						continue
+					}
+					branches, ready, _ := model.ExtractWiredLBBranches(g)
+					if !ready || len(branches) == 0 {
+						continue
+					}
+					interval := time.Duration(intervalSec) * time.Second
 					s.probeMu.Lock()
 					last := s.lastProbed[g.ID]
 					due := last.IsZero() || now.Sub(last) >= interval
@@ -154,19 +237,45 @@ func (s *ProxyService) StartGroupProber() {
 					if !due {
 						continue
 					}
-					method := g.ProbeMethod
-					if method != "tcp" {
-						method = "http"
+
+					var proxyIDs []string
+					seenProxy := make(map[string]struct{})
+					var subGraphIDs []string
+					for _, b := range branches {
+						if b.Disabled || b.TargetID == "" || b.TargetID == "DIRECT" || b.TargetID == "REJECT" {
+							continue
+						}
+						if b.Kind == model.CanvasNodeKindGraph {
+							if _, dup := probedGraphs[b.TargetID]; !dup {
+								probedGraphs[b.TargetID] = struct{}{}
+								subGraphIDs = append(subGraphIDs, b.TargetID)
+							}
+							continue
+						}
+						if _, ok := proxySet[b.TargetID]; !ok {
+							continue
+						}
+						if _, dup := seenProxy[b.TargetID]; dup {
+							continue
+						}
+						seenProxy[b.TargetID] = struct{}{}
+						proxyIDs = append(proxyIDs, b.TargetID)
 					}
-					s.runLatencyBatchWithOptions(g.Members, 8, method, g.ProbeURL)
+
+					if len(proxyIDs) > 0 {
+						_, _ = s.runLatencyBatchWithOptions(proxyIDs, 8, method, probeURL)
+					}
+					for _, sgID := range subGraphIDs {
+						_, _ = s.testGraphWithOptions(sgID, method, probeURL, timeout)
+					}
 				}
 			}
 		}
 	}()
 }
 
-// StopGroupProber stops the background proxy group health-check loop.
-func (s *ProxyService) StopGroupProber() {
+// StopGraphProber stops the background proxy graph health-check loop.
+func (s *ProxyService) StopGraphProber() {
 	s.probeMu.Lock()
 	defer s.probeMu.Unlock()
 	if s.probeCancel != nil {
@@ -176,14 +285,17 @@ func (s *ProxyService) StopGroupProber() {
 }
 
 func (s *ProxyService) TestLatency(id string) (model.LatencyResult, error) {
-	results := s.runLatencyBatch([]string{id}, 1)
+	results, err := s.runLatencyBatch([]string{id}, 1)
+	if err != nil {
+		return model.LatencyResult{ID: id, Latency: -1, Status: "timeout", Error: err.Error()}, err
+	}
 	if len(results) == 0 {
 		return model.LatencyResult{ID: id, Latency: -1, Status: "timeout"}, errors.New("测速无结果")
 	}
 	return results[0], nil
 }
 
-func (s *ProxyService) TestGroupLatency(source string) []model.LatencyResult {
+func (s *ProxyService) TestGroupLatency(source string) ([]model.LatencyResult, error) {
 	var ids []string
 	for _, p := range s.store.Get().Proxies {
 		if p.Source == source {
@@ -193,7 +305,7 @@ func (s *ProxyService) TestGroupLatency(source string) []model.LatencyResult {
 	return s.runLatencyBatch(ids, 16)
 }
 
-func (s *ProxyService) TestAllLatency() []model.LatencyResult {
+func (s *ProxyService) TestAllLatency() ([]model.LatencyResult, error) {
 	proxies := s.store.Get().Proxies
 	ids := make([]string, len(proxies))
 	for i, p := range proxies {

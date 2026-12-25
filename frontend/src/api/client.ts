@@ -18,7 +18,12 @@ import type {
   DNSLogQuery,
   GeoDBProgress,
   GeoDBStatus,
-  ProxyGroup,
+  GraphReferences,
+  GraphRuntimeState,
+  GraphTestOptions,
+  GraphTestProgress,
+  GraphTestResult,
+  ProxyGraph,
   ProxyNode,
   RoutingRule,
   RuleMatchResult,
@@ -59,9 +64,10 @@ const normRule = (r: RoutingRule): RoutingRule => ({
   dests: Array.isArray(r.dests) && r.dests.length > 0 ? r.dests : ['*'],
 });
 
-const normGroup = (g: ProxyGroup): ProxyGroup => ({
+const normGraph = (g: ProxyGraph): ProxyGraph => ({
   ...g,
-  members: Array.isArray(g.members) ? g.members : [],
+  nodes: Array.isArray(g.nodes) ? g.nodes : [],
+  edges: Array.isArray(g.edges) ? g.edges : [],
 });
 
 const normDnsCfg = (c: DNSConfig): DNSConfig => ({
@@ -96,9 +102,28 @@ export const api = {
     syncSub: (id: string): Promise<Subscription> => ProxySvc.SyncSubscription(id) as unknown as Promise<Subscription>,
     updateSub: (sub: Subscription): Promise<Subscription> => ProxySvc.UpdateSubscription(sub as never) as unknown as Promise<Subscription>,
     removeSub: (id: string) => ProxySvc.DeleteSubscription(id),
-    listGroups: async (): Promise<ProxyGroup[]> => (((await ProxySvc.ListGroups()) || []) as unknown as ProxyGroup[]).map(normGroup),
-    saveGroup: async (grp: ProxyGroup): Promise<ProxyGroup> => normGroup((await ProxySvc.SaveGroup(grp as never)) as unknown as ProxyGroup),
-    removeGroup: (id: string) => ProxySvc.DeleteGroup(id),
+    listGraphs: async (): Promise<ProxyGraph[]> => (((await ProxySvc.ListGraphs()) || []) as unknown as ProxyGraph[]).map(normGraph),
+    saveGraph: async (graph: ProxyGraph): Promise<ProxyGraph> => normGraph((await ProxySvc.SaveGraph(graph as never)) as unknown as ProxyGraph),
+    removeGraph: (id: string) => ProxySvc.DeleteGraph(id),
+    getGraphReferences: async (id: string): Promise<GraphReferences> => {
+      const refs = (await ProxySvc.GetGraphReferences(id)) as unknown as GraphReferences;
+      return {
+        graphIds: Array.isArray(refs?.graphIds) ? refs.graphIds : [],
+        graphNames: Array.isArray(refs?.graphNames) ? refs.graphNames : [],
+        ruleIds: Array.isArray(refs?.ruleIds) ? refs.ruleIds : [],
+        ruleNames: Array.isArray(refs?.ruleNames) ? refs.ruleNames : [],
+        subscriptionIds: Array.isArray(refs?.subscriptionIds) ? refs.subscriptionIds : [],
+        subscriptionNames: Array.isArray(refs?.subscriptionNames) ? refs.subscriptionNames : [],
+        usedByDns: Boolean(refs?.usedByDns),
+      };
+    },
+    getGraphRuntimeStates: async (): Promise<Record<string, GraphRuntimeState>> =>
+      ((await ProxySvc.GetGraphRuntimeStates()) || {}) as unknown as Record<string, GraphRuntimeState>,
+    testGraph: async (id: string): Promise<GraphTestResult> =>
+      (await ProxySvc.TestGraph(id)) as unknown as GraphTestResult,
+    testGraphWithOptions: async (id: string, opts: GraphTestOptions): Promise<GraphTestResult> =>
+      (await ProxySvc.TestGraphWithOptions(id, opts as never)) as unknown as GraphTestResult,
+    cancelGraphTest: (runId: string): Promise<void> => ProxySvc.CancelGraphTest(runId),
     selectSubGroupMember: (subId: string, groupName: string, member: string) =>
       ProxySvc.SelectSubscriptionGroupMember(subId, groupName, member),
   },
@@ -174,6 +199,24 @@ export const api = {
   subscribeProxyLatency: (cb: (res: LatencyResultItem) => void): (() => void) => {
     try {
       return Events.On('proxy:latency', (evt: { data: LatencyResultItem }) => {
+        if (evt?.data) cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
+  },
+  subscribeGraphLatency: (cb: (res: GraphTestResult) => void): (() => void) => {
+    try {
+      return Events.On('graph:latency', (evt: { data: GraphTestResult }) => {
+        if (evt?.data) cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
+  },
+  subscribeGraphTestProgress: (cb: (ev: GraphTestProgress) => void): (() => void) => {
+    try {
+      return Events.On('graph:test-progress', (evt: { data: GraphTestProgress }) => {
         if (evt?.data) cb(evt.data);
       });
     } catch {

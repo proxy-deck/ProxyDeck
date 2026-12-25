@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -20,13 +21,13 @@ func (e *Engine) installOutboundOverrides(
 	ifaceMon singtun.DefaultInterfaceMonitor,
 	getOwnTunName func() string,
 ) {
-	bindToPhysical := func() control.Func {
+	bindToPhysical := func() (control.Func, string, int) {
 		di := ifaceMon.DefaultInterface()
 		ownName := getOwnTunName()
 		if di == nil || (ownName != "" && di.Name == ownName) {
-			return nil
+			return nil, "", 0
 		}
-		return control.BindToInterface(ifaceFinder, di.Name, di.Index)
+		return control.BindToInterface(ifaceFinder, di.Name, di.Index), di.Name, di.Index
 	}
 
 	// Resolve names through the physical DNS server instead of system DNS.
@@ -37,14 +38,24 @@ func (e *Engine) installOutboundOverrides(
 		Dial: func(rctx context.Context, network, _ string) (net.Conn, error) {
 			server := e.dnsBackup.systemServer()
 			if server == "" {
+				slog.Warn("tun physical dns dial failed", "network", network, "error", "no physical DNS server available")
 				return nil, errors.New("no physical DNS server available")
 			}
 			var rd net.Dialer
 			rd.Timeout = 5 * time.Second
-			if ctl := bindToPhysical(); ctl != nil {
+			ctl, ifaceName, ifaceIdx := bindToPhysical()
+			if ctl != nil {
 				rd.Control = ctl
 			}
-			return rd.DialContext(rctx, network, server)
+			start := time.Now()
+			conn, err := rd.DialContext(rctx, network, server)
+			dur := time.Since(start).Milliseconds()
+			if err != nil {
+				slog.Warn("tun physical dns dial failed", "network", network, "dns_server", server, "iface", ifaceName, "iface_index", ifaceIdx, "duration_ms", dur, "error", err)
+				return nil, err
+			}
+			slog.Info("tun physical dns dial ok", "network", network, "dns_server", server, "iface", ifaceName, "iface_index", ifaceIdx, "duration_ms", dur)
+			return conn, nil
 		},
 	}
 
@@ -54,16 +65,20 @@ func (e *Engine) installOutboundOverrides(
 		nd.Timeout = 15 * time.Second
 		nd.KeepAlive = 30 * time.Second
 		nd.Resolver = physicalResolver
-		if ctl := bindToPhysical(); ctl != nil {
+		ctl, ifaceName, ifaceIdx := bindToPhysical()
+		if ctl != nil {
 			nd.Control = ctl
 		}
+		slog.Debug("tun outbound bind", "op", "dial", "network", network, "addr", addr, "iface", ifaceName, "iface_index", ifaceIdx)
 		return nd.DialContext(dctx, network, addr)
 	}
 	boundPacket := func(pctx context.Context, network, addr string) (net.PacketConn, error) {
 		var lc net.ListenConfig
-		if ctl := bindToPhysical(); ctl != nil {
+		ctl, ifaceName, ifaceIdx := bindToPhysical()
+		if ctl != nil {
 			lc.Control = ctl
 		}
+		slog.Debug("tun outbound bind", "op", "packet", "network", network, "addr", addr, "iface", ifaceName, "iface_index", ifaceIdx)
 		return lc.ListenPacket(pctx, network, addr)
 	}
 	boundResolveUDPAddr := func(rctx context.Context, network, address string) (*net.UDPAddr, error) {

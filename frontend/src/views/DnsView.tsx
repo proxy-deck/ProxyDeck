@@ -703,8 +703,12 @@ export const DnsView: React.FC<DnsViewProps> = ({
                 onChange={(e) => setNewExcluded(e.target.value)}
                 onPressEnter={async () => {
                   if (!newExcluded.trim()) return;
-                  await onAddExcluded(newExcluded.trim());
-                  setNewExcluded('');
+                  try {
+                    await onAddExcluded(newExcluded.trim());
+                    setNewExcluded('');
+                  } catch {
+                    // Error already toasted by caller; keep input open.
+                  }
                 }}
                 placeholder="输入排除域名模式，例如 *.corp.lan"
                 className="w-72 font-mono"
@@ -714,8 +718,12 @@ export const DnsView: React.FC<DnsViewProps> = ({
                 icon={<Plus className="w-3.5 h-3.5" />}
                 onClick={async () => {
                   if (!newExcluded.trim()) return;
-                  await onAddExcluded(newExcluded.trim());
-                  setNewExcluded('');
+                  try {
+                    await onAddExcluded(newExcluded.trim());
+                    setNewExcluded('');
+                  } catch {
+                    // Error already toasted by caller; keep input open.
+                  }
                 }}
               >
                 添加排除
@@ -751,8 +759,12 @@ export const DnsView: React.FC<DnsViewProps> = ({
         onCancel={() => setCacheEdit(null)}
         onOk={async () => {
           if (!cacheEdit) return;
-          await onEditCache(cacheEdit.domain, cacheEdit.ip, cacheEdit.ttl);
-          setCacheEdit(null);
+          try {
+            await onEditCache(cacheEdit.domain, cacheEdit.ip, cacheEdit.ttl);
+            setCacheEdit(null);
+          } catch {
+            // Error already toasted by caller; keep modal open.
+          }
         }}
       >
         {cacheEdit && (
@@ -792,17 +804,21 @@ export const DnsView: React.FC<DnsViewProps> = ({
         onCancel={() => setStaticOpen(false)}
         onOk={async () => {
           if (!staticDomain.trim() || !staticIp.trim()) return;
-          await onAddStatic({
-            id: '',
-            domain: staticDomain.trim(),
-            ip: staticIp.trim(),
-            enabled: true,
-            remark: staticRemark.trim(),
-          });
-          setStaticDomain('');
-          setStaticIp('');
-          setStaticRemark('');
-          setStaticOpen(false);
+          try {
+            await onAddStatic({
+              id: '',
+              domain: staticDomain.trim(),
+              ip: staticIp.trim(),
+              enabled: true,
+              remark: staticRemark.trim(),
+            });
+            setStaticDomain('');
+            setStaticIp('');
+            setStaticRemark('');
+            setStaticOpen(false);
+          } catch {
+            // Error already toasted by caller; keep modal open.
+          }
         }}
       >
         <div className="space-y-3 mt-3 text-xs">

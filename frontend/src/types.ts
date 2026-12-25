@@ -71,6 +71,7 @@ export interface Subscription {
   lastUpdated: string;
   autoUpdate: boolean;
   intervalHours: number;
+  proxyId?: string;
   proxyGroups?: SubscriptionProxyGroup[];
   rules?: string[];
   ruleProviders?: Record<string, SubscriptionRuleProvider>;
@@ -82,19 +83,137 @@ export interface AddSubscriptionRequest {
   url: string;
   autoUpdate: boolean;
   intervalHours: number;
+  proxyId?: string;
 }
 
-export interface ProxyGroup {
-  id: string;
-  name: string;
-  mode: 'load-balance' | 'chain' | string;
-  strategy: 'round-robin' | 'least-conn' | 'lowest-latency' | 'random' | string;
-  members: string[];
-  remark?: string;
+export type ProxyGraphKind = 'load-balance' | 'chain';
+export type GraphCanvasNodeKind = 'proxy' | 'graph';
+
+export const GRAPH_ENTRY_NODE_ID = '__entry__';
+export const GRAPH_EXIT_NODE_ID = '__exit__';
+
+export interface GraphProbeConfig {
+  method?: 'http' | 'tcp' | string;
+  url?: string;
+  intervalSec?: number;
+  timeoutSec?: number;
+}
+
+export interface LoadBalanceConfig {
+  strategy: 'lowest-latency' | 'round-robin' | 'least-conn' | 'random' | string;
   probeIntervalSec?: number;
   probeMethod?: 'http' | 'tcp' | string;
   probeUrl?: string;
   toleranceMs?: number;
+}
+
+export interface GraphCanvasNode {
+  id: string;
+  kind: GraphCanvasNodeKind | string;
+  targetId: string;
+  label?: string;
+  disabled?: boolean;
+  weight?: number;
+  x?: number;
+  y?: number;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface ProxyGraph {
+  id: string;
+  name: string;
+  kind: ProxyGraphKind | string;
+  remark?: string;
+  source?: string;
+  subscriptionId?: string;
+  probe?: GraphProbeConfig;
+  loadBalance?: LoadBalanceConfig;
+  nodes: GraphCanvasNode[];
+  edges: GraphEdge[];
+}
+
+export interface GraphReferences {
+  graphIds: string[];
+  graphNames: string[];
+  ruleIds: string[];
+  ruleNames: string[];
+  subscriptionIds: string[];
+  subscriptionNames: string[];
+  usedByDns: boolean;
+}
+
+export interface GraphRuntimeState {
+  id: string;
+  ready: boolean;
+  error?: string;
+  latency: number;
+  activeNodeId?: string;
+  activeTargetId?: string;
+  lastTestedAt?: number;
+}
+
+export interface GraphTestOptions {
+  runId?: string;
+  method?: 'http' | 'tcp' | string;
+  testUrl?: string;
+  timeoutSec?: number;
+  stopAtNodeId?: string;
+  selectedNodeIds?: string[];
+  branchOverrides?: Record<string, string>;
+  stepByStep?: boolean;
+}
+
+export interface GraphNodeTestStatus {
+  graphId: string;
+  nodeId: string;
+  nodeKey: string;
+  label?: string;
+  status: 'pending' | 'testing' | 'passed' | 'failed' | 'skipped' | string;
+  latency?: number;
+  error?: string;
+}
+
+export interface GraphEdgeTestStatus {
+  graphId: string;
+  source: string;
+  target: string;
+  edgeKey: string;
+  status: 'pending' | 'testing' | 'passed' | 'failed' | 'skipped' | string;
+  latency?: number;
+  error?: string;
+}
+
+export interface GraphTestProgress {
+  runId: string;
+  graphId: string;
+  phase: 'start' | 'step' | 'done' | string;
+  activeNodeId?: string;
+  activeEdge?: string;
+  stepIndex: number;
+  totalSteps: number;
+  nodes: GraphNodeTestStatus[];
+  edges?: GraphEdgeTestStatus[];
+  result?: GraphTestResult;
+}
+
+export interface GraphTestResult {
+  id: string;
+  runId?: string;
+  latency: number;
+  status: string;
+  error?: string;
+  tracePath?: string;
+  traceNodes?: string[];
+  failedNodeId?: string;
+  failedNodeKey?: string;
+  nodeResults?: GraphNodeTestStatus[];
+  edgeResults?: GraphEdgeTestStatus[];
+  lastTestedAt?: number;
 }
 
 export interface RoutingRule {

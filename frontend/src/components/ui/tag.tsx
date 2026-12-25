@@ -28,40 +28,47 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
   onClose?: (e: React.MouseEvent<HTMLElement>) => void;
 }
 
-export const Tag: React.FC<TagProps> = ({
-  color = 'default',
-  closable = false,
-  bordered = true,
-  onClose,
-  className,
-  children,
-  ...props
-}) => {
-  const colorCls = TAG_COLOR_CLASSES[color] || TAG_COLOR_CLASSES.default;
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] leading-[16px] font-semibold whitespace-nowrap align-middle shrink-0',
-        colorCls,
-        !bordered && 'border-transparent',
-        className
-      )}
-      {...props}
-    >
-      {children}
-      {closable && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onClose?.(e);
-          }}
-          className="inline-flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0 text-current"
-          aria-label="关闭"
-        >
-          <X className="w-2.5 h-2.5" />
-        </button>
-      )}
-    </span>
-  );
-};
+export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(
+  (
+    {
+      color = 'default',
+      closable = false,
+      bordered = true,
+      onClose,
+      className,
+      children,
+      ...props
+    },
+    ref
+  ) => {
+    const colorCls = TAG_COLOR_CLASSES[color] || TAG_COLOR_CLASSES.default;
+    return (
+      <span
+        ref={ref}
+        className={cn(
+          'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] leading-[16px] font-semibold whitespace-nowrap align-middle shrink-0',
+          colorCls,
+          !bordered && 'border-transparent',
+          className
+        )}
+        {...props}
+      >
+        {children}
+        {closable && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose?.(e);
+            }}
+            className="inline-flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0 text-current"
+            aria-label="关闭"
+          >
+            <X className="w-2.5 h-2.5" />
+          </button>
+        )}
+      </span>
+    );
+  }
+);
+Tag.displayName = 'Tag';

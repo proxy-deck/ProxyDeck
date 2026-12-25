@@ -59,8 +59,17 @@ func (d *DB) LoadConfig() (model.Config, bool, error) {
 	if cfg.Proxies, err = d.loadProxiesLocked(); err != nil {
 		return model.Config{}, false, err
 	}
-	if cfg.ProxyGroups, err = d.loadProxyGroupsLocked(); err != nil {
+	if cfg.ProxyGraphs, err = d.loadProxyGraphsLocked(); err != nil {
 		return model.Config{}, false, err
+	}
+	if len(cfg.ProxyGraphs) == 0 {
+		legacyGroups, lgErr := d.loadProxyGroupsLocked()
+		if lgErr != nil {
+			return model.Config{}, false, lgErr
+		}
+		if len(legacyGroups) > 0 {
+			cfg.ProxyGraphs = model.MigrateLegacyProxyGroups(legacyGroups)
+		}
 	}
 	if cfg.Rules, err = d.loadRoutingRulesLocked(); err != nil {
 		return model.Config{}, false, err
@@ -106,6 +115,7 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 	deleteOrder := []string{
 		`DELETE FROM routing_rule_matchers`,
 		`DELETE FROM routing_rules`,
+		`DELETE FROM proxy_graphs`,
 		`DELETE FROM proxy_group_members`,
 		`DELETE FROM proxy_groups`,
 		`DELETE FROM proxies`,
@@ -140,10 +150,10 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 			policyJSON = string(data)
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO subscriptions (id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, policy_json, sort_order)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO subscriptions (id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, proxy_id, policy_json, sort_order)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			sub.ID, sub.Name, sub.URL, sub.NodeCount, sub.UsedGB, sub.TotalGB,
-			sub.ExpireDate, sub.LastUpdated, boolToInt(sub.AutoUpdate), sub.IntervalHours, policyJSON, i,
+			sub.ExpireDate, sub.LastUpdated, boolToInt(sub.AutoUpdate), sub.IntervalHours, sub.ProxyID, policyJSON, i,
 		); err != nil {
 			return fmt.Errorf("insert subscription %s: %w", sub.ID, err)
 		}
@@ -177,21 +187,24 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 		}
 	}
 
-	for i, g := range cfg.ProxyGroups {
-		if _, err := tx.Exec(
-			`INSERT INTO proxy_groups (id, name, mode, strategy, remark, probe_interval_sec, probe_method, probe_url, tolerance_ms, sort_order)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			g.ID, g.Name, g.Mode, g.Strategy, g.Remark, g.ProbeIntervalSec, g.ProbeMethod, g.ProbeURL, g.ToleranceMs, i,
-		); err != nil {
-			return fmt.Errorf("insert proxy group %s: %w", g.ID, err)
+	for i, g := range cfg.ProxyGraphs {
+		ng := model.NormalizeProxyGraph(g)
+		blob := proxyGraphRootBlob{
+			Probe:       ng.Probe,
+			LoadBalance: ng.LoadBalance,
+			Nodes:       ng.Nodes,
+			Edges:       ng.Edges,
 		}
-		for j, memberID := range g.Members {
-			if _, err := tx.Exec(
-				`INSERT INTO proxy_group_members (group_id, member_id, sort_order) VALUES (?, ?, ?)`,
-				g.ID, memberID, j,
-			); err != nil {
-				return fmt.Errorf("insert proxy group member %s[%d]: %w", g.ID, j, err)
-			}
+		data, err := json.Marshal(blob)
+		if err != nil {
+			return fmt.Errorf("marshal proxy graph %s: %w", ng.ID, err)
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO proxy_graphs (id, name, kind, remark, source, subscription_id, root_json, sort_order)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			ng.ID, ng.Name, ng.Kind, ng.Remark, ng.Source, ng.SubscriptionID, string(data), i,
+		); err != nil {
+			return fmt.Errorf("insert proxy graph %s: %w", ng.ID, err)
 		}
 	}
 
@@ -316,6 +329,7 @@ func (d *DB) hasConfigDataLocked() (bool, error) {
 		"settings",
 		"subscriptions",
 		"proxies",
+		"proxy_graphs",
 		"proxy_groups",
 		"routing_rules",
 		"doh_servers",
@@ -343,7 +357,7 @@ type subscriptionPolicyBlob struct {
 
 func (d *DB) loadSubscriptionsLocked() ([]model.Subscription, error) {
 	rows, err := d.sqlDB.Query(
-		`SELECT id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, policy_json
+		`SELECT id, name, url, node_count, used_gb, total_gb, expire_date, last_updated, auto_update, interval_hours, proxy_id, policy_json
 		 FROM subscriptions ORDER BY sort_order ASC, id ASC`,
 	)
 	if err != nil {
@@ -356,7 +370,7 @@ func (d *DB) loadSubscriptionsLocked() ([]model.Subscription, error) {
 		var s model.Subscription
 		var autoUpdate int
 		var policyJSON string
-		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.NodeCount, &s.UsedGB, &s.TotalGB, &s.ExpireDate, &s.LastUpdated, &autoUpdate, &s.IntervalHours, &policyJSON); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.NodeCount, &s.UsedGB, &s.TotalGB, &s.ExpireDate, &s.LastUpdated, &autoUpdate, &s.IntervalHours, &s.ProxyID, &policyJSON); err != nil {
 			return nil, fmt.Errorf("scan subscription: %w", err)
 		}
 		s.AutoUpdate = autoUpdate != 0
@@ -406,6 +420,45 @@ func (d *DB) loadProxiesLocked() ([]model.ProxyNode, error) {
 			p.Extra = &extra
 		}
 		items = append(items, p)
+	}
+	return items, rows.Err()
+}
+
+type proxyGraphRootBlob struct {
+	Probe       *model.GraphProbeConfig  `json:"probe,omitempty"`
+	LoadBalance *model.LoadBalanceConfig `json:"loadBalance,omitempty"`
+	Nodes       []model.GraphCanvasNode  `json:"nodes"`
+	Edges       []model.GraphEdge        `json:"edges"`
+}
+
+func (d *DB) loadProxyGraphsLocked() ([]model.ProxyGraph, error) {
+	rows, err := d.sqlDB.Query(
+		`SELECT id, name, kind, remark, source, subscription_id, root_json
+		 FROM proxy_graphs ORDER BY sort_order ASC, id ASC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load proxy graphs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	items := make([]model.ProxyGraph, 0)
+	for rows.Next() {
+		var g model.ProxyGraph
+		var rootJSON string
+		if err := rows.Scan(&g.ID, &g.Name, &g.Kind, &g.Remark, &g.Source, &g.SubscriptionID, &rootJSON); err != nil {
+			return nil, fmt.Errorf("scan proxy graph: %w", err)
+		}
+		if rootJSON != "" {
+			var blob proxyGraphRootBlob
+			if err := json.Unmarshal([]byte(rootJSON), &blob); err != nil {
+				return nil, fmt.Errorf("unmarshal proxy graph %s: %w", g.ID, err)
+			}
+			g.Probe = blob.Probe
+			g.LoadBalance = blob.LoadBalance
+			g.Nodes = blob.Nodes
+			g.Edges = blob.Edges
+		}
+		items = append(items, model.NormalizeProxyGraph(g))
 	}
 	return items, rows.Err()
 }

@@ -3,9 +3,13 @@ package service
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -333,5 +337,315 @@ func TestLatencyTestTimeoutForProxy(t *testing.T) {
 	}
 	if got := svc.latencyTestTimeoutForProxy("with-node-timeout"); got != 30*time.Second {
 		t.Fatalf("latencyTestTimeoutForProxy node override = %v, want 30s", got)
+	}
+}
+
+func TestProxyGraphSaveCycleDeleteProtectionAndPreserveSlots(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+
+	p1, err := svc.SaveProxy(model.ProxyNode{Name: "N1", Protocol: "SOCKS5", Host: "1.1.1.1", Port: 1080})
+	if err != nil {
+		t.Fatalf("save proxy: %v", err)
+	}
+
+	lb1, err := svc.SaveGraph(model.ProxyGraph{
+		Name: "lb1",
+		Kind: model.GraphKindLoadBalance,
+		Nodes: []model.GraphCanvasNode{
+			{ID: "n1", Kind: model.CanvasNodeKindProxy, TargetID: p1.ID, Weight: 2},
+		},
+		Edges: []model.GraphEdge{
+			{ID: "e1", Source: model.GraphEntryNodeID, Target: "n1"},
+			{ID: "e2", Source: "n1", Target: model.GraphExitNodeID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save lb1: %v", err)
+	}
+
+	chain0, err := svc.SaveGraph(model.ProxyGraph{
+		Name: "chain0",
+		Kind: model.GraphKindChain,
+		Nodes: []model.GraphCanvasNode{
+			{ID: "c1", Kind: model.CanvasNodeKindGraph, TargetID: lb1.ID},
+		},
+		Edges: []model.GraphEdge{
+			{ID: "e1", Source: model.GraphEntryNodeID, Target: "c1"},
+			{ID: "e2", Source: "c1", Target: model.GraphExitNodeID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save chain0: %v", err)
+	}
+
+	// Attempting to make lb1 reference chain0 must fail cycle check.
+	cyclic := lb1
+	cyclic.Nodes = append(cyclic.Nodes, model.GraphCanvasNode{
+		ID: "bad", Kind: model.CanvasNodeKindGraph, TargetID: chain0.ID,
+	})
+	if _, err := svc.SaveGraph(cyclic); err == nil {
+		t.Fatalf("expected cycle error when saving lb1 -> chain0")
+	}
+
+	// Deleting lb1 while referenced by chain0 must be blocked.
+	if err := svc.DeleteGraph(lb1.ID); err == nil {
+		t.Fatalf("expected deleting referenced lb1 to fail")
+	}
+
+	// Deleting a proxy referenced inside lb1 must preserve its canvas slot.
+	if err := svc.DeleteProxy(p1.ID); err != nil {
+		t.Fatalf("delete proxy: %v", err)
+	}
+	graphs := svc.ListGraphs()
+	var reloadedLB *model.ProxyGraph
+	for i := range graphs {
+		if graphs[i].ID == lb1.ID {
+			reloadedLB = &graphs[i]
+		}
+	}
+	if reloadedLB == nil || len(reloadedLB.Nodes) != 1 || reloadedLB.Nodes[0].TargetID != p1.ID {
+		t.Fatalf("expected deleted proxy slot preserved in lb1, got %+v", reloadedLB)
+	}
+
+	// Reference chain0 from a rule; deleting chain0 must be blocked.
+	_ = store.Update(func(cfg *model.Config) error {
+		cfg.Rules = append([]model.RoutingRule{
+			{ID: "r-test", Name: "TestRule", Processes: []string{"curl"}, Dests: []string{"*"}, Target: chain0.ID, Enabled: true},
+		}, cfg.Rules...)
+		return nil
+	})
+	if err := svc.DeleteGraph(chain0.ID); err == nil {
+		t.Fatalf("expected deleting rule-referenced chain0 to fail")
+	}
+
+	// Remove rule ref and reference chain0 from DNS DoH proxy; deleting must still be blocked.
+	_ = store.Update(func(cfg *model.Config) error {
+		cfg.Rules = cfg.Rules[1:]
+		cfg.DNS.DohProxyID = chain0.ID
+		return nil
+	})
+	if err := svc.DeleteGraph(chain0.ID); err == nil {
+		t.Fatalf("expected deleting DNS-referenced chain0 to fail")
+	}
+
+	// Clear DNS ref -> chain0 can now be deleted, then lb1 can be deleted.
+	_ = store.Update(func(cfg *model.Config) error {
+		cfg.DNS.DohProxyID = "DIRECT"
+		return nil
+	})
+	if err := svc.DeleteGraph(chain0.ID); err != nil {
+		t.Fatalf("expected deleting unreferenced chain0 to succeed, got %v", err)
+	}
+	if err := svc.DeleteGraph(lb1.ID); err != nil {
+		t.Fatalf("expected deleting unreferenced lb1 to succeed, got %v", err)
+	}
+}
+
+func TestSubscriptionGraphsReadOnlyAndLifecycle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`proxies:
+  - { name: HK-A, type: trojan, server: 1.1.1.1, port: 443, password: pw }
+  - { name: JP-A, type: trojan, server: 2.2.2.2, port: 443, password: pw }
+proxy-groups:
+  - { name: 节点选择, type: select, proxies: [自动选择, HK-A] }
+  - { name: 故障转移, type: fallback, proxies: [HK-A, JP-A] }
+  - { name: 自动选择, type: url-test, proxies: [HK-A, JP-A], url: "http://cp.cloudflare.com/generate_204", interval: 300, tolerance: 30 }
+`))
+	}))
+	defer srv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+
+	sub, err := svc.AddSubscription(model.AddSubscriptionRequest{Name: "Airport", URL: srv.URL})
+	if err != nil {
+		t.Fatalf("add sub: %v", err)
+	}
+
+	graphs := svc.ListGraphs()
+	if len(graphs) != 1 {
+		t.Fatalf("expected only 1 converted graph (select & fallback filtered out), got %d: %+v", len(graphs), graphs)
+	}
+	subGraph := graphs[0]
+	if subGraph.SubscriptionID != sub.ID || subGraph.Name != "Airport · 自动选择" || len(subGraph.Nodes) != 2 {
+		t.Fatalf("unexpected subscription graph: %+v", subGraph)
+	}
+
+	// Editing or deleting a subscription-managed graph directly must be rejected.
+	if _, err := svc.SaveGraph(subGraph); err == nil {
+		t.Fatalf("expected SaveGraph to reject read-only subscription graph")
+	}
+	if err := svc.DeleteGraph(subGraph.ID); err == nil {
+		t.Fatalf("expected DeleteGraph to reject subscription-managed graph")
+	}
+
+	// Renaming the subscription updates the graph name & source cleanly.
+	if _, err := svc.UpdateSubscription(model.Subscription{
+		ID: sub.ID, Name: "Airport2", URL: srv.URL, AutoUpdate: false, IntervalHours: 12,
+	}); err != nil {
+		t.Fatalf("rename sub: %v", err)
+	}
+	graphs = svc.ListGraphs()
+	if len(graphs) != 1 || graphs[0].Name != "Airport2 · 自动选择" || graphs[0].Source != "Airport2" {
+		t.Fatalf("expected renamed subscription graph, got %+v", graphs)
+	}
+
+	// Deleting the subscription removes its generated graphs.
+	if err := svc.DeleteSubscription(sub.ID); err != nil {
+		t.Fatalf("delete sub: %v", err)
+	}
+	if got := svc.ListGraphs(); len(got) != 0 {
+		t.Fatalf("expected subscription graphs removed on sub delete, got %+v", got)
+	}
+}
+
+func TestSubscriptionFetchAndUpdateThroughProxy(t *testing.T) {
+	var proxyHits atomic.Int64
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		if r.Method != http.MethodConnect {
+			http.Error(w, "only CONNECT supported", http.StatusMethodNotAllowed)
+			return
+		}
+		targetConn, err := net.DialTimeout("tcp", r.Host, 5*time.Second)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			_ = targetConn.Close()
+			http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+			return
+		}
+		clientConn, _, err := hj.Hijack()
+		if err != nil {
+			_ = targetConn.Close()
+			return
+		}
+		_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+		go func() {
+			defer func() { _ = targetConn.Close(); _ = clientConn.Close() }()
+			_, _ = io.Copy(targetConn, clientConn)
+		}()
+		go func() {
+			defer func() { _ = targetConn.Close(); _ = clientConn.Close() }()
+			_, _ = io.Copy(clientConn, targetConn)
+		}()
+	}))
+	defer proxySrv.Close()
+
+	subSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("proxies:\n  - { name: ProxiedNode, type: trojan, server: 1.1.1.1, port: 443, password: pw }\n"))
+	}))
+	defer subSrv.Close()
+
+	host, portStr, err := net.SplitHostPort(proxySrv.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("split proxy addr: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse proxy port: %v", err)
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+
+	pNode, err := svc.SaveProxy(model.ProxyNode{
+		Name:     "Local HTTP Proxy",
+		Protocol: "HTTP",
+		Host:     host,
+		Port:     port,
+	})
+	if err != nil {
+		t.Fatalf("save proxy: %v", err)
+	}
+
+	// 1. AddSubscription routes through configured ProxyID and persists it.
+	sub, err := svc.AddSubscription(model.AddSubscriptionRequest{
+		Name:    "ViaProxy",
+		URL:     subSrv.URL,
+		ProxyID: pNode.ID,
+	})
+	if err != nil {
+		t.Fatalf("add subscription via proxy: %v", err)
+	}
+	if sub.ProxyID != pNode.ID {
+		t.Fatalf("expected saved ProxyID=%q, got %q", pNode.ID, sub.ProxyID)
+	}
+	hitsAfterAdd := proxyHits.Load()
+	if hitsAfterAdd == 0 {
+		t.Fatalf("expected AddSubscription to route through proxy")
+	}
+
+	// 2. SyncSubscription routes through saved ProxyID.
+	if _, err := svc.SyncSubscription(sub.ID); err != nil {
+		t.Fatalf("sync subscription via proxy: %v", err)
+	}
+	hitsAfterSync := proxyHits.Load()
+	if hitsAfterSync <= hitsAfterAdd {
+		t.Fatalf("expected SyncSubscription to route through proxy (before=%d after=%d)", hitsAfterAdd, hitsAfterSync)
+	}
+
+	// 3. Reject setting ProxyID to REJECT.
+	bad := sub
+	bad.ProxyID = "REJECT"
+	if _, err := svc.UpdateSubscription(bad); err == nil {
+		t.Fatalf("expected REJECT ProxyID to be rejected")
+	}
+
+	// 4. Switching ProxyID to DIRECT normalizes to "" and syncs directly.
+	direct := sub
+	direct.ProxyID = "DIRECT"
+	updated, err := svc.UpdateSubscription(direct)
+	if err != nil {
+		t.Fatalf("update subscription to DIRECT: %v", err)
+	}
+	if updated.ProxyID != "" {
+		t.Fatalf("expected DIRECT normalized to empty ProxyID, got %q", updated.ProxyID)
+	}
+	if _, err := svc.SyncSubscription(sub.ID); err != nil {
+		t.Fatalf("sync subscription direct: %v", err)
+	}
+	if proxyHits.Load() != hitsAfterSync {
+		t.Fatalf("expected direct sync not to hit proxy (expected %d, got %d)", hitsAfterSync, proxyHits.Load())
+	}
+
+	// 5. Deleting a ProxyGraph referenced by a subscription's ProxyID must be blocked.
+	g, err := svc.SaveGraph(model.ProxyGraph{
+		Name: "SubUpdateGraph",
+		Kind: model.GraphKindLoadBalance,
+		Nodes: []model.GraphCanvasNode{
+			{ID: "n1", Kind: model.CanvasNodeKindProxy, TargetID: pNode.ID},
+		},
+		Edges: []model.GraphEdge{
+			{ID: "e1", Source: model.GraphEntryNodeID, Target: "n1"},
+			{ID: "e2", Source: "n1", Target: model.GraphExitNodeID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save graph: %v", err)
+	}
+	withGraph := updated
+	withGraph.ProxyID = g.ID
+	if _, err := svc.UpdateSubscription(withGraph); err != nil {
+		t.Fatalf("update subscription to graph proxy: %v", err)
+	}
+	if err := svc.DeleteGraph(g.ID); err == nil {
+		t.Fatalf("expected deleting graph referenced by subscription ProxyID to fail")
 	}
 }

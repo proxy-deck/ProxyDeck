@@ -33,6 +33,7 @@
  * @property {string} url
  * @property {boolean} autoUpdate
  * @property {number} intervalHours
+ * @property {string} [proxyId]
  */
 
 /**
@@ -193,6 +194,114 @@
  */
 
 /**
+ * GraphCanvasNode represents a single node placed on a ProxyGraph canvas.
+ * @typedef {Object} GraphCanvasNode
+ * @property {string} id
+ * @property {string} kind - "proxy" | "graph"
+ * @property {string} targetId - ProxyNode.ID / DIRECT / REJECT / sub-... OR ProxyGraph.ID
+ * @property {string} [label]
+ * @property {boolean} [disabled]
+ * @property {number} [weight] - used in load-balance canvas (default 1)
+ * @property {number} [x]
+ * @property {number} [y]
+ */
+
+/**
+ * GraphEdge connects a source port/node to a target node/port within a ProxyGraph canvas.
+ * @typedef {Object} GraphEdge
+ * @property {string} id
+ * @property {string} source - "__entry__" or GraphCanvasNode.ID
+ * @property {string} target - "__exit__" or GraphCanvasNode.ID
+ */
+
+/**
+ * GraphEdgeTestStatus reports per-edge connection state and latency during or after a ProxyGraph test.
+ * @typedef {Object} GraphEdgeTestStatus
+ * @property {string} graphId
+ * @property {string} source - canvas node ID or "__entry__"
+ * @property {string} target - canvas node ID or "__exit__"
+ * @property {string} edgeKey - "<graphId>:<source>-><target>"
+ * @property {string} status - "pending" | "testing" | "passed" | "failed" | "skipped"
+ * @property {number} [latency]
+ * @property {string} [error]
+ */
+
+/**
+ * GraphNodeTestStatus reports per-node testing state during or after a ProxyGraph test.
+ * @typedef {Object} GraphNodeTestStatus
+ * @property {string} graphId
+ * @property {string} nodeId
+ * @property {string} nodeKey
+ * @property {string} [label]
+ * @property {string} status - "pending" | "testing" | "passed" | "failed" | "skipped"
+ * @property {number} [latency]
+ * @property {string} [error]
+ */
+
+/**
+ * GraphProbeConfig defines per-graph connectivity probing settings for both Chain and LB graphs.
+ * @typedef {Object} GraphProbeConfig
+ * @property {string} [method] - "http" | "tcp"
+ * @property {string} [url] - empty = follow global settings.LatencyTestURL
+ * @property {number} [intervalSec] - 0 = manual only
+ * @property {number} [timeoutSec] - 0 = follow global settings
+ */
+
+/**
+ * GraphReferences lists every place referencing a given ProxyGraph ID.
+ * @typedef {Object} GraphReferences
+ * @property {string[] | null} graphIds
+ * @property {string[] | null} graphNames
+ * @property {string[] | null} ruleIds
+ * @property {string[] | null} ruleNames
+ * @property {string[] | null} subscriptionIds
+ * @property {string[] | null} subscriptionNames
+ * @property {boolean} usedByDns
+ */
+
+/**
+ * GraphRuntimeState reports live readiness, latency, and active branch status of a ProxyGraph.
+ * @typedef {Object} GraphRuntimeState
+ * @property {string} id
+ * @property {boolean} ready
+ * @property {string} [error]
+ * @property {number} latency - effective latency in ms; 0 untested, -1 failed
+ * @property {string} [activeNodeId] - canvas node ID currently selected for lowest-latency LB
+ * @property {string} [activeTargetId]
+ * @property {number} [lastTestedAt]
+ */
+
+/**
+ * GraphTestOptions configures an interactive or targeted ProxyGraph connectivity test.
+ * @typedef {Object} GraphTestOptions
+ * @property {string} [runId]
+ * @property {string} [method]
+ * @property {string} [testUrl]
+ * @property {number} [timeoutSec]
+ * @property {string} [stopAtNodeId]
+ * @property {string[] | null} [selectedNodeIds]
+ * @property {{ [_ in string]?: string } | null} [branchOverrides]
+ * @property {boolean} [stepByStep]
+ */
+
+/**
+ * GraphTestResult reports the outcome of testing a ProxyGraph end-to-end.
+ * @typedef {Object} GraphTestResult
+ * @property {string} id
+ * @property {string} [runId]
+ * @property {number} latency
+ * @property {string} status - online | timeout
+ * @property {string} [error]
+ * @property {string} [tracePath]
+ * @property {string[] | null} [traceNodes] - "<graphId>:<nodeId>" keys traversed on success
+ * @property {string} [failedNodeId]
+ * @property {string} [failedNodeKey]
+ * @property {GraphNodeTestStatus[] | null} [nodeResults]
+ * @property {GraphEdgeTestStatus[] | null} [edgeResults]
+ * @property {number} [lastTestedAt]
+ */
+
+/**
  * LatencyResult reports the outcome of testing a single proxy node.
  * @typedef {Object} LatencyResult
  * @property {string} id
@@ -200,6 +309,16 @@
  * @property {string} status
  * @property {string} [error]
  * @property {number} [lastTestedAt]
+ */
+
+/**
+ * LoadBalanceConfig holds strategy and probe settings for a load-balance ProxyGraph.
+ * @typedef {Object} LoadBalanceConfig
+ * @property {string} strategy - lowest-latency | round-robin | least-conn | random
+ * @property {number} [probeIntervalSec] - 0 = manual only
+ * @property {string} [probeMethod] - http | tcp
+ * @property {string} [probeUrl]
+ * @property {number} [toleranceMs]
  */
 
 /**
@@ -229,18 +348,18 @@
  */
 
 /**
- * ProxyGroup represents a load-balance or multi-hop chain proxy group.
- * @typedef {Object} ProxyGroup
+ * ProxyGraph is a reusable single-entry, single-exit proxy canvas asset.
+ * @typedef {Object} ProxyGraph
  * @property {string} id
  * @property {string} name
- * @property {string} mode - load-balance | chain
- * @property {string} strategy - round-robin | least-conn | lowest-latency | random
- * @property {string[] | null} members
+ * @property {string} kind - "load-balance" | "chain"
  * @property {string} [remark]
- * @property {number} [probeIntervalSec] - health-check interval in seconds for lowest-latency (0 = manual only)
- * @property {string} [probeMethod] - http | tcp
- * @property {string} [probeUrl] - optional override for settings.LatencyTestURL
- * @property {number} [toleranceMs] - switch threshold in ms to avoid flapping
+ * @property {string} [source] - subscription name when synced from a subscription
+ * @property {string} [subscriptionId] - non-empty for read-only subscription-managed graphs
+ * @property {GraphProbeConfig | null} [probe]
+ * @property {LoadBalanceConfig | null} [loadBalance]
+ * @property {GraphCanvasNode[] | null} nodes
+ * @property {GraphEdge[] | null} edges
  */
 
 /**
@@ -334,6 +453,7 @@
  * @property {string} lastUpdated
  * @property {boolean} autoUpdate
  * @property {number} intervalHours
+ * @property {string} [proxyId]
  * @property {SubscriptionProxyGroup[] | null} [proxyGroups]
  * @property {string[] | null} [rules]
  * @property {{ [_ in string]?: SubscriptionRuleProvider } | null} [ruleProviders]

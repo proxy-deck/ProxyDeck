@@ -3,8 +3,10 @@ package proxy
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +41,15 @@ type OutboundHooks struct {
 	dialContext    ContextDialer
 	listenPacket   PacketDialer
 	resolveUDPAddr ResolveUDPAddrFunc
+	logEnabled     atomic.Bool
+}
+
+// SetLogEnabled toggles detailed outbound dial/resolve/packet logging on this hooks instance.
+func (h *OutboundHooks) SetLogEnabled(enabled bool) {
+	if h == nil {
+		return
+	}
+	h.logEnabled.Store(enabled)
 }
 
 // NewOutboundHooks creates default system outbound hooks.
@@ -60,13 +71,47 @@ func (h *OutboundHooks) DialContext(ctx context.Context, network, addr string) (
 	h.mu.RLock()
 	d := h.dialContext
 	h.mu.RUnlock()
+
+	logOn := h.logEnabled.Load()
+	mode := "direct"
 	if d != nil {
-		return d(ctx, network, addr)
+		mode = "tun-bound"
 	}
-	var nd net.Dialer
-	nd.Timeout = 15 * time.Second
-	nd.KeepAlive = 30 * time.Second
-	return nd.DialContext(ctx, network, addr)
+	var start time.Time
+	if logOn {
+		start = time.Now()
+		slog.Info("outbound dial start", "mode", mode, "network", network, "addr", addr)
+	}
+
+	var conn net.Conn
+	var err error
+	if d != nil {
+		conn, err = d(ctx, network, addr)
+	} else {
+		var nd net.Dialer
+		nd.Timeout = 15 * time.Second
+		nd.KeepAlive = 30 * time.Second
+		conn, err = nd.DialContext(ctx, network, addr)
+	}
+
+	if logOn {
+		dur := time.Since(start).Milliseconds()
+		if err != nil {
+			slog.Warn("outbound dial failed", "mode", mode, "network", network, "addr", addr, "duration_ms", dur, "error", err)
+		} else {
+			localAddr, remoteAddr := "", ""
+			if conn != nil {
+				if conn.LocalAddr() != nil {
+					localAddr = conn.LocalAddr().String()
+				}
+				if conn.RemoteAddr() != nil {
+					remoteAddr = conn.RemoteAddr().String()
+				}
+			}
+			slog.Info("outbound dial ok", "mode", mode, "network", network, "addr", addr, "local_addr", localAddr, "remote_addr", remoteAddr, "duration_ms", dur)
+		}
+	}
+	return conn, err
 }
 
 // ResolveUDPAddr resolves a UDP address without leaking into the TUN Fake-IP resolver.
@@ -74,10 +119,38 @@ func (h *OutboundHooks) ResolveUDPAddr(ctx context.Context, network, address str
 	h.mu.RLock()
 	r := h.resolveUDPAddr
 	h.mu.RUnlock()
+
+	logOn := h.logEnabled.Load()
+	mode := "direct"
 	if r != nil {
-		return r(ctx, network, address)
+		mode = "tun-bound"
 	}
-	return net.ResolveUDPAddr(network, address)
+	var start time.Time
+	if logOn {
+		start = time.Now()
+	}
+
+	var udpAddr *net.UDPAddr
+	var err error
+	if r != nil {
+		udpAddr, err = r(ctx, network, address)
+	} else {
+		udpAddr, err = net.ResolveUDPAddr(network, address)
+	}
+
+	if logOn {
+		dur := time.Since(start).Milliseconds()
+		if err != nil {
+			slog.Warn("outbound udp resolve failed", "mode", mode, "network", network, "address", address, "duration_ms", dur, "error", err)
+		} else {
+			resolved := ""
+			if udpAddr != nil {
+				resolved = udpAddr.String()
+			}
+			slog.Info("outbound udp resolve ok", "mode", mode, "network", network, "address", address, "resolved_addr", resolved, "duration_ms", dur)
+		}
+	}
+	return udpAddr, err
 }
 
 // ListenPacket opens a UDP packet socket using the active bound hook or net.ListenConfig fallback.
@@ -85,9 +158,38 @@ func (h *OutboundHooks) ListenPacket(ctx context.Context, network, addr string) 
 	h.mu.RLock()
 	p := h.listenPacket
 	h.mu.RUnlock()
+
+	logOn := h.logEnabled.Load()
+	mode := "direct"
 	if p != nil {
-		return p(ctx, network, addr)
+		mode = "tun-bound"
 	}
-	var lc net.ListenConfig
-	return lc.ListenPacket(ctx, network, addr)
+	var start time.Time
+	if logOn {
+		start = time.Now()
+		slog.Info("outbound udp listen start", "mode", mode, "network", network, "addr", addr)
+	}
+
+	var pc net.PacketConn
+	var err error
+	if p != nil {
+		pc, err = p(ctx, network, addr)
+	} else {
+		var lc net.ListenConfig
+		pc, err = lc.ListenPacket(ctx, network, addr)
+	}
+
+	if logOn {
+		dur := time.Since(start).Milliseconds()
+		if err != nil {
+			slog.Warn("outbound udp listen failed", "mode", mode, "network", network, "addr", addr, "duration_ms", dur, "error", err)
+		} else {
+			localAddr := ""
+			if pc != nil && pc.LocalAddr() != nil {
+				localAddr = pc.LocalAddr().String()
+			}
+			slog.Info("outbound udp listen ok", "mode", mode, "network", network, "addr", addr, "local_addr", localAddr, "duration_ms", dur)
+		}
+	}
+	return pc, err
 }

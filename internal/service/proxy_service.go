@@ -18,15 +18,17 @@ import (
 
 // ProxyService manages manual proxy nodes, Clash subscriptions, proxy groups, and latency tests.
 type ProxyService struct {
-	store       *config.Store
-	registry    *proxy.Registry
-	subs        *subscription.Manager
-	helper      *daemon.Client
-	onChange    func()
-	emit        func(name string, data any)
-	probeMu     sync.Mutex
-	probeCancel context.CancelFunc
-	lastProbed  map[string]time.Time
+	store            *config.Store
+	registry         *proxy.Registry
+	subs             *subscription.Manager
+	helper           *daemon.Client
+	onChange         func()
+	emit             func(name string, data any)
+	probeMu          sync.Mutex
+	probeCancel      context.CancelFunc
+	lastProbed       map[string]time.Time
+	graphTestMu      sync.Mutex
+	graphTestCancels map[string]context.CancelFunc
 }
 
 func NewProxyService(store *config.Store, reg *proxy.Registry, subMgr *subscription.Manager) *ProxyService {
@@ -55,7 +57,7 @@ func (s *ProxyService) SetEventEmitter(emit func(name string, data any)) {
 func (s *ProxyService) RebuildRegistry() error {
 	s.reparseSavedRawNodes()
 	cfg := s.store.Get()
-	err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions)
+	err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGraphs, cfg.Subscriptions)
 	if s.onChange != nil {
 		s.onChange()
 	}
@@ -203,16 +205,8 @@ func (s *ProxyService) DeleteProxy(id string) error {
 			}
 		}
 		cfg.Proxies = next
-		// Clean up references in proxy groups.
-		for i := range cfg.ProxyGroups {
-			filtered := make([]string, 0, len(cfg.ProxyGroups[i].Members))
-			for _, m := range cfg.ProxyGroups[i].Members {
-				if m != id {
-					filtered = append(filtered, m)
-				}
-			}
-			cfg.ProxyGroups[i].Members = filtered
-		}
+		// Intentionally preserve ProxyGraph canvas slots referencing deleted proxies
+		// so chains never silently drop a hop; the UI marks missing nodes as invalid.
 		return nil
 	})
 	if err != nil {

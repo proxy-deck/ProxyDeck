@@ -366,3 +366,87 @@ body.is-resizing-columns * {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* React Flow theme integration */
+.proxydeck-flow .react-flow__controls {
+  border: 1px solid var(--border-secondary);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.proxydeck-flow .react-flow__controls-button {
+  background-color: var(--card);
+  color: var(--foreground);
+  border-bottom: 1px solid var(--border-secondary);
+}
+
+.proxydeck-flow .react-flow__controls-button:hover {
+  background-color: var(--fill-secondary);
+}
+
+.proxydeck-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.proxydeck-flow .react-flow__minimap {
+  background-color: var(--card);
+  border: 1px solid var(--border-secondary);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.proxydeck-flow .react-flow__minimap-mask {
+  fill: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme='dark'] .proxydeck-flow .react-flow__minimap-mask {
+  fill: rgba(0, 0, 0, 0.45);
+}
+
+.proxydeck-flow .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+  border-color: var(--card);
+  background-color: var(--primary);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.proxydeck-flow .react-flow__handle:hover {
+  transform: scale(1.25);
+}
+
+.proxydeck-flow .react-flow__edge-path {
+  stroke-width: 2;
+}
+
+.proxydeck-flow .react-flow__attribution {
+  display: none;
+}
+
+@keyframes graph-node-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 9px color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+}
+
+.graph-node-testing {
+  animation: graph-node-pulse 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.graph-node-failed {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 26%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-node-testing {
+    animation: none !important;
+  }
+}

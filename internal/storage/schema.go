@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 1
+const schemaVersion = 4
 
 var schemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS subscriptions (
@@ -18,6 +18,7 @@ var schemaStatements = []string{
 		last_updated   TEXT NOT NULL DEFAULT '',
 		auto_update    INTEGER NOT NULL DEFAULT 0,
 		interval_hours INTEGER NOT NULL DEFAULT 24,
+		proxy_id       TEXT NOT NULL DEFAULT '',
 		policy_json    TEXT NOT NULL DEFAULT '',
 		sort_order     INTEGER NOT NULL DEFAULT 0
 	)`,
@@ -64,6 +65,16 @@ var schemaStatements = []string{
 		PRIMARY KEY (group_id, sort_order)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_proxy_group_members_member_id ON proxy_group_members(member_id)`,
+	`CREATE TABLE IF NOT EXISTS proxy_graphs (
+		id              TEXT PRIMARY KEY,
+		name            TEXT NOT NULL,
+		kind            TEXT NOT NULL,
+		remark          TEXT NOT NULL DEFAULT '',
+		source          TEXT NOT NULL DEFAULT '',
+		subscription_id TEXT NOT NULL DEFAULT '',
+		root_json       TEXT NOT NULL,
+		sort_order      INTEGER NOT NULL DEFAULT 0
+	)`,
 	`CREATE TABLE IF NOT EXISTS routing_rules (
 		id              TEXT PRIMARY KEY,
 		name            TEXT NOT NULL DEFAULT '',
@@ -158,11 +169,14 @@ func (d *DB) migrate() error {
 		column string
 		def    string
 	}{
+		{"subscriptions", "proxy_id", "TEXT NOT NULL DEFAULT ''"},
 		{"subscriptions", "policy_json", "TEXT NOT NULL DEFAULT ''"},
 		{"routing_rules", "subscription_id", "TEXT NOT NULL DEFAULT ''"},
 		{"routing_rules", "sub_mode", "TEXT NOT NULL DEFAULT ''"},
 		{"routing_rules", "override_target", "TEXT NOT NULL DEFAULT ''"},
 		{"routing_rules", "fallback_target", "TEXT NOT NULL DEFAULT ''"},
+		{"proxy_graphs", "source", "TEXT NOT NULL DEFAULT ''"},
+		{"proxy_graphs", "subscription_id", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range alterColumns {
 		if err := d.ensureColumn(c.table, c.column, c.def); err != nil {

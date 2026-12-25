@@ -66,6 +66,8 @@ export const AppProvider: React.FC<{
         await res;
       }
       setConfirmState(null);
+    } catch (err) {
+      console.error('Modal confirm onOk failed:', err);
     } finally {
       setConfirmLoading(false);
     }

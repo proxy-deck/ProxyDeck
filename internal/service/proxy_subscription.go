@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"proxydeck/internal/daemon"
 	"proxydeck/internal/model"
 	"proxydeck/internal/subscription"
 )
@@ -71,36 +72,68 @@ func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyN
 	return merged
 }
 
-func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, subName string) (*subscription.FetchResult, error) {
-	if s.helper != nil && s.helper.IsRunning() {
-		res, err := s.helper.FetchSubscription(ctx, subURL, subID, subName, model.DefaultHTTPTimeout)
-		if err != nil {
-			return nil, err
-		}
-		nodes := res.Nodes
-		if nodes == nil {
-			nodes = []model.ProxyNode{}
-		}
-		fetchedAt := time.Unix(res.FetchedAt, 0)
-		if res.FetchedAt == 0 {
-			fetchedAt = time.Now()
-		}
-		return &subscription.FetchResult{
-			Nodes:         nodes,
-			ProxyGroups:   res.ProxyGroups,
-			Rules:         res.Rules,
-			RuleProviders: res.RuleProviders,
-			SubRules:      res.SubRules,
-			UserInfo: subscription.UserInfo{
-				UsedGB:     res.UsedGB,
-				TotalGB:    res.TotalGB,
-				ExpireDate: res.ExpireDate,
-			},
-			ProfileName: res.ProfileName,
-			Fetched:     fetchedAt,
-		}, nil
+func normalizeSubscriptionProxyID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if strings.EqualFold(id, "REJECT") {
+		return "", errors.New("订阅更新代理不能设置为 REJECT")
 	}
-	return s.subs.Fetch(ctx, subURL, subID, subName)
+	if id == "" || strings.EqualFold(id, "DIRECT") {
+		return "", nil
+	}
+	return id, nil
+}
+
+func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, subName, proxyID string) (*subscription.FetchResult, error) {
+	proxyID, err := normalizeSubscriptionProxyID(proxyID)
+	if err != nil {
+		return nil, err
+	}
+	if s.helper != nil {
+		pctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		ping, pingErr := s.helper.Ping(pctx)
+		cancel()
+		if pingErr == nil && ping.OK {
+			if proxyID != "" {
+				if ping.Version != "" && ping.Version != daemon.HelperVersion {
+					return nil, errors.New("后台守护服务版本过旧，不支持通过代理更新订阅，请前往「应用设置」重新安装 / 更新后台服务")
+				}
+				if s.onChange != nil {
+					s.onChange()
+				}
+			}
+			res, err := s.helper.FetchSubscription(ctx, subURL, subID, subName, proxyID, model.DefaultHTTPTimeout)
+			if err != nil {
+				return nil, err
+			}
+			nodes := res.Nodes
+			if nodes == nil {
+				nodes = []model.ProxyNode{}
+			}
+			fetchedAt := time.Unix(res.FetchedAt, 0)
+			if res.FetchedAt == 0 {
+				fetchedAt = time.Now()
+			}
+			return &subscription.FetchResult{
+				Nodes:         nodes,
+				ProxyGroups:   res.ProxyGroups,
+				Rules:         res.Rules,
+				RuleProviders: res.RuleProviders,
+				SubRules:      res.SubRules,
+				UserInfo: subscription.UserInfo{
+					UsedGB:     res.UsedGB,
+					TotalGB:    res.TotalGB,
+					ExpireDate: res.ExpireDate,
+				},
+				ProfileName: res.ProfileName,
+				Fetched:     fetchedAt,
+			}, nil
+		}
+	}
+	dial, err := s.registry.ResolveOutboundDialer(proxyID)
+	if err != nil {
+		return nil, err
+	}
+	return s.subs.FetchWithDialer(ctx, subURL, subID, subName, model.DefaultHTTPTimeout, dial)
 }
 
 func (s *ProxyService) ListSubscriptions() []model.Subscription {
@@ -116,8 +149,12 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 	if req.IntervalHours <= 0 {
 		req.IntervalHours = 12
 	}
+	proxyID, err := normalizeSubscriptionProxyID(req.ProxyID)
+	if err != nil {
+		return model.Subscription{}, err
+	}
 	subID := fmt.Sprintf("sub-%d", time.Now().UnixNano())
-	fetched, err := s.fetchSubscription(context.Background(), urlStr, subID, name)
+	fetched, err := s.fetchSubscription(context.Background(), urlStr, subID, name, proxyID)
 	if err != nil {
 		slog.Error("add subscription fetch failed", "sub_id", subID, "name", name, "error", err)
 		return model.Subscription{}, err
@@ -140,6 +177,7 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 		LastUpdated:   fetched.Fetched.Format("2006-01-02 15:04:05"),
 		AutoUpdate:    req.AutoUpdate,
 		IntervalHours: req.IntervalHours,
+		ProxyID:       proxyID,
 		ProxyGroups:   fetched.ProxyGroups,
 		Rules:         fetched.Rules,
 		RuleProviders: fetched.RuleProviders,
@@ -202,7 +240,7 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 		slog.Warn("sync subscription not found", "sub_id", id)
 		return model.Subscription{}, errors.New("未找到对应订阅源")
 	}
-	fetched, err := s.fetchSubscription(context.Background(), target.URL, target.ID, target.Name)
+	fetched, err := s.fetchSubscription(context.Background(), target.URL, target.ID, target.Name, target.ProxyID)
 	if err != nil {
 		slog.Error("sync subscription failed", "sub_id", id, "name", target.Name, "error", err)
 		return *target, err
@@ -282,6 +320,10 @@ func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscri
 	if interval <= 0 {
 		interval = 12
 	}
+	proxyID, err := normalizeSubscriptionProxyID(sub.ProxyID)
+	if err != nil {
+		return model.Subscription{}, err
+	}
 	nameChanged := name != existing.Name
 	urlChanged := urlStr != existing.URL
 
@@ -290,8 +332,9 @@ func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscri
 	updated.URL = urlStr
 	updated.AutoUpdate = sub.AutoUpdate
 	updated.IntervalHours = interval
+	updated.ProxyID = proxyID
 
-	err := s.store.Update(func(cfg *model.Config) error {
+	err = s.store.Update(func(cfg *model.Config) error {
 		for i := range cfg.Subscriptions {
 			if cfg.Subscriptions[i].ID != id {
 				continue

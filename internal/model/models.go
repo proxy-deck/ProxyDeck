@@ -92,6 +92,7 @@ type Subscription struct {
 	LastUpdated   string                              `json:"lastUpdated"`
 	AutoUpdate    bool                                `json:"autoUpdate"`
 	IntervalHours int                                 `json:"intervalHours"`
+	ProxyID       string                              `json:"proxyId,omitempty"`
 	ProxyGroups   []SubscriptionProxyGroup            `json:"proxyGroups,omitempty"`
 	Rules         []string                            `json:"rules,omitempty"`
 	RuleProviders map[string]SubscriptionRuleProvider `json:"ruleProviders,omitempty"`
@@ -104,9 +105,11 @@ type AddSubscriptionRequest struct {
 	URL           string `json:"url"`
 	AutoUpdate    bool   `json:"autoUpdate"`
 	IntervalHours int    `json:"intervalHours"`
+	ProxyID       string `json:"proxyId,omitempty"`
 }
 
-// ProxyGroup represents a load-balance or multi-hop chain proxy group.
+// ProxyGroup is the legacy flat load-balance or multi-hop chain proxy group model.
+// Kept solely for migrating older SQLite databases and config.json files to ProxyGraph.
 type ProxyGroup struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
@@ -118,6 +121,154 @@ type ProxyGroup struct {
 	ProbeMethod      string   `json:"probeMethod,omitempty"`      // http | tcp
 	ProbeURL         string   `json:"probeUrl,omitempty"`         // optional override for settings.LatencyTestURL
 	ToleranceMs      int      `json:"toleranceMs,omitempty"`      // switch threshold in ms to avoid flapping
+}
+
+// ProxyGraph constants describing canvas kinds, node kinds, and fixed port IDs.
+const (
+	GraphKindLoadBalance = "load-balance"
+	GraphKindChain       = "chain"
+
+	CanvasNodeKindProxy = "proxy" // fixed single node: ProxyNode.ID | DIRECT | REJECT | sub-group:... | sub-pg:...
+	CanvasNodeKindGraph = "graph" // reference to another ProxyGraph.ID
+
+	GraphEntryNodeID = "__entry__"
+	GraphExitNodeID  = "__exit__"
+)
+
+// LoadBalanceConfig holds strategy and probe settings for a load-balance ProxyGraph.
+type LoadBalanceConfig struct {
+	Strategy         string `json:"strategy"`                   // lowest-latency | round-robin | least-conn | random
+	ProbeIntervalSec int    `json:"probeIntervalSec,omitempty"` // 0 = manual only
+	ProbeMethod      string `json:"probeMethod,omitempty"`      // http | tcp
+	ProbeURL         string `json:"probeUrl,omitempty"`
+	ToleranceMs      int    `json:"toleranceMs,omitempty"`
+}
+
+// GraphCanvasNode represents a single node placed on a ProxyGraph canvas.
+type GraphCanvasNode struct {
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`               // "proxy" | "graph"
+	TargetID string  `json:"targetId"`           // ProxyNode.ID / DIRECT / REJECT / sub-... OR ProxyGraph.ID
+	Label    string  `json:"label,omitempty"`
+	Disabled bool    `json:"disabled,omitempty"`
+	Weight   int     `json:"weight,omitempty"` // used in load-balance canvas (default 1)
+	X        float64 `json:"x,omitempty"`
+	Y        float64 `json:"y,omitempty"`
+}
+
+// GraphEdge connects a source port/node to a target node/port within a ProxyGraph canvas.
+type GraphEdge struct {
+	ID     string `json:"id"`
+	Source string `json:"source"` // "__entry__" or GraphCanvasNode.ID
+	Target string `json:"target"` // "__exit__" or GraphCanvasNode.ID
+}
+
+// GraphProbeConfig defines per-graph connectivity probing settings for both Chain and LB graphs.
+type GraphProbeConfig struct {
+	Method      string `json:"method,omitempty"`      // "http" | "tcp"
+	URL         string `json:"url,omitempty"`         // empty = follow global settings.LatencyTestURL
+	IntervalSec int    `json:"intervalSec,omitempty"` // 0 = manual only
+	TimeoutSec  int    `json:"timeoutSec,omitempty"`  // 0 = follow global settings
+}
+
+// ProxyGraph is a reusable single-entry, single-exit proxy canvas asset.
+type ProxyGraph struct {
+	ID             string             `json:"id"`
+	Name           string             `json:"name"`
+	Kind           string             `json:"kind"` // "load-balance" | "chain"
+	Remark         string             `json:"remark,omitempty"`
+	Source         string             `json:"source,omitempty"`         // subscription name when synced from a subscription
+	SubscriptionID string             `json:"subscriptionId,omitempty"` // non-empty for read-only subscription-managed graphs
+	Probe          *GraphProbeConfig  `json:"probe,omitempty"`
+	LoadBalance    *LoadBalanceConfig `json:"loadBalance,omitempty"`
+	Nodes          []GraphCanvasNode  `json:"nodes"`
+	Edges          []GraphEdge        `json:"edges"`
+}
+
+// GraphReferences lists every place referencing a given ProxyGraph ID.
+type GraphReferences struct {
+	GraphIDs          []string `json:"graphIds"`
+	GraphNames        []string `json:"graphNames"`
+	RuleIDs           []string `json:"ruleIds"`
+	RuleNames         []string `json:"ruleNames"`
+	SubscriptionIDs   []string `json:"subscriptionIds"`
+	SubscriptionNames []string `json:"subscriptionNames"`
+	UsedByDNS         bool     `json:"usedByDns"`
+}
+
+// GraphRuntimeState reports live readiness, latency, and active branch status of a ProxyGraph.
+type GraphRuntimeState struct {
+	ID             string `json:"id"`
+	Ready          bool   `json:"ready"`
+	Error          string `json:"error,omitempty"`
+	Latency        int    `json:"latency"`                // effective latency in ms; 0 untested, -1 failed
+	ActiveNodeID   string `json:"activeNodeId,omitempty"` // canvas node ID currently selected for lowest-latency LB
+	ActiveTargetID string `json:"activeTargetId,omitempty"`
+	LastTestedAt   int64  `json:"lastTestedAt,omitempty"`
+}
+
+// GraphTestOptions configures an interactive or targeted ProxyGraph connectivity test.
+type GraphTestOptions struct {
+	RunID           string            `json:"runId,omitempty"`
+	Method          string            `json:"method,omitempty"`
+	TestURL         string            `json:"testUrl,omitempty"`
+	TimeoutSec      int               `json:"timeoutSec,omitempty"`
+	StopAtNodeID    string            `json:"stopAtNodeId,omitempty"`
+	SelectedNodeIDs []string          `json:"selectedNodeIds,omitempty"`
+	BranchOverrides map[string]string `json:"branchOverrides,omitempty"`
+	StepByStep      bool              `json:"stepByStep,omitempty"`
+}
+
+// GraphNodeTestStatus reports per-node testing state during or after a ProxyGraph test.
+type GraphNodeTestStatus struct {
+	GraphID string `json:"graphId"`
+	NodeID  string `json:"nodeId"`
+	NodeKey string `json:"nodeKey"`
+	Label   string `json:"label,omitempty"`
+	Status  string `json:"status"` // "pending" | "testing" | "passed" | "failed" | "skipped"
+	Latency int    `json:"latency,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// GraphEdgeTestStatus reports per-edge connection state and latency during or after a ProxyGraph test.
+type GraphEdgeTestStatus struct {
+	GraphID string `json:"graphId"`
+	Source  string `json:"source"`  // canvas node ID or "__entry__"
+	Target  string `json:"target"`  // canvas node ID or "__exit__"
+	EdgeKey string `json:"edgeKey"` // "<graphId>:<source>-><target>"
+	Status  string `json:"status"`  // "pending" | "testing" | "passed" | "failed" | "skipped"
+	Latency int    `json:"latency,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// GraphTestProgress is streamed for each phase of a progressive ProxyGraph test.
+type GraphTestProgress struct {
+	RunID        string                `json:"runId"`
+	GraphID      string                `json:"graphId"`
+	Phase        string                `json:"phase"` // "start" | "step" | "done"
+	ActiveNodeID string                `json:"activeNodeId,omitempty"`
+	ActiveEdge   string                `json:"activeEdge,omitempty"` // "<graphId>:<source>-><target>"
+	StepIndex    int                   `json:"stepIndex"`
+	TotalSteps   int                   `json:"totalSteps"`
+	Nodes        []GraphNodeTestStatus `json:"nodes"`
+	Edges        []GraphEdgeTestStatus `json:"edges,omitempty"`
+	Result       *GraphTestResult      `json:"result,omitempty"`
+}
+
+// GraphTestResult reports the outcome of testing a ProxyGraph end-to-end.
+type GraphTestResult struct {
+	ID            string                `json:"id"`
+	RunID         string                `json:"runId,omitempty"`
+	Latency       int                   `json:"latency"`
+	Status        string                `json:"status"` // online | timeout
+	Error         string                `json:"error,omitempty"`
+	TracePath     string                `json:"tracePath,omitempty"`
+	TraceNodes    []string              `json:"traceNodes,omitempty"` // "<graphId>:<nodeId>" keys traversed on success
+	FailedNodeID  string                `json:"failedNodeId,omitempty"`
+	FailedNodeKey string                `json:"failedNodeKey,omitempty"`
+	NodeResults   []GraphNodeTestStatus `json:"nodeResults,omitempty"`
+	EdgeResults   []GraphEdgeTestStatus `json:"edgeResults,omitempty"`
+	LastTestedAt  int64                 `json:"lastTestedAt,omitempty"`
 }
 
 // RoutingRule represents a top-to-bottom priority routing rule.
@@ -465,7 +616,8 @@ type LatencyResult struct {
 type Config struct {
 	Proxies         []ProxyNode     `json:"proxies"`
 	Subscriptions   []Subscription  `json:"subscriptions"`
-	ProxyGroups     []ProxyGroup    `json:"proxyGroups"`
+	ProxyGraphs     []ProxyGraph    `json:"proxyGraphs"`
+	ProxyGroups     []ProxyGroup    `json:"proxyGroups,omitempty"` // legacy migration-only
 	Rules           []RoutingRule   `json:"rules"`
 	DNS             DNSConfig       `json:"dns"`
 	StaticDNS       []StaticDNSRule `json:"staticDns"`
@@ -539,6 +691,14 @@ func ResolveTargetLabel(cfg Config, targetID string) string {
 			return groupName
 		}
 		return rest
+	}
+	for _, g := range cfg.ProxyGraphs {
+		if g.ID == targetID {
+			if g.Kind == GraphKindChain {
+				return g.Name + " (Chain)"
+			}
+			return g.Name + " (LB)"
+		}
 	}
 	for _, g := range cfg.ProxyGroups {
 		if g.ID == targetID {

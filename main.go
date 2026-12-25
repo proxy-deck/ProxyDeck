@@ -84,7 +84,7 @@ func main() {
 				subMgr.Stop()
 			}
 			if proxySvc != nil {
-				proxySvc.StopGroupProber()
+				proxySvc.StopGraphProber()
 			}
 			if appSvc != nil {
 				appSvc.StopTUNOnExit()
@@ -114,7 +114,7 @@ func main() {
 
 	hooks := proxy.NewOutboundHooks()
 	registry = proxy.NewRegistry(hooks)
-	if err := registry.Rebuild(cfg.Proxies, cfg.ProxyGroups, cfg.Subscriptions); err != nil {
+	if err := registry.Rebuild(cfg.Proxies, cfg.ProxyGraphs, cfg.Subscriptions); err != nil {
 		slog.Warn("initial proxy registry rebuild warning", "error", err)
 	}
 
@@ -163,7 +163,7 @@ func main() {
 	subMgr.StartAutoSync(proxySvc.ListSubscriptions, func(id string) {
 		_, _ = proxySvc.SyncSubscription(id)
 	})
-	proxySvc.StartGroupProber()
+	proxySvc.StartGraphProber()
 
 	// Auto-start TUN without root when the helper daemon is running (or when elevated directly).
 	if cfg.Settings.AutoStartTun && (helperClient.IsRunning() || sys.IsElevated()) {
@@ -278,7 +278,7 @@ func main() {
 		taskbarWidget.Stop()
 		trk.Stop()
 		subMgr.Stop()
-		proxySvc.StopGroupProber()
+		proxySvc.StopGraphProber()
 		_ = tunEng.Stop()
 		app.Quit()
 	}()

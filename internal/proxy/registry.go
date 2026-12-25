@@ -1,23 +1,27 @@
 package proxy
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"proxydeck/internal/model"
 )
 
-// Registry manages all active Dialer instances for nodes, groups, and subscriptions.
+// Registry manages all active Dialer instances for nodes, proxy graphs, and subscriptions.
 type Registry struct {
 	mu          sync.RWMutex
 	hooks       *OutboundHooks
 	dialers     map[string]Dialer
+	graphs      map[string]*CompiledGraph
 	buildErrors map[string]string
 	latencies   map[string]int
+	lastTested  map[string]int64
 	direct      *DirectDialer
 	reject      *RejectDialer
 	subMembers  map[string][]string
-	groupLookup map[string]model.ProxyGroup
 }
 
 func NewRegistry(hooks *OutboundHooks) *Registry {
@@ -27,12 +31,13 @@ func NewRegistry(hooks *OutboundHooks) *Registry {
 	r := &Registry{
 		hooks:       hooks,
 		dialers:     make(map[string]Dialer),
+		graphs:      make(map[string]*CompiledGraph),
 		buildErrors: make(map[string]string),
 		latencies:   make(map[string]int),
+		lastTested:  make(map[string]int64),
 		direct:      NewDirectDialer(hooks),
 		reject:      NewRejectDialer(),
 		subMembers:  make(map[string][]string),
-		groupLookup: make(map[string]model.ProxyGroup),
 	}
 	r.dialers["DIRECT"] = r.direct
 	r.dialers["REJECT"] = r.reject
@@ -45,14 +50,14 @@ func (r *Registry) Hooks() *OutboundHooks {
 }
 
 // Rebuild atomically refreshes all dialers from the latest config snapshot.
-func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, subs []model.Subscription) error {
-	next := make(map[string]Dialer, len(nodes)+len(groups)+len(subs)+2)
+func (r *Registry) Rebuild(nodes []model.ProxyNode, graphs []model.ProxyGraph, subs []model.Subscription) error {
+	next := make(map[string]Dialer, len(nodes)+len(graphs)+len(subs)+2)
 	next["DIRECT"] = r.direct
 	next["REJECT"] = r.reject
 	nextBuildErrors := make(map[string]string)
-	nextLat := make(map[string]int, len(nodes))
+	nextLat := make(map[string]int, len(nodes)+len(graphs))
+	nextLastTested := make(map[string]int64, len(nodes)+len(graphs))
 	nextSubMembers := make(map[string][]string)
-	nextGroups := make(map[string]model.ProxyGroup, len(groups))
 
 	for _, n := range nodes {
 		d, err := buildNodeDialer(n, r.hooks)
@@ -63,6 +68,9 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 		}
 		next[n.ID] = d
 		nextLat[n.ID] = n.Latency
+		if n.LastTestedAt > 0 {
+			nextLastTested[n.ID] = n.LastTestedAt
+		}
 		if n.SubscriptionID != "" {
 			nextSubMembers[n.SubscriptionID] = append(nextSubMembers[n.SubscriptionID], n.ID)
 		} else if n.Source != "" && n.Source != "手动添加" {
@@ -131,22 +139,36 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, groups []model.ProxyGroup, s
 		}
 	}
 
-	for _, g := range groups {
-		nextGroups[g.ID] = g
-		if g.Mode == "chain" {
-			next[g.ID] = NewChainDialer(g.ID, g.Name, g.Members, r)
-		} else {
-			next[g.ID] = NewLoadBalanceDialer(g.ID, g.Name, g.Strategy, g.Members, r)
+	// Preserve existing non-zero graph latency cache across rebuilds for graphs that still exist.
+	r.mu.RLock()
+	for _, g := range graphs {
+		if l := r.latencies[g.ID]; l != 0 {
+			nextLat[g.ID] = l
+		}
+		if ts := r.lastTested[g.ID]; ts > 0 {
+			nextLastTested[g.ID] = ts
+		}
+	}
+	r.mu.RUnlock()
+
+	compiledGraphs, graphErrs := compileGraphs(graphs, r)
+	for id, msg := range graphErrs {
+		nextBuildErrors[id] = msg
+	}
+	for id, cg := range compiledGraphs {
+		if cg.Ready() {
+			next[id] = cg
 		}
 	}
 
 	r.mu.Lock()
 	old := r.dialers
 	r.dialers = next
+	r.graphs = compiledGraphs
 	r.buildErrors = nextBuildErrors
 	r.latencies = nextLat
+	r.lastTested = nextLastTested
 	r.subMembers = nextSubMembers
-	r.groupLookup = nextGroups
 	r.mu.Unlock()
 
 	for id, d := range old {
@@ -204,6 +226,33 @@ func (r *Registry) Get(id string) (Dialer, bool) {
 	return d, ok
 }
 
+// ResolveOutboundDialer resolves targetID for an outbound HTTP request (such as subscription fetch).
+// Empty targetID or "DIRECT" returns (nil, nil), indicating the caller should use its direct dialer.
+func (r *Registry) ResolveOutboundDialer(targetID string) (ContextDialer, error) {
+	id := strings.TrimSpace(targetID)
+	if id == "" || strings.EqualFold(id, "DIRECT") {
+		return nil, nil
+	}
+	if strings.EqualFold(id, "REJECT") {
+		return nil, errors.New("订阅更新代理不能设置为 REJECT")
+	}
+	d, ok := r.Get(id)
+	if !ok {
+		if cg, isGraph := r.GetGraph(id); isGraph && !cg.Ready() {
+			msg := cg.Error()
+			if msg == "" {
+				msg = "代理图未完成连线"
+			}
+			return nil, fmt.Errorf("订阅更新所选代理图未就绪：%s", msg)
+		}
+		if msg, hasErr := r.BuildError(id); hasErr {
+			return nil, fmt.Errorf("订阅更新所选代理不可用：%s", msg)
+		}
+		return nil, fmt.Errorf("未找到订阅更新所选代理 (%s)，请重新选择更新代理或改回直连", id)
+	}
+	return d.DialContext, nil
+}
+
 // BuildError returns the initialization error message if id failed to build during Rebuild.
 func (r *Registry) BuildError(id string) (string, bool) {
 	r.mu.RLock()
@@ -212,18 +261,57 @@ func (r *Registry) BuildError(id string) (string, bool) {
 	return msg, ok
 }
 
-// LatencyOf returns the latest recorded latency for a node ID.
+// GetGraph retrieves a CompiledGraph (including draft/unready graphs) by ID.
+func (r *Registry) GetGraph(id string) (*CompiledGraph, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	cg, ok := r.graphs[id]
+	return cg, ok
+}
+
+// GraphRuntimeStates returns a snapshot of runtime status for every registered ProxyGraph.
+func (r *Registry) GraphRuntimeStates() map[string]model.GraphRuntimeState {
+	r.mu.RLock()
+	graphs := make([]*CompiledGraph, 0, len(r.graphs))
+	for _, cg := range r.graphs {
+		graphs = append(graphs, cg)
+	}
+	r.mu.RUnlock()
+
+	out := make(map[string]model.GraphRuntimeState, len(graphs))
+	for _, cg := range graphs {
+		out[cg.ID()] = cg.RuntimeState(r)
+	}
+	return out
+}
+
+// LatencyOf returns the latest recorded latency for a node or graph ID.
 func (r *Registry) LatencyOf(id string) int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.latencies[id]
 }
 
-// SetLatency updates the cached latency for a node ID.
+// LastTestedOf returns the unix timestamp of the last latency probe for id.
+func (r *Registry) LastTestedOf(id string) int64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.lastTested[id]
+}
+
+// SetLatency updates the cached latency for a node or graph ID.
 func (r *Registry) SetLatency(id string, ms int) {
+	r.SetLatencyWithTime(id, ms, time.Now().Unix())
+}
+
+// SetLatencyWithTime updates the cached latency and probe timestamp for a node or graph ID.
+func (r *Registry) SetLatencyWithTime(id string, ms int, ts int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.latencies[id] = ms
+	if ts > 0 {
+		r.lastTested[id] = ts
+	}
 }
 
 // Close closes all active proxy dialers.

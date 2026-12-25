@@ -27,11 +27,19 @@ export function AddSubscription(req) {
 }
 
 /**
+ * @param {string} runID
+ * @returns {$CancellablePromise<void>}
+ */
+export function CancelGraphTest(runID) {
+    return $Call.ByID(2313923939, runID);
+}
+
+/**
  * @param {string} id
  * @returns {$CancellablePromise<void>}
  */
-export function DeleteGroup(id) {
-    return $Call.ByID(2749441971, id);
+export function DeleteGraph(id) {
+    return $Call.ByID(875564436, id);
 }
 
 /**
@@ -51,10 +59,25 @@ export function DeleteSubscription(id) {
 }
 
 /**
- * @returns {$CancellablePromise<model$0.ProxyGroup[] | null>}
+ * @param {string} id
+ * @returns {$CancellablePromise<model$0.GraphReferences>}
  */
-export function ListGroups() {
-    return $Call.ByID(3727074035);
+export function GetGraphReferences(id) {
+    return $Call.ByID(4142195053, id);
+}
+
+/**
+ * @returns {$CancellablePromise<{ [_ in string]?: model$0.GraphRuntimeState } | null>}
+ */
+export function GetGraphRuntimeStates() {
+    return $Call.ByID(1989103459);
+}
+
+/**
+ * @returns {$CancellablePromise<model$0.ProxyGraph[] | null>}
+ */
+export function ListGraphs() {
+    return $Call.ByID(1033459982);
 }
 
 /**
@@ -95,11 +118,11 @@ export function ResolveTargetLabel(targetID) {
 }
 
 /**
- * @param {model$0.ProxyGroup} grp
- * @returns {$CancellablePromise<model$0.ProxyGroup>}
+ * @param {model$0.ProxyGraph} graph
+ * @returns {$CancellablePromise<model$0.ProxyGraph>}
  */
-export function SaveGroup(grp) {
-    return $Call.ByID(279363809, grp);
+export function SaveGraph(graph) {
+    return $Call.ByID(2758118198, graph);
 }
 
 /**
@@ -149,19 +172,19 @@ export function SetOnChange(fn) {
 }
 
 /**
- * StartGroupProber runs background health checks for lowest-latency proxy groups.
+ * StartGraphProber runs background health checks for ProxyGraphs with configured probe intervals.
  * @returns {$CancellablePromise<void>}
  */
-export function StartGroupProber() {
-    return $Call.ByID(317238320);
+export function StartGraphProber() {
+    return $Call.ByID(35224879);
 }
 
 /**
- * StopGroupProber stops the background proxy group health-check loop.
+ * StopGraphProber stops the background proxy graph health-check loop.
  * @returns {$CancellablePromise<void>}
  */
-export function StopGroupProber() {
-    return $Call.ByID(3218153514);
+export function StopGraphProber() {
+    return $Call.ByID(1855760413);
 }
 
 /**
@@ -177,6 +200,23 @@ export function SyncSubscription(id) {
  */
 export function TestAllLatency() {
     return $Call.ByID(198569856);
+}
+
+/**
+ * @param {string} id
+ * @returns {$CancellablePromise<model$0.GraphTestResult>}
+ */
+export function TestGraph(id) {
+    return $Call.ByID(2924110965, id);
+}
+
+/**
+ * @param {string} id
+ * @param {model$0.GraphTestOptions} opts
+ * @returns {$CancellablePromise<model$0.GraphTestResult>}
+ */
+export function TestGraphWithOptions(id, opts) {
+    return $Call.ByID(1800570977, id, opts);
 }
 
 /**

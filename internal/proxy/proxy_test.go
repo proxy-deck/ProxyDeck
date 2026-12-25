@@ -175,11 +175,11 @@ func TestSOCKS5HTTPChainLoadBalanceAndLatency(t *testing.T) {
 		{ID: "s1", Name: "SOCKS5-1", Protocol: "SOCKS5", Host: sHost, Port: sPort, Latency: 50},
 		{ID: "h1", Name: "HTTP-1", Protocol: "HTTP", Host: hHost, Port: hPort, Latency: 30},
 	}
-	groups := []model.ProxyGroup{
-		{ID: "lb1", Name: "LB", Mode: "load-balance", Strategy: "lowest-latency", Members: []string{"dead", "h1", "s1"}},
-		{ID: "ch1", Name: "Chain", Mode: "chain", Members: []string{"s1", "h1"}},
+	graphs := []model.ProxyGraph{
+		model.MigrateLegacyProxyGroup(model.ProxyGroup{ID: "lb1", Name: "LB", Mode: "load-balance", Strategy: "lowest-latency", Members: []string{"dead", "h1", "s1"}}),
+		model.MigrateLegacyProxyGroup(model.ProxyGroup{ID: "ch1", Name: "Chain", Mode: "chain", Members: []string{"s1", "h1"}}),
 	}
-	if err := reg.Rebuild(nodes, groups, nil); err != nil {
+	if err := reg.Rebuild(nodes, graphs, nil); err != nil {
 		t.Fatalf("Rebuild: %v", err)
 	}
 	defer func() { _ = reg.Close() }()

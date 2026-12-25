@@ -83,3 +83,27 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 		t.Fatalf("catch-all rule not kept at bottom: %+v", reloaded.Rules)
 	}
 }
+
+func TestStoreMigratesLegacyProxyGroupsJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	legacyJSON := `{
+		"proxies": [{"id":"p1","name":"P1","protocol":"SOCKS5","host":"1.1.1.1","port":1080,"source":"手动添加","status":"unknown"}],
+		"proxyGroups": [{"id":"grp-old","name":"OldChain","mode":"chain","strategy":"round-robin","members":["p1"]}],
+		"rules": [{"id":"r1","name":"R1","processes":[],"dests":["*"],"target":"grp-old","enabled":true}]
+	}`
+	if err := os.WriteFile(path, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("write legacy json: %v", err)
+	}
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	cfg := s.Get()
+	if len(cfg.ProxyGraphs) != 1 || cfg.ProxyGraphs[0].ID != "grp-old" || cfg.ProxyGraphs[0].Kind != model.GraphKindChain {
+		t.Fatalf("expected migrated chain graph grp-old, got %+v", cfg.ProxyGraphs)
+	}
+	if len(cfg.ProxyGroups) != 0 {
+		t.Fatalf("expected legacy ProxyGroups cleared, got %+v", cfg.ProxyGroups)
+	}
+}

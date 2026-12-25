@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -166,9 +167,112 @@ func (c *Client) TestProxyLatencyWithOptions(ctx context.Context, ids []string, 
 	return out, err
 }
 
-func (c *Client) FetchSubscription(ctx context.Context, subURL, id, name string, timeout time.Duration) (FetchSubscriptionResponse, error) {
+func (c *Client) TestGraphLatency(ctx context.Context, id string, method string, testURL string, timeout time.Duration) (model.GraphTestResult, error) {
+	var out model.GraphTestResult
+	req := GraphTestRequest{
+		ID:      id,
+		Method:  method,
+		TestURL: testURL,
+	}
+	if timeout > 0 {
+		req.TimeoutMs = timeout.Milliseconds()
+	}
+	err := c.doJSONWithClient(c.clientForTimeout(timeout), ctx, http.MethodPost, "/v1/proxy/graph-test", req, &out)
+	return out, err
+}
+
+func (c *Client) TestGraphLatencyStream(
+	ctx context.Context,
+	id string,
+	method string,
+	testURL string,
+	timeout time.Duration,
+	opts model.GraphTestOptions,
+	onProgress func(model.GraphTestProgress),
+) (model.GraphTestResult, error) {
+	payload := GraphTestRequest{
+		ID:      id,
+		Method:  method,
+		TestURL: testURL,
+		Options: opts,
+	}
+	if timeout > 0 {
+		payload.TimeoutMs = timeout.Milliseconds()
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return model.GraphTestResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://proxydeck-helper/v1/proxy/graph-test-stream", bytes.NewReader(data))
+	if err != nil {
+		return model.GraphTestResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	// Disable fixed client timeout so multi-hop progressive tests rely on ctx deadline/cancellation.
+	streamClient := *c.httpClient
+	streamClient.Timeout = 0
+
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		return model.GraphTestResult{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return model.GraphTestResult{}, errors.New("后台守护服务版本过旧，不支持流式链路测试，请前往「应用设置」重新安装 / 更新后台服务")
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var er ErrorResponse
+		if err := json.NewDecoder(resp.Body).Decode(&er); err == nil && er.Error != "" {
+			return model.GraphTestResult{}, errors.New(er.Error)
+		}
+		return model.GraphTestResult{}, fmt.Errorf("helper returned HTTP %s", resp.Status)
+	}
+
+	var finalRes *model.GraphTestResult
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var ev model.GraphTestProgress
+		if err := json.Unmarshal(line, &ev); err != nil {
+			continue
+		}
+		if ev.Result != nil {
+			cp := *ev.Result
+			finalRes = &cp
+		}
+		if onProgress != nil {
+			onProgress(ev)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		if finalRes != nil {
+			return *finalRes, nil
+		}
+		return model.GraphTestResult{}, err
+	}
+	if finalRes == nil {
+		return model.GraphTestResult{
+			ID:           id,
+			RunID:        opts.RunID,
+			Latency:      -1,
+			Status:       "timeout",
+			Error:        "链路测试流意外中断",
+			LastTestedAt: time.Now().Unix(),
+		}, nil
+	}
+	return *finalRes, nil
+}
+
+func (c *Client) FetchSubscription(ctx context.Context, subURL, id, name, proxyID string, timeout time.Duration) (FetchSubscriptionResponse, error) {
 	var out FetchSubscriptionResponse
-	req := FetchSubscriptionRequest{URL: subURL, ID: id, Name: name}
+	req := FetchSubscriptionRequest{URL: subURL, ID: id, Name: name, ProxyID: proxyID}
 	if timeout > 0 {
 		req.TimeoutMs = timeout.Milliseconds()
 	}

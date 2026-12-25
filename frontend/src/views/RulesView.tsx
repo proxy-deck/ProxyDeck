@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ProxyGroup, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
+import type { ProxyGraph, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
 import { isCatchAllRule, latencyColorClass } from '../utils/format';
 import { TargetPickerModal } from '../components/TargetPickerModal';
 import { VirtualDataTable } from '../components/VirtualDataTable';
@@ -36,7 +36,7 @@ const getRuleName = (rule: RoutingRule): string => {
 interface RulesViewProps {
   rules: RoutingRule[];
   proxies: ProxyNode[];
-  proxyGroups: ProxyGroup[];
+  proxyGraphs: ProxyGraph[];
   subscriptions: Subscription[];
   activeConnCountByRule: Record<string, number>;
   resolveTargetLabel: (id: string) => string;
@@ -55,7 +55,7 @@ interface RulesViewProps {
 export const RulesView: React.FC<RulesViewProps> = ({
   rules,
   proxies,
-  proxyGroups,
+  proxyGraphs,
   subscriptions,
   activeConnCountByRule,
   resolveTargetLabel,
@@ -114,7 +114,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       const isDirect = r.target === 'DIRECT' || r.target === 'REJECT';
       const isSubPolicy = (r.subMode === 'follow' || r.subMode === 'override') && Boolean(r.subscriptionId);
       const isSub = !isSubPolicy && r.target.startsWith('sub-group:');
-      const isGroup = proxyGroups.some((g) => g.id === r.target);
+      const isGroup = proxyGraphs.some((g) => g.id === r.target);
       const okMode =
         modeFilter === 'ALL' ||
         (modeFilter === 'DIRECT' && isDirect) ||
@@ -131,7 +131,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
         resolveTargetLabel(r.target).toLowerCase().includes(q);
       return okMode && okQ;
     });
-  }, [rules, modeFilter, search, proxyGroups, resolveTargetLabel]);
+  }, [rules, modeFilter, search, proxyGraphs, resolveTargetLabel]);
 
   const canDrag = search.trim() === '' && modeFilter === 'ALL';
 
@@ -810,7 +810,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 { value: 'ALL', label: '全部代理方式' },
                 { value: 'SUB_POLICY', label: '订阅策略规则' },
                 { value: 'NODE', label: '单个代理节点' },
-                { value: 'GROUP', label: '代理组 (LB / Chain)' },
+                { value: 'GROUP', label: '代理图 (LB / Chain)' },
                 { value: 'SUB', label: '订阅节点池 (LB)' },
                 { value: 'DIRECT', label: '直连 / 阻断' },
               ]}
@@ -863,7 +863,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
         open={modalOpen}
         editing={editing}
         proxies={proxies}
-        proxyGroups={proxyGroups}
+        proxyGraphs={proxyGraphs}
         subscriptions={subscriptions}
         resolveTargetLabel={resolveTargetLabel}
         resolveTargetColor={resolveTargetColor}
@@ -875,7 +875,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
         open={targetPickerOpen}
         value={pickerCurrentValue}
         proxies={proxies}
-        proxyGroups={proxyGroups}
+        proxyGraphs={proxyGraphs}
         subscriptions={subscriptions}
         onSelect={handleTargetPickerSelect}
         onCancel={() => setTargetPickerOpen(false)}
