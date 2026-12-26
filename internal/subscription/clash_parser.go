@@ -86,7 +86,6 @@ func parseClashProxy(m map[string]any, subID, subName string, idx int) (model.Pr
 		SubscriptionID: subID,
 		Latency:        0,
 		Status:         "unknown",
-		Remark:         "Clash 订阅自动同步",
 		Raw:            marshalRawProxy(m),
 		Extra:          extra,
 	}

@@ -53,14 +53,13 @@ func DefaultConfig() model.Config {
 		ProxyGraphs:   []model.ProxyGraph{},
 		Rules: []model.RoutingRule{
 			{
-				ID:        "rule-catchall",
+				ID:        model.DefaultRuleID,
 				Name:      model.DefaultRuleName,
 				Processes: []string{},
 				Dests:     []string{"*"},
 				Target:    "DIRECT",
 				Enabled:   true,
 				Hits:      0,
-				Note:      "未命中规则默认直连",
 			},
 		},
 		DNS: model.DNSConfig{

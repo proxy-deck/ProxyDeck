@@ -625,7 +625,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         name: g.subscriptionId ? `${g.name} (自定义)` : `${g.name} 副本`,
         source: '',
         subscriptionId: '',
-        remark: g.subscriptionId ? `从订阅 ${g.source || ''} 复制` : g.remark,
+        remark: g.subscriptionId ? '' : g.remark,
         nodes: g.nodes.map((n) => ({ ...n })),
         edges: g.edges.map((e) => ({ ...e })),
       });

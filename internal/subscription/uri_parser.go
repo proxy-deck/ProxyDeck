@@ -51,7 +51,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra:          extra,
 		}, true
@@ -93,7 +92,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				TLS:      useTLS,
@@ -169,7 +167,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				Cipher: cipher,
@@ -207,7 +204,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				TLS:               useTLS,
@@ -253,7 +249,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				TLS:            true,
@@ -292,7 +287,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra: &model.ProxyExtra{
 				TLS:            true,
@@ -343,7 +337,6 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 			Source:         subName,
 			SubscriptionID: subID,
 			Status:         "unknown",
-			Remark:         "订阅链接导入",
 			Raw:            raw,
 			Extra:          &model.ProxyExtra{TLS: proto == "HTTPS"},
 		}, true

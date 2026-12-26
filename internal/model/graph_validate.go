@@ -762,7 +762,6 @@ func BuildSubscriptionGraphs(sub Subscription, allProxies []ProxyNode) []ProxyGr
 			ID:             gid,
 			Name:           displayName,
 			Kind:           kind,
-			Remark:         fmt.Sprintf("来自订阅 %s (%s)", sub.Name, sg.Type),
 			Source:         sub.Name,
 			SubscriptionID: sub.ID,
 			Nodes:          make([]GraphCanvasNode, 0, len(sg.Proxies)),
