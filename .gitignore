@@ -24,3 +24,7 @@ Thumbs.db
 *.log
 .env
 .env.*
+*.pem
+
+# Local release script
+/scripts/release.sh
