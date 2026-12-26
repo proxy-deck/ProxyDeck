@@ -34,6 +34,12 @@ var assets embed.FS
 //go:embed build/appicon.png
 var appIcon []byte
 
+//go:embed build/tray_icon.png
+var trayIcon []byte
+
+//go:embed build/tray_template.png
+var trayTemplateIcon []byte
+
 func main() {
 	closeLog := logger.Init(logger.Options{Component: "app"})
 	defer closeLog()
@@ -241,7 +247,11 @@ func main() {
 
 	// System tray menu.
 	tray := app.SystemTray.New()
-	tray.SetIcon(appIcon)
+	if runtime.GOOS == "darwin" {
+		tray.SetTemplateIcon(trayTemplateIcon)
+	} else {
+		tray.SetIcon(trayIcon)
+	}
 	tray.SetLabel("ProxyDeck")
 	menu := app.NewMenu()
 	menu.Add("显示主窗口").OnClick(func(_ *application.Context) {

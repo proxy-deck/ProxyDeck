@@ -13,6 +13,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 import type { NavKey } from '../types';
 import { formatBytes } from '../utils/format';
 
@@ -160,33 +161,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           {/* Brand */}
           <div className="flex items-center gap-2 shrink-0">
             <div
-              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-white shadow-sm transition-colors"
-              style={{ backgroundColor: primaryColor }}
+              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-white transition-all"
+              style={{
+                background: `linear-gradient(145deg, color-mix(in srgb, ${primaryColor} 80%, white), ${primaryColor} 52%, color-mix(in srgb, ${primaryColor} 76%, black))`,
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 1px 2px rgba(0,0,0,0.12)',
+              }}
             >
-              <svg viewBox="0 0 24 24" fill="none" className="w-[17px] h-[17px]">
-                <path
-                  d="M4 17L9.5 11.5L13 15L20 7"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M15.5 7H20V11.5"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <circle cx="4" cy="7.5" r="2" fill="currentColor" fillOpacity="0.85" />
-                <path
-                  d="M6.5 7.5H11"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeOpacity="0.6"
-                />
-              </svg>
+              <BrandLogo className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-[15px] tracking-tight" style={{ color: token.colorText }}>
               ProxyDeck
@@ -279,11 +260,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <button
               type="button"
               onClick={() => onSelectNav('settings')}
-              className="wails-no-drag w-8 h-8 rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer focus:outline-none"
+              className={`wails-no-drag w-8 h-8 rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer focus:outline-none ${
+                activeNav === 'settings'
+                  ? ''
+                  : 'text-[var(--foreground)]/70 hover:text-[var(--foreground)] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]'
+              }`}
               style={
                 activeNav === 'settings'
                   ? { color: primaryColor, backgroundColor: `${primaryColor}1a` }
-                  : { color: token.colorTextSecondary }
+                  : undefined
               }
             >
               <Settings className="w-4 h-4" />

@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Squircle clip mask (macOS Dock proportions, clean 64px transparent margin) -->
+    <clipPath id="squircleClip">
+      <rect x="64" y="64" width="896" height="896" rx="212" ry="212" />
+    </clipPath>
+
+    <!-- Base luminous cobalt-to-navy diagonal gradient -->
+    <linearGradient id="bgGrad" x1="64" y1="64" x2="960" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#268BFF" />
+      <stop offset="48%" stop-color="#1668F5" />
+      <stop offset="100%" stop-color="#0B225C" />
+    </linearGradient>
+
+    <!-- Soft top-left cyan aura -->
+    <radialGradient id="topLeftAura" cx="180" cy="140" r="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.42" />
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Deep bottom-right indigo shadow -->
+    <radialGradient id="bottomRightDepth" cx="880" cy="900" r="660" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3730A3" stop-opacity="0.42" />
+      <stop offset="55%" stop-color="#1E1B4B" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#0B225C" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Soft cyan glow behind outbound arrowhead -->
+    <radialGradient id="arrowGlow" cx="760" cy="362" r="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34" />
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle frosted horizontal deck planes -->
+    <linearGradient id="deckPlaneFill" x1="152" y1="256" x2="152" y2="468" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11" />
+      <stop offset="100%" stop-color="#041030" stop-opacity="0.12" />
+    </linearGradient>
+
+    <linearGradient id="deckPlaneFillLower" x1="152" y1="556" x2="152" y2="768" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#041030" stop-opacity="0.18" />
+    </linearGradient>
+
+    <linearGradient id="deckStroke" x1="152" y1="256" x2="152" y2="468" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02" />
+    </linearGradient>
+
+    <linearGradient id="deckStrokeLower" x1="152" y1="556" x2="152" y2="768" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18" />
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02" />
+    </linearGradient>
+
+    <!-- Secondary frosted glass track pills -->
+    <linearGradient id="pillTopLeft" x1="228" y1="362" x2="432" y2="362" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.46" />
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.28" />
+    </linearGradient>
+
+    <linearGradient id="pillBottomRight" x1="592" y1="662" x2="796" y2="662" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.46" />
+    </linearGradient>
+
+    <!-- Primary routing conduit gradient -->
+    <linearGradient id="routeGrad" x1="220" y1="710" x2="800" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="65%" stop-color="#F6FBFF" />
+      <stop offset="100%" stop-color="#E8F4FF" />
+    </linearGradient>
+
+    <!-- Crisp inner specular rim on squircle -->
+    <linearGradient id="rimGrad" x1="66" y1="66" x2="958" y2="958" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.36" />
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
+    </linearGradient>
+
+    <!-- Soft ambient drop shadow for the sculptural white routing conduit -->
+    <filter id="routeShadow" x="64" y="64" width="896" height="896" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#051236" flood-opacity="0.42" />
+    </filter>
+  </defs>
+
+  <g clip-path="url(#squircleClip)">
+    <!-- Background -->
+    <rect x="64" y="64" width="896" height="896" fill="url(#bgGrad)" />
+    <rect x="64" y="64" width="896" height="896" fill="url(#topLeftAura)" />
+    <rect x="64" y="64" width="896" height="896" fill="url(#bottomRightDepth)" />
+
+    <!-- Dual recessed frosted horizontal "Deck" planes -->
+    <rect
+      x="152" y="256" width="720" height="212" rx="106"
+      fill="url(#deckPlaneFill)"
+      stroke="url(#deckStroke)" stroke-width="2.5"
+    />
+    <rect
+      x="152" y="556" width="720" height="212" rx="106"
+      fill="url(#deckPlaneFillLower)"
+      stroke="url(#deckStrokeLower)" stroke-width="2.5"
+    />
+
+    <!-- Secondary frosted deck tracks (symmetric around 512, 512) -->
+    <!-- Upper-left upstream pool track -->
+    <rect x="228" y="336" width="204" height="52" rx="26" fill="url(#pillTopLeft)" />
+    <circle cx="254" cy="362" r="14" fill="#FFFFFF" fill-opacity="0.65" />
+
+    <!-- Lower-right direct/split track -->
+    <rect x="592" y="636" width="204" height="52" rx="26" fill="url(#pillBottomRight)" />
+    <circle cx="770" cy="662" r="14" fill="#FFFFFF" fill-opacity="0.65" />
+
+    <!-- Cyan accent glow behind outbound arrowhead -->
+    <circle cx="760" cy="362" r="210" fill="url(#arrowGlow)" />
+
+    <!-- Primary Proxy Route: Entry Node -> Smooth S-curve Conduit -> Outbound Arrowhead -->
+    <g filter="url(#routeShadow)">
+      <path
+        d="M 326 662 H 392 C 512 662, 512 362, 632 362 H 768"
+        fill="none"
+        stroke="url(#routeGrad)"
+        stroke-width="62"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M 696 276 L 786 362 L 696 448"
+        fill="none"
+        stroke="url(#routeGrad)"
+        stroke-width="62"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <circle cx="274" cy="662" r="56" fill="url(#routeGrad)" />
+    </g>
+
+    <!-- Active TUN entry port core (outside drop shadow so inner hole stays crisp) -->
+    <circle cx="274" cy="662" r="22" fill="#1668F5" />
+
+    <!-- Crisp inner specular rim -->
+    <rect
+      x="66" y="66" width="892" height="892" rx="210" ry="210"
+      fill="none"
+      stroke="url(#rimGrad)"
+      stroke-width="4"
+    />
+  </g>
+</svg>

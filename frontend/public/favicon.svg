@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="sc">
+      <rect x="64" y="64" width="896" height="896" rx="212" ry="212" />
+    </clipPath>
+    <linearGradient id="bg" x1="64" y1="64" x2="960" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#268BFF" />
+      <stop offset="48%" stop-color="#1668F5" />
+      <stop offset="100%" stop-color="#0B225C" />
+    </linearGradient>
+    <radialGradient id="aura" cx="180" cy="140" r="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="pl" x1="228" y1="362" x2="432" y2="362" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.48" />
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.3" />
+    </linearGradient>
+    <linearGradient id="pr" x1="592" y1="662" x2="796" y2="662" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.48" />
+    </linearGradient>
+    <linearGradient id="rim" x1="66" y1="66" x2="958" y2="958" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#sc)">
+    <rect x="64" y="64" width="896" height="896" fill="url(#bg)" />
+    <rect x="64" y="64" width="896" height="896" fill="url(#aura)" />
+    <rect x="152" y="256" width="720" height="212" rx="106" fill="#FFFFFF" fill-opacity="0.07" />
+    <rect x="152" y="556" width="720" height="212" rx="106" fill="#041030" fill-opacity="0.14" />
+    <rect x="228" y="336" width="204" height="52" rx="26" fill="url(#pl)" />
+    <circle cx="254" cy="362" r="14" fill="#FFFFFF" fill-opacity="0.65" />
+    <rect x="592" y="636" width="204" height="52" rx="26" fill="url(#pr)" />
+    <circle cx="770" cy="662" r="14" fill="#FFFFFF" fill-opacity="0.65" />
+    <path
+      d="M 326 662 H 392 C 512 662, 512 362, 632 362 H 768"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="64"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M 696 276 L 786 362 L 696 448"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="64"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <circle cx="274" cy="662" r="56" fill="#FFFFFF" />
+    <circle cx="274" cy="662" r="22" fill="#1668F5" />
+    <rect x="66" y="66" width="892" height="892" rx="210" ry="210" fill="none" stroke="url(#rim)" stroke-width="4" />
+  </g>
+</svg>
