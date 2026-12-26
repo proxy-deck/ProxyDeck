@@ -76,9 +76,12 @@ jobs:
       - name: Package zip (macOS)
         if: matrix.goos == 'darwin'
         shell: bash
+        env:
+          APP_VERSION: ${{ steps.version.outputs.tag }}
         run: |
+          bash scripts/package-macos.sh dist dist
           cd dist
-          zip -r "../ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip" ProxyDeck proxydeck-helper
+          zip -ry "../ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip" ProxyDeck.app
 
       - name: Package zip (Windows)
         if: matrix.goos == 'windows'

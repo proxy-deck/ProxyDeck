@@ -18,9 +18,16 @@ tasks:
       - '{{if eq OS "windows"}}cmd /c if not exist "{{.BIN_DIR}}" mkdir "{{.BIN_DIR}}"{{else}}mkdir -p "{{.BIN_DIR}}"{{end}}'
       - go build -trimpath -tags "{{.BUILD_TAGS}}" -ldflags "-s -w{{if eq OS "windows"}} -H=windowsgui{{end}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}{{exeExt}}" .
       - go build -trimpath -tags "{{.BUILD_TAGS}}" -ldflags "-s -w{{if eq OS "windows"}} -H=windowsgui{{end}}" -o "{{.BIN_DIR}}/proxydeck-helper{{exeExt}}" ./cmd/proxydeck-helper
+      - '{{if eq OS "darwin"}}bash scripts/package-macos.sh "{{.BIN_DIR}}" "{{.BIN_DIR}}"{{end}}'
     env:
       GOPROXY: "{{.GOPROXY}}"
       CGO_ENABLED: '{{if eq OS "windows"}}0{{else}}1{{end}}'
+
+  package:macos:
+    summary: Package macOS .app bundle with helper and icon
+    platforms: [darwin]
+    cmds:
+      - bash scripts/package-macos.sh "{{.BIN_DIR}}" "{{.BIN_DIR}}"
 
   run:
     summary: Run ProxyDeck in dev mode
