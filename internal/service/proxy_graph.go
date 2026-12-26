@@ -231,9 +231,7 @@ func (s *ProxyService) TestGraphWithOptions(id string, opts model.GraphTestOptio
 	}
 
 	var res model.GraphTestResult
-	if s.onChange != nil {
-		s.onChange()
-	}
+	s.syncHelperOnly()
 	hRes, err := s.helper.TestGraphLatencyStream(ctx, id, method, testURL, perStepTimeout, opts, s.emitGraphTestProgress)
 	if err != nil {
 		res = model.GraphTestResult{
@@ -302,9 +300,7 @@ func (s *ProxyService) testGraphWithOptions(id string, method string, testURL st
 		}, err
 	}
 
-	if s.onChange != nil {
-		s.onChange()
-	}
+	s.syncHelperOnly()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 	defer cancel()
 	graphName := ""

@@ -121,9 +121,7 @@ func (s *ProxyService) TestURL(proxyID string, testURL string, timeoutSec int) m
 	timeout := time.Duration(timeoutSec) * time.Second
 
 	if s.helper != nil && s.helper.IsRunning() {
-		if s.onChange != nil {
-			s.onChange()
-		}
+		s.syncHelperOnly()
 		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 		defer cancel()
 		ctx = daemon.WithIPCLogAttrs(ctx, s.latencyTargetLogAttrs(proxyID)...)
@@ -171,10 +169,8 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 	if method != "tcp" {
 		method = "http"
 	}
-	if s.onChange != nil {
-		// Sync the latest nodes/groups once before starting the worker pool.
-		s.onChange()
-	}
+	// Sync the latest nodes/groups once before starting the worker pool without triggering backups.
+	s.syncHelperOnly()
 	if concurrency <= 0 {
 		concurrency = 8
 	}
@@ -339,6 +335,9 @@ func (s *ProxyService) StartGraphProber() {
 					for _, sgID := range subGraphIDs {
 						_, _ = s.testGraphWithOptions(sgID, method, probeURL, timeout)
 					}
+					// 负载均衡图的自动检测除刷新各分支节点延迟外，还需端到端测试图本身并记录
+					// lastTestedAt / 推送 graph:latency，否则前端卡片永远显示「尚未测速」。
+					_, _ = s.testGraphWithOptions(g.ID, method, probeURL, timeout)
 				}
 			}
 		}

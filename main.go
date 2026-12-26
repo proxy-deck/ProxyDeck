@@ -69,6 +69,8 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Mac: application.MacOptions{
+			// 以菜单栏附件应用（Accessory）运行：不在 Dock 显示图标，仅保留右上角状态栏图标。
+			ActivationPolicy: application.ActivationPolicyAccessory,
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		SingleInstance: &application.SingleInstanceOptions{
@@ -185,6 +187,7 @@ func main() {
 		appSvc.SyncHelperConfig()
 	})
 
+	proxySvc.SetSyncHelper(appSvc.SyncHelperConfig)
 	proxySvc.SetOnChange(func() {
 		latest := store.Get()
 		ruleEng.SetSubscriptionPolicies(latest.Subscriptions, latest.Proxies, mihomoHome)

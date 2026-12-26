@@ -23,6 +23,7 @@ type ProxyService struct {
 	subs             *subscription.Manager
 	helper           *daemon.Client
 	onChange         func()
+	syncHelper       func()
 	emit             func(name string, data any)
 	probeMu          sync.Mutex
 	probeCancel      context.CancelFunc
@@ -41,6 +42,22 @@ func NewProxyService(store *config.Store, reg *proxy.Registry, subMgr *subscript
 
 func (s *ProxyService) SetOnChange(fn func()) {
 	s.onChange = fn
+}
+
+// SetSyncHelper registers a lightweight callback that pushes config to the helper daemon
+// without triggering cloud backup auto-sync (used before latency checks).
+func (s *ProxyService) SetSyncHelper(fn func()) {
+	s.syncHelper = fn
+}
+
+func (s *ProxyService) syncHelperOnly() {
+	if s.syncHelper != nil {
+		s.syncHelper()
+		return
+	}
+	if s.onChange != nil {
+		s.onChange()
+	}
 }
 
 // SetHelper wires the privileged helper client so latency tests can run through

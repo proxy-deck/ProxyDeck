@@ -172,6 +172,16 @@ export function SetOnChange(fn) {
 }
 
 /**
+ * SetSyncHelper registers a lightweight callback that pushes config to the helper daemon
+ * without triggering cloud backup auto-sync (used before latency checks).
+ * @param {any} fn
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetSyncHelper(fn) {
+    return $Call.ByID(1958273866, fn);
+}
+
+/**
  * StartGraphProber runs background health checks for ProxyGraphs with configured probe intervals.
  * @returns {$CancellablePromise<void>}
  */
