@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, Divider, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
+import { Alert, Button, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import { Check, Copy, Cpu, Database, FolderOpen, Globe, Plus, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
 import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
 import { api, isWailsRuntime } from '../api/client';
@@ -162,15 +162,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Appearance */}
-      <Card
-        title={
-          <span className="flex items-center gap-2">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Sparkles className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
             外观与主题
           </span>
-        }
-      >
-        <div className="space-y-4 text-xs">
+        </div>
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 space-y-4 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="font-medium">主题模式</div>
@@ -187,7 +186,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
 
-          <Divider style={{ margin: '12px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -215,7 +214,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <Divider style={{ margin: '12px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             {isWailsRuntime() && runtimeInfo.os === 'darwin' ? (
@@ -224,7 +223,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="font-medium">窗口按钮风格</div>
                   <div className="opacity-60 mt-0.5">macOS 已使用系统原生窗口控制按钮</div>
                 </div>
-                <Tag>系统原生</Tag>
+                <span className="text-[11px] text-[var(--muted-foreground)]">系统原生</span>
               </>
             ) : (
               <>
@@ -245,7 +244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
-          <Divider style={{ margin: '12px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -272,18 +271,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </div>
-      </Card>
+      </section>
 
       {/* Startup & Window */}
-      <Card
-        title={
-          <span className="flex items-center gap-2">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Sliders className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
             常规与自启动
           </span>
-        }
-      >
-        <div className="space-y-4 text-xs">
+        </div>
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 space-y-3.5 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="font-medium flex items-center gap-2">
@@ -333,7 +331,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </Button>
             </div>
           </div>
-          <Divider style={{ margin: '8px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">开机自动启动</div>
@@ -341,7 +339,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <Switch checked={settingsDraft.autoStart} onChange={(v) => patchSettings({ autoStart: v })} />
           </div>
-          <Divider style={{ margin: '8px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">启动时自动接管流量（TUN）</div>
@@ -349,7 +347,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <Switch checked={settingsDraft.autoStartTun} onChange={(v) => patchSettings({ autoStartTun: v })} />
           </div>
-          <Divider style={{ margin: '8px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">启动时最小化到托盘</div>
@@ -357,7 +355,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <Switch checked={settingsDraft.startMinimized} onChange={(v) => patchSettings({ startMinimized: v })} />
           </div>
-          <Divider style={{ margin: '8px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">任务栏显示实时网速</div>
@@ -368,7 +366,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(v) => patchSettings({ showTaskbarSpeed: v })}
             />
           </div>
-          <Divider style={{ margin: '8px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">点击关闭按钮时</div>
@@ -385,18 +383,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
         </div>
-      </Card>
+      </section>
 
       {/* DNS Engine Config */}
-      <Card
-        title={
-          <span className="flex items-center gap-2">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Globe className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
             DNS 引擎配置
           </span>
-        }
-      >
-        <div className="space-y-4 text-xs">
+        </div>
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 space-y-4 text-xs">
           <div className="flex items-center gap-2 font-medium">
             <Radio className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
             <span>DNS via Proxy（Fake-IP）参数</span>
@@ -423,10 +420,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <Divider style={{ margin: '12px 0' }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
 
           <div className="flex items-center gap-2 font-medium">
-            <Database className="w-3.5 h-3.5 text-[#52c41a]" />
+            <Database className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>本地 DoH + 智能缓存参数</span>
             {dnsDraft.mode === 'local-doh' && <Tag color="green" style={{ margin: 0 }}>当前生效</Tag>}
           </div>
@@ -516,43 +513,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </Button>
               </div>
             </div>
-            <div className="md:col-span-2 px-3 py-2 rounded-[6px] bg-[#52c41a]/12 border border-[#52c41a]/40 text-xs text-[#389e0d]">
+            <div className="md:col-span-2 px-3 py-2 rounded-[6px] bg-emerald-500/[0.08] text-xs text-emerald-700 dark:text-emerald-400">
               当前 DoH 请求将经由 <strong>{resolveTargetLabel(dnsDraft.dohProxyId)}</strong> 转发，查询结果在本地缓存{' '}
               {dnsDraft.cacheMinTtl}s ~ {dnsDraft.cacheMaxTtl}s。
             </div>
           </div>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-end pt-1">
             <Button type="primary" onClick={() => onSaveDns(dnsDraft)}>
               保存 DNS 配置
             </Button>
           </div>
         </div>
-      </Card>
+      </section>
 
       {/* GeoDB */}
-      <Card
-        title={
-          <span className="flex items-center gap-2">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Database className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
             GeoDB 数据库
           </span>
-        }
-        extra={
-          geoStatus ? (
+          {geoStatus ? (
             geoStatus.ready ? (
-              <Tag color="green" style={{ margin: 0 }}>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                 已就绪
-              </Tag>
+              </span>
             ) : (
-              <Tag color="orange" style={{ margin: 0 }}>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 缺少文件
-              </Tag>
+              </span>
             )
-          ) : null
-        }
-      >
-        <div className="flex flex-col gap-3.5 text-xs">
+          ) : null}
+        </div>
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 flex flex-col gap-3.5 text-xs">
           {/* Header row: description + primary action */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -575,7 +571,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </Button>
           </div>
 
-          {/* 2x2 file grid */}
+          {/* 2x2 borderless file grid */}
           {geoFiles.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {geoFiles.map((f) => {
@@ -585,19 +581,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 return (
                   <div
                     key={f.name}
-                    className="flex items-start justify-between gap-3 px-3 py-2.5 rounded-[8px] border transition-colors"
-                    style={{
-                      borderColor: isActiveFile ? token.colorPrimary : token.colorBorderSecondary,
-                      backgroundColor: token.colorFillAlter,
-                    }}
+                    className={`flex items-start justify-between gap-3 px-3 py-2.5 rounded-[8px] bg-zinc-50/90 dark:bg-white/[0.03] transition-colors ${
+                      isActiveFile ? 'ring-1 ring-[var(--primary)]/50' : ''
+                    }`}
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
                       <span
-                        className="w-2 h-2 rounded-full shrink-0 mt-1.5"
-                        style={{
-                          backgroundColor: f.exists ? '#52c41a' : '#faad14',
-                          boxShadow: f.exists ? '0 0 0 3px rgba(82, 196, 26, 0.14)' : '0 0 0 3px rgba(250, 173, 20, 0.14)',
-                        }}
+                        className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${
+                          f.exists ? 'bg-emerald-500' : 'bg-amber-500'
+                        }`}
                       />
                       <div className="min-w-0">
                         <div className="font-mono font-medium truncate" style={{ color: token.colorText }}>
@@ -613,16 +605,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                     <div className="flex flex-col items-end shrink-0 text-right">
                       {f.exists ? (
-                        <span
-                          className="font-mono tabular-nums font-medium"
-                          style={{ color: token.colorSuccessText || '#52c41a' }}
-                        >
+                        <span className="font-mono tabular-nums font-medium text-emerald-600 dark:text-emerald-400">
                           {formatBytes(f.sizeBytes)}
                         </span>
                       ) : (
-                        <Tag color="orange" style={{ margin: 0, fontSize: 11, lineHeight: '18px' }}>
+                        <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
                           未下载
-                        </Tag>
+                        </span>
                       )}
                       {f.exists && updatedLabel && (
                         <span
@@ -640,10 +629,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           {updatingGeo && (
-            <div
-              className="px-3 py-2.5 rounded-[8px] border flex flex-col gap-1.5"
-              style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillAlter }}
-            >
+            <div className="px-3 py-2.5 rounded-[8px] bg-zinc-50/90 dark:bg-white/[0.03] flex flex-col gap-1.5">
               <Progress
                 percent={geoProgress?.percent ?? 0}
                 status={geoProgress?.stage === 'error' ? 'exception' : 'active'}
@@ -672,10 +658,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           {/* Footer: path + summary */}
-          <div
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t"
-            style={{ borderColor: token.colorBorderSecondary }}
-          >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.06]">
             <div className="flex items-center gap-1.5 min-w-0" style={{ color: token.colorTextSecondary }}>
               <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70" />
               <Tooltip title={geoStatus?.dir || '未初始化'}>
@@ -705,18 +688,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </div>
-      </Card>
+      </section>
 
       {/* Kernel & Logs */}
-      <Card
-        title={
-          <span className="flex items-center gap-2">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Cpu className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
             内核与日志参数
           </span>
-        }
-      >
-        <div className="flex flex-col gap-5 text-xs">
+        </div>
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 flex flex-col gap-5 text-xs">
           {/* Section 1: Network & Log Limits */}
           <div className="flex flex-col gap-3">
             <div className="font-medium" style={{ color: token.colorText }}>
@@ -773,7 +755,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <Divider style={{ margin: 0 }} />
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
 
           {/* Section 2: Latency Test & Health Check */}
           <div className="flex flex-col gap-3">
@@ -818,10 +800,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </Button>
             </div>
 
-            <div
-              className="rounded-[8px] border divide-y overflow-hidden"
-              style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillAlter }}
-            >
+            <div className="rounded-[8px] bg-zinc-50/90 dark:bg-white/[0.03] divide-y divide-black/[0.05] dark:divide-white/[0.05] overflow-hidden">
               {(settingsDraft.latencyTestUrls && settingsDraft.latencyTestUrls.length > 0
                 ? settingsDraft.latencyTestUrls
                 : ['http://cp.cloudflare.com/generate_204']
@@ -832,7 +811,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div
                     key={url}
                     className="flex items-center justify-between gap-3 px-3 py-2"
-                    style={{ borderColor: token.colorBorderSecondary }}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -853,9 +831,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {isDefault ? (
-                        <Tag color="blue" style={{ margin: 0, fontSize: 11, lineHeight: '18px' }}>
+                        <span className="text-[11px] font-medium text-[var(--info-text)]">
                           默认
-                        </Tag>
+                        </span>
                       ) : (
                         <Button
                           type="link"
@@ -867,11 +845,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </Button>
                       )}
                       <Tooltip title={list.length <= 1 ? '至少保留一个检测地址' : '删除'}>
-                        <Button
-                          type="text"
-                          danger
-                          size="small"
-                          icon={<Trash2 className="w-3.5 h-3.5" />}
+                        <button
+                          type="button"
                           disabled={list.length <= 1}
                           onClick={() => {
                             const next = list.filter((u) => u !== url);
@@ -881,7 +856,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             });
                           }}
                           aria-label="删除检测地址"
-                        />
+                          className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </Tooltip>
                     </div>
                   </div>
@@ -891,10 +869,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {/* Footer */}
-          <div
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t"
-            style={{ borderColor: token.colorBorderSecondary }}
-          >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
               修改网卡名、MTU、日志上限或测速超时后需点击保存；URL 列表变更即时生效
             </span>
@@ -903,7 +878,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </Button>
           </div>
         </div>
-      </Card>
+      </section>
     </div>
   );
 };

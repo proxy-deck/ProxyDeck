@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
+import { Button, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
-  Activity,
   ArrowDownLeft,
   ArrowUpRight,
   ChevronDown,
@@ -15,7 +14,6 @@ import {
   Play,
   Plus,
   Power,
-  ScrollText,
   Search,
   Trash2,
   XCircle,
@@ -1094,31 +1092,51 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="shrink-0">
-        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-          {activeTab === 'active' ? '活跃连接' : '连接日志'}
-        </h1>
-        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-          {activeTab === 'active'
-            ? '实时观测 TUN + gVisor 拦截的活跃连接与上下行流量吞吐趋势'
-            : '追踪历史放行与阻断（REJECT）记录，同进程同命中规则自动合并，支持一键创建规则'}
-        </p>
+      <div className="shrink-0 flex items-center justify-between gap-4 flex-wrap">
+        <div className="min-w-0">
+          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+            {activeTab === 'active' ? '活跃连接' : '连接日志'}
+          </h1>
+          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+            {activeTab === 'active'
+              ? '实时观测 TUN + gVisor 拦截的活跃连接与上下行流量吞吐趋势'
+              : '追踪历史放行与阻断（REJECT）记录，同进程同命中规则自动合并，支持一键创建规则'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {activeTab === 'active' ? (
+            <>
+              <Button icon={livePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />} onClick={onTogglePause}>
+                {livePaused ? '恢复刷新' : '暂停刷新'}
+              </Button>
+              <Popconfirm title="确认断开全部活跃连接？" onConfirm={onCloseAll} disabled={connections.length === 0}>
+                <Button danger icon={<XCircle className="w-3.5 h-3.5" />} disabled={connections.length === 0}>
+                  断开全部
+                </Button>
+              </Popconfirm>
+            </>
+          ) : (
+            <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={allTotalLogCount === 0} onClick={onClearLogs}>
+              清空日志
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* KPI Cards + AreaChart */}
+      {/* Unified KPI Surface + Flat AreaChart */}
       {activeTab === 'active' && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch shrink-0">
-        <div className="grid grid-cols-2 gap-3 h-full">
-          <Card size="small" className="h-full">
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 grid grid-cols-2 gap-x-5 gap-y-3 content-between">
+          <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
               当前活跃连接
             </div>
-            <div className="text-2xl font-semibold mt-1 tabular-nums" style={{ color: token.colorText }}>
+            <div className="text-2xl font-semibold mt-1 tabular-nums leading-tight" style={{ color: token.colorText }}>
               {connections.length}
             </div>
-            <div className="text-[11px] text-[#389e0d] mt-1">gVisor Netstack</div>
-          </Card>
-          <Card size="small" className="h-full">
+            <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">gVisor Netstack</div>
+          </div>
+          <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
               实时总速率
             </div>
@@ -1126,42 +1144,41 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               <ArrowUpRight className="w-3.5 h-3.5" />
               {formatBytes(upRate)}/s
             </div>
-            <div className="text-sm font-semibold text-[#52c41a] mt-0.5 tabular-nums flex items-center gap-1">
+            <div className="text-sm font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums flex items-center gap-1">
               <ArrowDownLeft className="w-3.5 h-3.5" />
               {formatBytes(downRate)}/s
             </div>
-          </Card>
-          <Card size="small" className="h-full">
+          </div>
+          <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
               累计上行流量
             </div>
-            <div className="text-lg font-semibold mt-1 tabular-nums" style={{ color: token.colorText }}>
+            <div className="text-lg font-semibold mt-1 tabular-nums leading-tight" style={{ color: token.colorText }}>
               {formatBytes(totalUpBytes)}
             </div>
-          </Card>
-          <Card size="small" className="h-full">
+          </div>
+          <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
               累计下行流量
             </div>
-            <div className="text-lg font-semibold mt-1 tabular-nums" style={{ color: token.colorText }}>
+            <div className="text-lg font-semibold mt-1 tabular-nums leading-tight" style={{ color: token.colorText }}>
               {formatBytes(totalDownBytes)}
             </div>
-          </Card>
+          </div>
         </div>
 
-        <Card
-          className="lg:col-span-2 h-full flex flex-col"
-          styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column', padding: 12 } }}
-          title="实时吞吐趋势 (KB/s)"
-          size="small"
-          extra={
+        <div className="lg:col-span-2 h-full flex flex-col rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-3.5 gap-2">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-[13px] font-semibold" style={{ color: token.colorText }}>
+              实时吞吐趋势 (KB/s)
+            </span>
             <div className="flex items-center gap-3 text-xs flex-wrap">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: primaryColor }} />
                 上行
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[#52c41a] inline-block" />
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
                 下行
               </span>
               <Segmented
@@ -1176,79 +1193,68 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 ]}
               />
             </div>
-          }
-        >
-          <div className="flex-1 min-h-[112px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trafficHistory} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={token.colorBorderSecondary} />
-                <XAxis dataKey="time" tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
-                <YAxis tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
-                <RechartsTooltip
-                  contentStyle={{
-                    fontSize: '12px',
-                    borderRadius: '6px',
-                    backgroundColor: token.colorBgElevated,
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    color: token.colorText,
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="down"
-                  name="下行 (KB/s)"
-                  stroke="#52c41a"
-                  fill="#52c41a"
-                  fillOpacity={0.14}
-                  strokeWidth={2}
-                  isAnimationActive={false}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="up"
-                  name="上行 (KB/s)"
-                  stroke={primaryColor}
-                  fill={primaryColor}
-                  fillOpacity={0.16}
-                  strokeWidth={2}
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
           </div>
-        </Card>
+          {trafficHistory.length === 0 ? (
+            <div className="flex-1 min-h-[112px] w-full flex items-center justify-center text-xs text-[var(--text-tertiary)]">
+              开启 TUN 后将实时绘制上下行吞吐趋势
+            </div>
+          ) : (
+            <div className="flex-1 min-h-[112px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trafficHistory} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={token.colorBorderSecondary} />
+                  <XAxis dataKey="time" tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
+                  <YAxis tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
+                  <RechartsTooltip
+                    contentStyle={{
+                      fontSize: '12px',
+                      borderRadius: '6px',
+                      backgroundColor: token.colorBgElevated,
+                      border: `1px solid ${token.colorBorderSecondary}`,
+                      color: token.colorText,
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="down"
+                    name="下行 (KB/s)"
+                    stroke="#52c41a"
+                    fill="#52c41a"
+                    fillOpacity={0.14}
+                    strokeWidth={2}
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="up"
+                    name="上行 (KB/s)"
+                    stroke={primaryColor}
+                    fill={primaryColor}
+                    fillOpacity={0.16}
+                    strokeWidth={2}
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
       </div>
       )}
 
-      {/* Table Container: Active Connections or Connection Logs */}
-      <div
-        className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
-        style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
-      >
-        <div
-          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
-          style={{ borderColor: token.colorBorderSecondary }}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {activeTab === 'active' ? (
-              <>
-                <Activity className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
-                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
-                  活跃连接 ({filtered.length})
-                </span>
-              </>
-            ) : (
-              <>
-                <ScrollText className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
-                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
-                  {logSummaryLabel}
-                </span>
-              </>
-            )}
-          </div>
-
-          {activeTab === 'active' && (
-            <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
+      {/* Borderless Toolbar */}
+      <div className="shrink-0 flex items-center justify-between gap-2 flex-wrap">
+        {activeTab === 'active' ? (
+          <>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Input
+                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="搜索进程、域名、Fake-IP..."
+                allowClear
+                style={{ width: 220 }}
+              />
               {hiddenProcesses.size > 0 && (
                 <Tooltip title={`取消隐藏 ${hiddenProcesses.size} 个进程`}>
                   <Button
@@ -1261,32 +1267,32 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   </Button>
                 </Tooltip>
               )}
+            </div>
+            <span className="text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
+              {filtered.length} 个活跃连接
+            </span>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 flex-wrap">
               <Input
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索进程、域名、Fake-IP..."
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder="搜索进程、域名或阻断原因..."
                 allowClear
-                style={{ width: 220 }}
+                style={{ width: 250 }}
               />
-              <Button icon={livePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />} onClick={onTogglePause}>
-                {livePaused ? '恢复刷新' : '暂停刷新'}
-              </Button>
-              <Popconfirm title="确认断开全部活跃连接？" onConfirm={onCloseAll} disabled={connections.length === 0}>
-                <Button danger icon={<XCircle className="w-3.5 h-3.5" />} disabled={connections.length === 0}>
-                  断开全部
-                </Button>
-              </Popconfirm>
-            </div>
-          )}
-
-          {activeTab === 'logs' && (
-            <div className="flex items-center gap-2 py-2 flex-nowrap shrink-0">
-              {blockedCount > 0 && (
-                <Tag color="red" style={{ margin: 0 }}>
-                  阻断 {blockedCount} 条
-                </Tag>
-              )}
+              <Select
+                value={logActionFilter}
+                onChange={setLogActionFilter}
+                style={{ width: 200 }}
+                options={[
+                  { value: 'ALL', label: `全部状态 (${allTotalLogCount})` },
+                  { value: 'REJECT', label: `仅阻断 / REJECT (${blockedCount})` },
+                  { value: 'ALLOW', label: `已放行 / PROXY / DIRECT (${Math.max(0, allTotalLogCount - blockedCount)})` },
+                ]}
+              />
               {hiddenLogProcesses.size > 0 && (
                 <Tooltip title={`取消隐藏 ${hiddenLogProcesses.size} 个进程`}>
                   <Button
@@ -1299,31 +1305,28 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   </Button>
                 </Tooltip>
               )}
-              <Input
-                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-                value={logSearch}
-                onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="搜索进程、域名或阻断原因..."
-                allowClear
-                style={{ width: 210 }}
-              />
-              <Select
-                value={logActionFilter}
-                onChange={setLogActionFilter}
-                style={{ width: 200 }}
-                options={[
-                  { value: 'ALL', label: `全部状态 (${allTotalLogCount})` },
-                  { value: 'REJECT', label: `仅阻断 / REJECT (${blockedCount})` },
-                  { value: 'ALLOW', label: `已放行 / PROXY / DIRECT (${Math.max(0, allTotalLogCount - blockedCount)})` },
-                ]}
-              />
-              <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={allTotalLogCount === 0} onClick={onClearLogs}>
-                清空日志
-              </Button>
             </div>
-          )}
-        </div>
+            <div className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
+              {blockedCount > 0 && (
+                <>
+                  <span className="text-rose-600 dark:text-rose-400 font-medium">
+                    阻断 {blockedCount}
+                  </span>
+                  <span className="opacity-35 select-none">·</span>
+                </>
+              )}
+              <span>
+                {groupTotal > MAX_VISIBLE_LOGS
+                  ? `显示 ${visibleLogs.length} / ${groupTotal} 组 · ${totalLogCount} 条`
+                  : `${groupTotal} 组 · ${totalLogCount} 条`}
+              </span>
+            </div>
+          </>
+        )}
+      </div>
 
+      {/* Flat Table Frame */}
+      <div className="flex-1 min-h-0 flex flex-col rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/40 overflow-hidden">
         {activeTab === 'active' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <VirtualDataTable<ConnTableRow>
@@ -1396,10 +1399,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       >
         {selected && (
           <div className="space-y-4 text-xs">
-            <div
-              className="p-3 rounded-[8px] border space-y-2 font-mono"
-              style={{ backgroundColor: token.colorFillAlter, borderColor: token.colorBorderSecondary }}
-            >
+            <div className="p-3 rounded-[8px] space-y-2 font-mono bg-zinc-50/90 dark:bg-white/[0.03]">
               <div className="flex justify-between items-center gap-2">
                 <span className="opacity-60 shrink-0">进程名</span>
                 <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
@@ -1458,10 +1458,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             <div className="space-y-2">
               <div className="font-medium opacity-85">TUN + gVisor 处理路径</div>
               <div className="space-y-1.5 text-[11px] font-mono">
-                <div className="p-2 rounded" style={{ backgroundColor: token.colorFillAlter }}>
+                <div className="p-2 rounded bg-zinc-50/90 dark:bg-white/[0.03]">
                   1. {selected.process} 发起 Socket 连接
                 </div>
-                <div className="p-2 rounded" style={{ backgroundColor: token.colorFillAlter }}>
+                <div className="p-2 rounded bg-zinc-50/90 dark:bg-white/[0.03]">
                   2. TUN 虚拟网卡拦截 L3 数据包 → gVisor Netstack
                 </div>
                 <div className="p-2 rounded" style={{ backgroundColor: `${token.colorPrimary}18`, color: primaryColor }}>
@@ -1470,7 +1470,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     ? `查 Fake-IP 表 (${selected.fakeIp} → ${selected.domain})`
                     : `直连 / DoH 地址 (${selected.realIp || selected.domain})`}
                 </div>
-                <div className="p-2 rounded bg-[#52c41a]/15 text-[#389e0d]">
+                <div className="p-2 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                   4. 命中 {selected.ruleLabel}
                   {selected.subRule ? ` → ${selected.subRule}` : ''}
                   {' → '}

@@ -83,7 +83,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           isIconOnly && size === 'small' && 'w-[24px] px-0',
           isIconOnly && size === 'middle' && 'w-[32px] px-0',
           danger && resolvedVariant === 'primary' && 'bg-[var(--destructive)] text-white hover:opacity-90',
-          danger && resolvedVariant !== 'primary' && 'text-[var(--destructive)] hover:text-[var(--destructive)] hover:border-[var(--destructive)] hover:bg-[var(--error-bg)]',
+          danger && resolvedVariant !== 'primary' && 'text-[var(--error-text)] hover:text-[var(--error-text)] hover:border-[var(--error-border)] hover:bg-[var(--error-bg)]',
           danger && resolvedVariant === 'text' && 'border-transparent hover:border-transparent',
           block && 'w-full',
           className

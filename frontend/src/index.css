@@ -113,6 +113,11 @@
   --info-text: color-mix(in srgb, var(--primary) 82%, white);
 }
 
+:root.theme-switching,
+:root.theme-switching * {
+  transition: none !important;
+}
+
 * {
   box-sizing: border-box;
 }

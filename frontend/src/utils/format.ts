@@ -89,9 +89,16 @@ export const protocolColor = (proto: string): string => {
 
 export const latencyColorClass = (ms: number): string => {
   if (!ms || ms < 0) return 'opacity-50';
-  if (ms < 100) return 'text-[#389e0d]';
-  if (ms < 220) return 'text-[#d48806]';
-  return 'text-[#cf1322]';
+  if (ms < 100) return 'text-emerald-600 dark:text-emerald-400';
+  if (ms < 220) return 'text-amber-600 dark:text-amber-400';
+  return 'text-rose-600 dark:text-rose-400';
+};
+
+export const latencyDotClass = (ms: number): string => {
+  if (!ms || ms < 0) return 'bg-zinc-400 dark:bg-zinc-500';
+  if (ms < 100) return 'bg-emerald-500';
+  if (ms < 220) return 'bg-amber-500';
+  return 'bg-rose-500';
 };
 
 export const latencyErrorLabel = (errorText?: string): string => {

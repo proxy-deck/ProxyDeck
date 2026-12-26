@@ -465,6 +465,33 @@ export function countIncomingGraphRefs(graphs: ProxyGraph[]): Record<string, num
   return counts;
 }
 
+export interface GraphPreviewItem {
+  name: string;
+  isGraph: boolean;
+  disabled: boolean;
+}
+
+export interface GraphPreviewSummary {
+  wiredCount: number;
+  subGraphCount: number;
+  items: GraphPreviewItem[];
+  fullText: string;
+}
+
+function resolveCanvasNodeName(
+  n: GraphCanvasNode,
+  proxyMap: Map<string, { name: string }>,
+  graphMap: Map<string, ProxyGraph>
+): string {
+  if (n.label) return n.label;
+  if (n.kind === 'graph') return graphMap.get(n.targetId)?.name || '已删除子图';
+  if (n.targetId === 'DIRECT') return 'DIRECT';
+  if (n.targetId === 'REJECT') return 'REJECT';
+  if (n.targetId.startsWith('sub-pg:')) return n.targetId.split(':').slice(2).join(':') || '订阅策略组';
+  if (n.targetId.startsWith('sub-group:')) return '订阅节点池';
+  return proxyMap.get(n.targetId)?.name || '已失效节点';
+}
+
 /**
  * Generates a compact human-readable topology preview string for graph cards.
  */
@@ -473,15 +500,7 @@ export function summarizeGraphTopology(
   proxyMap: Map<string, { name: string }>,
   graphMap: Map<string, ProxyGraph>
 ): string {
-  const nameOf = (n: GraphCanvasNode) => {
-    if (n.label) return n.label;
-    if (n.kind === 'graph') return graphMap.get(n.targetId)?.name || '已删除子图';
-    if (n.targetId === 'DIRECT') return 'DIRECT';
-    if (n.targetId === 'REJECT') return 'REJECT';
-    if (n.targetId.startsWith('sub-pg:')) return n.targetId.split(':').slice(2).join(':') || '订阅策略组';
-    if (n.targetId.startsWith('sub-group:')) return '订阅节点池';
-    return proxyMap.get(n.targetId)?.name || '已失效节点';
-  };
+  const nameOf = (n: GraphCanvasNode) => resolveCanvasNodeName(n, proxyMap, graphMap);
 
   const wiring = inspectGraphWiring(graph);
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -497,4 +516,32 @@ export function summarizeGraphTopology(
   const preview = items.slice(0, 3).map(nameOf).join(' | ');
   const suffix = items.length > 3 ? ` …共${items.length}` : '';
   return `本机 ⇉ [${preview}${suffix}] ⇉ 检测节点`;
+}
+
+/**
+ * Builds structured topology preview metadata for ProxyGraph list cards.
+ */
+export function describeGraphPreview(
+  graph: ProxyGraph,
+  proxyMap: Map<string, { name: string }>,
+  graphMap: Map<string, ProxyGraph>
+): GraphPreviewSummary {
+  const wiring = inspectGraphWiring(graph);
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const wiredNodes = wiring.wiredIds
+    .map((id) => byId.get(id))
+    .filter((n): n is GraphCanvasNode => Boolean(n));
+
+  const items: GraphPreviewItem[] = wiredNodes.map((n) => ({
+    name: resolveCanvasNodeName(n, proxyMap, graphMap),
+    isGraph: n.kind === 'graph',
+    disabled: Boolean(n.disabled),
+  }));
+
+  return {
+    wiredCount: wiredNodes.length,
+    subGraphCount: wiredNodes.filter((n) => n.kind === 'graph').length,
+    items,
+    fullText: summarizeGraphTopology(graph, proxyMap, graphMap),
+  };
 }

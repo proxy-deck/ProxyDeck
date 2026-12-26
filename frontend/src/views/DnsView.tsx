@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Tooltip, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
-import { Database, Edit3, Pin, Plus, Radio, ScrollText, Search, ShieldOff, Trash2 } from 'lucide-react';
+import { Database, Edit3, Plus, Radio, Search, Trash2 } from 'lucide-react';
 import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, DnsSubTab, StaticDNSRule } from '../types';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
@@ -411,7 +411,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
         enableSorting: true,
         cell: ({ row }) => (
           <Tooltip title={row.original.ip}>
-            <span className="font-mono text-xs text-[#389e0d] truncate w-full">
+            <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 truncate w-full">
               {row.original.ip}
             </span>
           </Tooltip>
@@ -487,134 +487,130 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0 w-full">
-      <div className="shrink-0">
-        <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-          {pageHeader.title}
-        </h1>
-        <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-          {pageHeader.subtitle}
-        </p>
+      <div className="shrink-0 flex items-center justify-between gap-4 flex-wrap">
+        <div className="min-w-0">
+          <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
+            {pageHeader.title}
+          </h1>
+          <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
+            {pageHeader.subtitle}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {activeTab === 'logs' && (
+            <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsLogAllTotal === 0} onClick={onClearLogs}>
+              清空日志
+            </Button>
+          )}
+          {activeTab === 'cache' && (
+            <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsCache.length === 0} onClick={onClearCache}>
+              清空缓存
+            </Button>
+          )}
+          {activeTab === 'static' && (
+            <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setStaticOpen(true)}>
+              新增固定解析
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Mode Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
         <div
           onClick={() => onSetMode('fake-ip')}
-          className="rounded-[8px] border-2 p-4 cursor-pointer transition-all"
-          style={{
-            backgroundColor: token.colorBgContainer,
-            borderColor: dnsConfig.mode === 'fake-ip' ? token.colorPrimary : token.colorBorderSecondary,
-          }}
+          className={`rounded-[10px] border p-3.5 cursor-pointer transition-colors ${
+            dnsConfig.mode === 'fake-ip'
+              ? 'border-[var(--primary)]/55 bg-[var(--info-bg)]'
+              : 'border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 hover:border-zinc-300 dark:hover:border-white/[0.14]'
+          }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-semibold text-[14px]">
-              <Radio className="w-4 h-4" style={{ color: token.colorPrimary }} />
+              <Radio className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
               <span>模式一：DNS via Proxy（Fake-IP）</span>
             </div>
-            <Tag color={dnsConfig.mode === 'fake-ip' ? 'blue' : 'default'} style={{ margin: 0 }}>
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 ${
+                dnsConfig.mode === 'fake-ip'
+                  ? 'text-[var(--info-text)]'
+                  : 'text-[var(--text-tertiary)]'
+              }`}
+            >
+              {dnsConfig.mode === 'fake-ip' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)] shrink-0" />
+              )}
               {dnsConfig.mode === 'fake-ip' ? '当前生效' : '点击启用'}
-            </Tag>
+            </span>
           </div>
-          <p className="text-xs mt-2 leading-relaxed mb-0" style={{ color: token.colorTextSecondary }}>
+          <p className="text-xs mt-1.5 leading-relaxed mb-0" style={{ color: token.colorTextSecondary }}>
             本地即时返回保留网段假 IP（如 198.18.x.x）；TUN 拦截到数据包后查表还原真实域名，直接经代理交由远端解析，零 DNS 泄露。
           </p>
-          <div
-            className="mt-3 pt-3 border-t flex flex-wrap items-center gap-1.5 text-[11px] font-mono"
-            style={{ borderColor: token.colorBorderSecondary, color: token.colorPrimary }}
-          >
-            <Tag color="blue" style={{ margin: 0 }}>发起查询</Tag>→
-            <Tag color="blue" style={{ margin: 0 }}>返回 Fake-IP</Tag>→
-            <Tag color="blue" style={{ margin: 0 }}>查表还原</Tag>→
-            <Tag color="blue" style={{ margin: 0 }}>远端解析</Tag>
+          <div className="mt-2.5 text-[11px] font-mono flex flex-wrap items-center gap-1.5 text-[var(--muted-foreground)]">
+            <span>发起查询</span>
+            <span className="opacity-40">→</span>
+            <span>返回 Fake-IP</span>
+            <span className="opacity-40">→</span>
+            <span>查表还原</span>
+            <span className="opacity-40">→</span>
+            <span>远端解析</span>
           </div>
         </div>
 
         <div
           onClick={() => onSetMode('local-doh')}
-          className="rounded-[8px] border-2 p-4 cursor-pointer transition-all"
-          style={{
-            backgroundColor: token.colorBgContainer,
-            borderColor: dnsConfig.mode === 'local-doh' ? token.colorPrimary : token.colorBorderSecondary,
-          }}
+          className={`rounded-[10px] border p-3.5 cursor-pointer transition-colors ${
+            dnsConfig.mode === 'local-doh'
+              ? 'border-emerald-500/45 bg-emerald-500/[0.07] dark:border-emerald-400/40 dark:bg-emerald-400/[0.06]'
+              : 'border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 hover:border-zinc-300 dark:hover:border-white/[0.14]'
+          }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-semibold text-[14px]">
-              <Database className="w-4 h-4 text-[#52c41a]" />
+              <Database className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span>模式二：本地 DoH + 智能缓存</span>
             </div>
-            <Tag color={dnsConfig.mode === 'local-doh' ? 'green' : 'default'} style={{ margin: 0 }}>
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 ${
+                dnsConfig.mode === 'local-doh'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-[var(--text-tertiary)]'
+              }`}
+            >
+              {dnsConfig.mode === 'local-doh' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              )}
               {dnsConfig.mode === 'local-doh' ? '当前生效' : '点击启用'}
-            </Tag>
+            </span>
           </div>
-          <p className="text-xs mt-2 leading-relaxed mb-0" style={{ color: token.colorTextSecondary }}>
+          <p className="text-xs mt-1.5 leading-relaxed mb-0" style={{ color: token.colorTextSecondary }}>
             通过指定代理节点发起加密 DoH（DNS over HTTPS）查询，获取真实 IP 后写入本地高速缓存，可精细配置 TTL 并手动编辑或清理记录。
           </p>
-          <div
-            className="mt-3 pt-3 border-t flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-[#389e0d]"
-            style={{ borderColor: token.colorBorderSecondary }}
-          >
-            <Tag color="green" style={{ margin: 0 }}>发起查询</Tag>→
-            <Tag color="green" style={{ margin: 0 }}>查本地缓存</Tag>→
-            <Tag color="green" style={{ margin: 0 }}>经代理走 DoH</Tag>→
-            <Tag color="green" style={{ margin: 0 }}>写入 TTL 缓存</Tag>
+          <div className="mt-2.5 text-[11px] font-mono flex flex-wrap items-center gap-1.5 text-[var(--muted-foreground)]">
+            <span>发起查询</span>
+            <span className="opacity-40">→</span>
+            <span>查本地缓存</span>
+            <span className="opacity-40">→</span>
+            <span>经代理走 DoH</span>
+            <span className="opacity-40">→</span>
+            <span>写入 TTL 缓存</span>
           </div>
         </div>
       </div>
 
-      {/* Sub-Tab Content */}
-      <div
-        className="flex-1 min-h-0 flex flex-col rounded-[8px] border overflow-hidden"
-        style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
-      >
-        <div
-          className="flex items-center justify-between gap-3 px-4 border-b min-h-[46px] shrink-0"
-          style={{ borderColor: token.colorBorderSecondary }}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {activeTab === 'logs' && (
-              <>
-                <ScrollText className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
-                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
-                  {logSummaryLabel}
-                </span>
-              </>
-            )}
-            {activeTab === 'cache' && (
-              <>
-                <Database className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
-                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
-                  本地 DNS 缓存 ({filteredCache.length})
-                </span>
-              </>
-            )}
-            {activeTab === 'static' && (
-              <>
-                <Pin className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
-                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
-                  固定 DNS 解析 ({staticDns.length})
-                </span>
-              </>
-            )}
-            {activeTab === 'exclude' && (
-              <>
-                <ShieldOff className="w-4 h-4 shrink-0" style={{ color: token.colorPrimary }} />
-                <span className="font-medium text-[14px] truncate" style={{ color: token.colorText }}>
-                  排除域名 ({excludedDomains.length})
-                </span>
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 py-2 shrink-0 flex-nowrap">
-            {activeTab === 'logs' && (
-              <>
+      {/* Borderless Toolbar for Logs / Cache */}
+      {(activeTab === 'logs' || activeTab === 'cache') && (
+        <div className="shrink-0 flex items-center justify-between gap-2 flex-wrap">
+          {activeTab === 'logs' ? (
+            <>
+              <div className="flex items-center gap-2 flex-wrap">
                 <Input
                   prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
                   placeholder="搜索域名或 IP..."
                   allowClear
-                  className="w-48"
+                  className="w-52"
                 />
                 <Select
                   value={logModeFilter}
@@ -628,152 +624,148 @@ export const DnsView: React.FC<DnsViewProps> = ({
                     { value: 'EXCLUDED', label: '排除直连' },
                   ]}
                 />
-                <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsLogAllTotal === 0} onClick={onClearLogs}>
-                  清空日志
-                </Button>
-              </>
-            )}
+              </div>
+              <span className="text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
+                {dnsLogTotal > MAX_VISIBLE_DNS_LOGS
+                  ? `显示 ${sortedLogs.length} / ${dnsLogTotal} 条`
+                  : `共 ${dnsLogAllTotal} 条`}
+              </span>
+            </>
+          ) : (
+            <>
+              <Input
+                prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
+                value={cacheSearch}
+                onChange={(e) => setCacheSearch(e.target.value)}
+                placeholder="搜索域名或 IP..."
+                allowClear
+                className="w-52"
+              />
+              <span className="text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
+                共 {filteredCache.length} 条缓存
+              </span>
+            </>
+          )}
+        </div>
+      )}
 
-            {activeTab === 'cache' && (
-              <>
-                <Input
-                  prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-                  value={cacheSearch}
-                  onChange={(e) => setCacheSearch(e.target.value)}
-                  placeholder="搜索域名或 IP..."
-                  allowClear
-                  className="w-44"
-                />
-                <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={dnsCache.length === 0} onClick={onClearCache}>
-                  清空缓存
-                </Button>
-              </>
-            )}
-
-            {activeTab === 'static' && (
-              <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setStaticOpen(true)}>
-                新增固定解析
-              </Button>
-            )}
+      {/* Sub-Tab Content */}
+      {activeTab === 'exclude' ? (
+        <div className="flex-1 min-h-0 overflow-y-auto rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 space-y-4">
+          <p className="text-xs mb-0" style={{ color: token.colorTextSecondary }}>
+            匹配以下模式的域名将绕过 Fake-IP 分配与 DoH 代理拦截，直接交由操作系统本地 DNS 解析（如{' '}
+            <code className="font-mono">*.lan</code>、<code className="font-mono">*.local</code>）。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              value={newExcluded}
+              onChange={(e) => setNewExcluded(e.target.value)}
+              onPressEnter={async () => {
+                if (!newExcluded.trim()) return;
+                try {
+                  await onAddExcluded(newExcluded.trim());
+                  setNewExcluded('');
+                } catch {
+                  // Error already toasted by caller; keep input open.
+                }
+              }}
+              placeholder="输入排除域名模式，例如 *.corp.lan"
+              className="w-72 font-mono"
+            />
+            <Button
+              type="primary"
+              icon={<Plus className="w-3.5 h-3.5" />}
+              onClick={async () => {
+                if (!newExcluded.trim()) return;
+                try {
+                  await onAddExcluded(newExcluded.trim());
+                  setNewExcluded('');
+                } catch {
+                  // Error already toasted by caller; keep input open.
+                }
+              }}
+            >
+              添加排除
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {excludedDomains.map((pat) => (
+              <Tag
+                key={pat}
+                color="orange"
+                closable
+                onClose={(e) => {
+                  e.preventDefault();
+                  onRemoveExcluded(pat);
+                }}
+                style={{ fontFamily: 'monospace', padding: '2px 8px' }}
+              >
+                {pat}
+              </Tag>
+            ))}
           </div>
         </div>
-
-        {/* Sub-Tab 0: DNS Request Logs */}
-        {activeTab === 'logs' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <VirtualDataTable<DNSLogEntry>
-              tableId="dns-logs"
-              data={sortedLogs}
-              columns={logColumns}
-              getRowKey={(l) => l.id}
-              estimateRowHeight={() => 40}
-              sorting={logSorting}
-              onSortChange={handleLogSortChange}
-              flexColumnId="detail"
-              emptyContent={<Empty description="暂无 DNS 请求日志" />}
-              footer={
-                dnsLogTotal > MAX_VISIBLE_DNS_LOGS
-                  ? `仅显示前 ${MAX_VISIBLE_DNS_LOGS} 条（SQLite 共匹配 ${dnsLogTotal} 条），可通过搜索或筛选查询全部日志`
-                  : undefined
-              }
-            />
-          </div>
-        )}
-
-        {/* Sub-Tab 1: Local DNS Cache Table */}
-        {activeTab === 'cache' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <VirtualDataTable<DNSCacheEntry>
-              tableId="dns-cache"
-              data={sortedCache}
-              columns={cacheColumns}
-              getRowKey={(c) => c.id}
-              estimateRowHeight={() => 46}
-              sorting={cacheSorting}
-              onSortChange={handleCacheSortChange}
-              flexColumnId="domain"
-              stickyRightColumnId="actions"
-              emptyContent={<Empty description="当前缓存为空" />}
-            />
-          </div>
-        )}
-
-        {/* Sub-Tab 2: Static DNS */}
-        {activeTab === 'static' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <VirtualDataTable<StaticDNSRule>
-              tableId="dns-static"
-              data={sortedStatic}
-              columns={staticColumns}
-              getRowKey={(r) => r.id}
-              estimateRowHeight={() => 46}
-              sorting={staticSorting}
-              onSortChange={handleStaticSortChange}
-              flexColumnId="remark"
-              stickyRightColumnId="enabled"
-              emptyContent={<Empty description="暂无固定 DNS 解析规则" />}
-            />
-          </div>
-        )}
-
-        {/* Sub-Tab 3: Excluded Domains */}
-        {activeTab === 'exclude' && (
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-            <p className="text-xs mb-0" style={{ color: token.colorTextSecondary }}>
-              匹配以下模式的域名将绕过 Fake-IP 分配与 DoH 代理拦截，直接交由操作系统本地 DNS 解析（如{' '}
-              <code className="font-mono">*.lan</code>、<code className="font-mono">*.local</code>）。
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Input
-                value={newExcluded}
-                onChange={(e) => setNewExcluded(e.target.value)}
-                onPressEnter={async () => {
-                  if (!newExcluded.trim()) return;
-                  try {
-                    await onAddExcluded(newExcluded.trim());
-                    setNewExcluded('');
-                  } catch {
-                    // Error already toasted by caller; keep input open.
-                  }
-                }}
-                placeholder="输入排除域名模式，例如 *.corp.lan"
-                className="w-72 font-mono"
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/40 overflow-hidden">
+          {/* Sub-Tab 0: DNS Request Logs */}
+          {activeTab === 'logs' && (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <VirtualDataTable<DNSLogEntry>
+                tableId="dns-logs"
+                data={sortedLogs}
+                columns={logColumns}
+                getRowKey={(l) => l.id}
+                estimateRowHeight={() => 40}
+                sorting={logSorting}
+                onSortChange={handleLogSortChange}
+                flexColumnId="detail"
+                emptyContent={<Empty description="暂无 DNS 请求日志" />}
+                footer={
+                  dnsLogTotal > MAX_VISIBLE_DNS_LOGS
+                    ? `仅显示前 ${MAX_VISIBLE_DNS_LOGS} 条（SQLite 共匹配 ${dnsLogTotal} 条），可通过搜索或筛选查询全部日志`
+                    : undefined
+                }
               />
-              <Button
-                type="primary"
-                icon={<Plus className="w-3.5 h-3.5" />}
-                onClick={async () => {
-                  if (!newExcluded.trim()) return;
-                  try {
-                    await onAddExcluded(newExcluded.trim());
-                    setNewExcluded('');
-                  } catch {
-                    // Error already toasted by caller; keep input open.
-                  }
-                }}
-              >
-                添加排除
-              </Button>
             </div>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {excludedDomains.map((pat) => (
-                <Tag
-                  key={pat}
-                  color="orange"
-                  closable
-                  onClose={(e) => {
-                    e.preventDefault();
-                    onRemoveExcluded(pat);
-                  }}
-                  style={{ fontFamily: 'monospace', padding: '2px 8px' }}
-                >
-                  {pat}
-                </Tag>
-              ))}
+          )}
+
+          {/* Sub-Tab 1: Local DNS Cache Table */}
+          {activeTab === 'cache' && (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <VirtualDataTable<DNSCacheEntry>
+                tableId="dns-cache"
+                data={sortedCache}
+                columns={cacheColumns}
+                getRowKey={(c) => c.id}
+                estimateRowHeight={() => 46}
+                sorting={cacheSorting}
+                onSortChange={handleCacheSortChange}
+                flexColumnId="domain"
+                stickyRightColumnId="actions"
+                emptyContent={<Empty description="当前缓存为空" />}
+              />
             </div>
-          </div>
-        )}
-      </div>
+          )}
+
+          {/* Sub-Tab 2: Static DNS */}
+          {activeTab === 'static' && (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <VirtualDataTable<StaticDNSRule>
+                tableId="dns-static"
+                data={sortedStatic}
+                columns={staticColumns}
+                getRowKey={(r) => r.id}
+                estimateRowHeight={() => 46}
+                sorting={staticSorting}
+                onSortChange={handleStaticSortChange}
+                flexColumnId="remark"
+                stickyRightColumnId="enabled"
+                emptyContent={<Empty description="暂无固定 DNS 解析规则" />}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Edit DNS Cache Modal */}
       <Modal
