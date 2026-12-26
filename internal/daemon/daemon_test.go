@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -180,11 +179,7 @@ func TestDaemonIPCServerAndClient(t *testing.T) {
 }
 
 func TestDaemonGraphTestStream(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("/tmp", "pd-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpDir := t.TempDir()
 	sock := filepath.Join(tmpDir, "h.sock")
 	srv, err := NewServer(sock)
 	if err != nil {
