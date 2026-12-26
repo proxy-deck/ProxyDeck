@@ -1281,6 +1281,25 @@ const ProxyDeckShell: React.FC<{
                 throw err;
               }
             }}
+            onUpdateStatic={async (rule) => {
+              try {
+                if (isWailsRuntime()) {
+                  setStaticDns(await api.dns.updateStatic(rule));
+                } else {
+                  setStaticDns((prev) =>
+                    prev.map((item) =>
+                      item.id === rule.id
+                        ? { ...item, domain: rule.domain, ip: rule.ip, remark: rule.remark }
+                        : item
+                    )
+                  );
+                }
+                message.success('已更新固定 DNS 解析');
+              } catch (err) {
+                message.error(`更新固定 DNS 解析失败：${formatErr(err)}`);
+                throw err;
+              }
+            }}
             onToggleStatic={async (id, enabled) => {
               try {
                 if (isWailsRuntime()) {

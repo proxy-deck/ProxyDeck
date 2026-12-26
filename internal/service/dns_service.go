@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"time"
 
@@ -226,8 +227,12 @@ func (s *DNSService) ListStatic() []model.StaticDNSRule {
 func (s *DNSService) AddStatic(rule model.StaticDNSRule) ([]model.StaticDNSRule, error) {
 	rule.Domain = strings.TrimSpace(rule.Domain)
 	rule.IP = strings.TrimSpace(rule.IP)
+	rule.Remark = strings.TrimSpace(rule.Remark)
 	if rule.Domain == "" || rule.IP == "" {
 		return nil, errors.New("域名与目标 IP 不能为空")
+	}
+	if net.ParseIP(rule.IP) == nil {
+		return nil, errors.New("请输入有效的 IP 地址")
 	}
 	if rule.ID == "" {
 		rule.ID = fmt.Sprintf("sd-%d", time.Now().UnixNano())
@@ -236,6 +241,40 @@ func (s *DNSService) AddStatic(rule model.StaticDNSRule) ([]model.StaticDNSRule,
 	err := s.store.Update(func(root *model.Config) error {
 		root.StaticDNS = append([]model.StaticDNSRule{rule}, root.StaticDNS...)
 		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := s.store.Get().StaticDNS
+	s.engine.SetStaticRules(list)
+	s.notifyChange()
+	return list, nil
+}
+
+func (s *DNSService) UpdateStatic(rule model.StaticDNSRule) ([]model.StaticDNSRule, error) {
+	rule.ID = strings.TrimSpace(rule.ID)
+	rule.Domain = strings.TrimSpace(rule.Domain)
+	rule.IP = strings.TrimSpace(rule.IP)
+	rule.Remark = strings.TrimSpace(rule.Remark)
+	if rule.ID == "" {
+		return nil, errors.New("未找到固定解析记录")
+	}
+	if rule.Domain == "" || rule.IP == "" {
+		return nil, errors.New("域名与目标 IP 不能为空")
+	}
+	if net.ParseIP(rule.IP) == nil {
+		return nil, errors.New("请输入有效的 IP 地址")
+	}
+	err := s.store.Update(func(root *model.Config) error {
+		for i := range root.StaticDNS {
+			if root.StaticDNS[i].ID == rule.ID {
+				root.StaticDNS[i].Domain = rule.Domain
+				root.StaticDNS[i].IP = rule.IP
+				root.StaticDNS[i].Remark = rule.Remark
+				return nil
+			}
+		}
+		return errors.New("未找到固定解析记录")
 	})
 	if err != nil {
 		return nil, err

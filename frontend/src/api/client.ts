@@ -235,6 +235,7 @@ export const api = {
     clearCache: () => DNSSvc.ClearCache(),
     listStatic: async (): Promise<StaticDNSRule[]> => ((await DNSSvc.ListStatic()) || []) as unknown as StaticDNSRule[],
     addStatic: async (rule: StaticDNSRule): Promise<StaticDNSRule[]> => ((await DNSSvc.AddStatic(rule as never)) || []) as unknown as StaticDNSRule[],
+    updateStatic: async (rule: StaticDNSRule): Promise<StaticDNSRule[]> => ((await DNSSvc.UpdateStatic(rule as never)) || []) as unknown as StaticDNSRule[],
     toggleStatic: async (id: string, enabled: boolean): Promise<StaticDNSRule[]> => ((await DNSSvc.ToggleStatic(id, enabled)) || []) as unknown as StaticDNSRule[],
     deleteStatic: async (id: string): Promise<StaticDNSRule[]> => ((await DNSSvc.DeleteStatic(id)) || []) as unknown as StaticDNSRule[],
     listExcluded: async (): Promise<string[]> => ((await DNSSvc.ListExcluded()) || []) as string[],

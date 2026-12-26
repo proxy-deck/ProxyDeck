@@ -181,3 +181,11 @@ export function TestResolve(domain, qtype, cfg) {
 export function ToggleStatic(id, enabled) {
     return $Call.ByID(2053567706, id, enabled);
 }
+
+/**
+ * @param {model$0.StaticDNSRule} rule
+ * @returns {$CancellablePromise<model$0.StaticDNSRule[] | null>}
+ */
+export function UpdateStatic(rule) {
+    return $Call.ByID(4094600335, rule);
+}

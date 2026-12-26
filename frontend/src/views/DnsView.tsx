@@ -28,6 +28,7 @@ interface DnsViewProps {
   onDeleteCache: (domain: string) => Promise<void>;
   onClearCache: () => Promise<void>;
   onAddStatic: (rule: StaticDNSRule) => Promise<void>;
+  onUpdateStatic: (rule: StaticDNSRule) => Promise<void>;
   onToggleStatic: (id: string, enabled: boolean) => Promise<void>;
   onDeleteStatic: (id: string) => Promise<void>;
   onAddExcluded: (pattern: string) => Promise<void>;
@@ -50,6 +51,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
   onDeleteCache,
   onClearCache,
   onAddStatic,
+  onUpdateStatic,
   onToggleStatic,
   onDeleteStatic,
   onAddExcluded,
@@ -69,9 +71,67 @@ export const DnsView: React.FC<DnsViewProps> = ({
     setCacheEdit(null);
   }, [dnsConfig.mode]);
   const [staticOpen, setStaticOpen] = useState(false);
+  const [editingStatic, setEditingStatic] = useState<StaticDNSRule | null>(null);
+  const [staticSaving, setStaticSaving] = useState(false);
   const [staticDomain, setStaticDomain] = useState('');
   const [staticIp, setStaticIp] = useState('');
   const [staticRemark, setStaticRemark] = useState('');
+
+  const openAddStatic = useCallback(() => {
+    setEditingStatic(null);
+    setStaticDomain('');
+    setStaticIp('');
+    setStaticRemark('');
+    setStaticOpen(true);
+  }, []);
+
+  const openEditStatic = useCallback((item: StaticDNSRule) => {
+    setEditingStatic(item);
+    setStaticDomain(item.domain);
+    setStaticIp(item.ip);
+    setStaticRemark(item.remark || '');
+    setStaticOpen(true);
+  }, []);
+
+  const closeStaticModal = useCallback(() => {
+    setStaticOpen(false);
+    setEditingStatic(null);
+  }, []);
+
+  const handleSubmitStatic = useCallback(async () => {
+    const domain = staticDomain.trim();
+    const ip = staticIp.trim();
+    const remark = staticRemark.trim();
+    if (!domain || !ip || staticSaving) return;
+    setStaticSaving(true);
+    try {
+      if (editingStatic) {
+        await onUpdateStatic({
+          ...editingStatic,
+          domain,
+          ip,
+          remark,
+        });
+      } else {
+        await onAddStatic({
+          id: '',
+          domain,
+          ip,
+          enabled: true,
+          remark,
+        });
+      }
+      setStaticDomain('');
+      setStaticIp('');
+      setStaticRemark('');
+      setStaticOpen(false);
+      setEditingStatic(null);
+    } catch {
+      // Error already toasted by caller; keep modal open.
+    } finally {
+      setStaticSaving(false);
+    }
+  }, [editingStatic, onAddStatic, onUpdateStatic, staticDomain, staticIp, staticRemark, staticSaving]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -434,8 +494,8 @@ export const DnsView: React.FC<DnsViewProps> = ({
       {
         id: 'enabled',
         header: '启用 / 操作',
-        size: 112,
-        minSize: 96,
+        size: 132,
+        minSize: 112,
         enableSorting: true,
         enableResizing: false,
         meta: { align: 'right' },
@@ -444,19 +504,31 @@ export const DnsView: React.FC<DnsViewProps> = ({
           return (
             <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
               <Switch size="small" checked={item.enabled} onChange={(c) => onToggleStatic(item.id, c)} />
-              <Button
-                type="text"
-                danger
-                size="small"
-                icon={<Trash2 className="w-3.5 h-3.5" />}
-                onClick={() => onDeleteStatic(item.id)}
-              />
+              <div className="inline-flex items-center gap-0.5">
+                <Tooltip title="编辑">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<Edit3 className="w-3.5 h-3.5" />}
+                    onClick={() => openEditStatic(item)}
+                  />
+                </Tooltip>
+                <Tooltip title="删除">
+                  <Button
+                    type="text"
+                    danger
+                    size="small"
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    onClick={() => onDeleteStatic(item.id)}
+                  />
+                </Tooltip>
+              </div>
             </div>
           );
         },
       },
     ],
-    [onDeleteStatic, onToggleStatic]
+    [onDeleteStatic, onToggleStatic, openEditStatic]
   );
 
   const pageHeader =
@@ -508,7 +580,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
             </Button>
           )}
           {activeTab === 'static' && (
-            <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setStaticOpen(true)}>
+            <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={openAddStatic}>
               新增固定解析
             </Button>
           )}
@@ -812,32 +884,16 @@ export const DnsView: React.FC<DnsViewProps> = ({
         )}
       </Modal>
 
-      {/* Add Static DNS Modal */}
+      {/* Add / Edit Static DNS Modal */}
       <Modal
         open={staticOpen}
-        title="新增固定 DNS 解析"
-        okText="添加解析"
+        title={editingStatic ? '编辑固定 DNS 解析' : '新增固定 DNS 解析'}
+        okText={editingStatic ? '保存修改' : '添加解析'}
         cancelText="取消"
         width={400}
-        onCancel={() => setStaticOpen(false)}
-        onOk={async () => {
-          if (!staticDomain.trim() || !staticIp.trim()) return;
-          try {
-            await onAddStatic({
-              id: '',
-              domain: staticDomain.trim(),
-              ip: staticIp.trim(),
-              enabled: true,
-              remark: staticRemark.trim(),
-            });
-            setStaticDomain('');
-            setStaticIp('');
-            setStaticRemark('');
-            setStaticOpen(false);
-          } catch {
-            // Error already toasted by caller; keep modal open.
-          }
-        }}
+        okButtonProps={{ disabled: staticSaving || !staticDomain.trim() || !staticIp.trim() }}
+        onCancel={closeStaticModal}
+        onOk={handleSubmitStatic}
       >
         <div className="space-y-3 mt-3 text-xs">
           <div>
@@ -860,7 +916,11 @@ export const DnsView: React.FC<DnsViewProps> = ({
           </div>
           <div>
             <div className="mb-1 opacity-75">备注</div>
-            <Input value={staticRemark} onChange={(e) => setStaticRemark(e.target.value)} placeholder="可选说明" />
+            <Input
+              value={staticRemark}
+              onChange={(e) => setStaticRemark(e.target.value)}
+              placeholder="可选说明"
+            />
           </div>
         </div>
       </Modal>
