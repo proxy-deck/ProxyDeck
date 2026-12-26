@@ -57,6 +57,61 @@
  */
 
 /**
+ * BackupEnvironmentInfo reports platform availability for backup providers.
+ * @typedef {Object} BackupEnvironmentInfo
+ * @property {string} os
+ * @property {boolean} icloudAvailable
+ * @property {string} [icloudRoot]
+ */
+
+/**
+ * BackupSnapshotInfo describes a remote backup file stored in iCloud or S3.
+ * @typedef {Object} BackupSnapshotInfo
+ * @property {string} key
+ * @property {string} name
+ * @property {number} sizeBytes
+ * @property {string} createdAt
+ * @property {string} [device]
+ */
+
+/**
+ * BackupTarget represents a configured cloud backup destination.
+ * @typedef {Object} BackupTarget
+ * @property {string} id
+ * @property {string} name
+ * @property {string} provider - "icloud" | "s3"
+ * @property {boolean} enabled
+ * @property {boolean} autoSync
+ * @property {boolean} configured
+ * @property {string} [icloudSubdir] - iCloud Drive options
+ * @property {string} [s3Endpoint] - S3-compatible options (AWS S3, Cloudflare R2, Tencent COS, Aliyun OSS, MinIO, etc.)
+ * @property {string} [s3Region]
+ * @property {string} [s3Bucket]
+ * @property {string} [s3Prefix]
+ * @property {string} [s3AccessKey]
+ * @property {string} [s3SecretKey]
+ * @property {boolean} [s3PathStyle]
+ * @property {number} [keepCount] - Retention & sync status metadata
+ * @property {string} [lastSyncAt]
+ * @property {string} [lastSyncAction] - "uploaded" | "restored" | "error"
+ * @property {string} [lastSyncError]
+ */
+
+/**
+ * Config is the persisted root configuration document.
+ * @typedef {Object} Config
+ * @property {ProxyNode[] | null} proxies
+ * @property {Subscription[] | null} subscriptions
+ * @property {ProxyGraph[] | null} proxyGraphs
+ * @property {ProxyGroup[] | null} [proxyGroups] - legacy migration-only
+ * @property {RoutingRule[] | null} rules
+ * @property {DNSConfig} dns
+ * @property {StaticDNSRule[] | null} staticDns
+ * @property {string[] | null} excludedDomains
+ * @property {AppSettings} settings
+ */
+
+/**
  * ConnectionLog represents a historical connection routing decision.
  * @typedef {Object} ConnectionLog
  * @property {string} id
@@ -385,6 +440,22 @@
  * @property {LoadBalanceConfig | null} [loadBalance]
  * @property {GraphCanvasNode[] | null} nodes
  * @property {GraphEdge[] | null} edges
+ */
+
+/**
+ * ProxyGroup is the legacy flat load-balance or multi-hop chain proxy group model.
+ * Kept solely for migrating older SQLite databases and config.json files to ProxyGraph.
+ * @typedef {Object} ProxyGroup
+ * @property {string} id
+ * @property {string} name
+ * @property {string} mode - load-balance | chain
+ * @property {string} strategy - round-robin | least-conn | lowest-latency | random
+ * @property {string[] | null} members
+ * @property {string} [remark]
+ * @property {number} [probeIntervalSec] - health-check interval in seconds for lowest-latency (0 = manual only)
+ * @property {string} [probeMethod] - http | tcp
+ * @property {string} [probeUrl] - optional override for settings.LatencyTestURL
+ * @property {number} [toleranceMs] - switch threshold in ms to avoid flapping
  */
 
 /**

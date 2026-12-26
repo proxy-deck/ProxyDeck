@@ -6,6 +6,7 @@ import { api, isWailsRuntime } from '../api/client';
 import { formatBytes, PRIMARY_COLORS } from '../utils/format';
 import { DEFAULT_SETTINGS } from '../constants/defaults';
 import { defaultFlagFontId, FLAG_FONT_OPTIONS, flagFontStack, resolveFlagFont } from '../constants/flagFonts';
+import { BackupSection } from './BackupSection';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -21,6 +22,7 @@ interface SettingsViewProps {
   helperAction?: 'install' | 'uninstall' | null;
   onInstallHelper: () => Promise<void>;
   onUninstallHelper: () => Promise<void>;
+  onConfigRestored: () => Promise<void>;
 }
 
 const GEO_FILE_HINTS: Record<string, string> = {
@@ -52,6 +54,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   helperAction = null,
   onInstallHelper,
   onUninstallHelper,
+  onConfigRestored,
 }) => {
   const { token } = useThemeToken();
   const { message } = useApp();
@@ -718,6 +721,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Cloud Backup & Restore */}
+      <BackupSection
+        primaryColor={settingsDraft.primaryColor}
+        onConfigRestored={onConfigRestored}
+      />
 
       {/* GeoDB */}
       <section className="space-y-2">

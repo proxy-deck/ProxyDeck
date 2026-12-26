@@ -4,10 +4,14 @@ import * as ProxySvc from '../bindings/proxydeck/internal/service/proxyservice.j
 import * as RuleSvc from '../bindings/proxydeck/internal/service/ruleservice.js';
 import * as ConnSvc from '../bindings/proxydeck/internal/service/connectionservice.js';
 import * as DNSSvc from '../bindings/proxydeck/internal/service/dnsservice.js';
+import * as BackupSvc from '../bindings/proxydeck/internal/service/backupservice.js';
 import type {
   ActiveConnection,
   AddSubscriptionRequest,
   AppSettings,
+  BackupEnvironmentInfo,
+  BackupSnapshotInfo,
+  BackupTarget,
   ConnectionLog,
   ConnectionLogPage,
   ConnectionLogQuery,
@@ -241,6 +245,38 @@ export const api = {
     listExcluded: async (): Promise<string[]> => ((await DNSSvc.ListExcluded()) || []) as string[],
     addExcluded: async (pattern: string): Promise<string[]> => ((await DNSSvc.AddExcluded(pattern)) || []) as string[],
     removeExcluded: async (pattern: string): Promise<string[]> => ((await DNSSvc.RemoveExcluded(pattern)) || []) as string[],
+  },
+  backup: {
+    getEnvironmentInfo: async (): Promise<BackupEnvironmentInfo> =>
+      (await BackupSvc.GetEnvironmentInfo()) as unknown as BackupEnvironmentInfo,
+    listTargets: async (): Promise<BackupTarget[]> =>
+      ((await BackupSvc.ListTargets()) || []) as unknown as BackupTarget[],
+    saveTarget: async (target: BackupTarget): Promise<BackupTarget[]> =>
+      ((await BackupSvc.SaveTarget(target as never)) || []) as unknown as BackupTarget[],
+    toggleTarget: async (id: string, enabled: boolean): Promise<BackupTarget[]> =>
+      ((await BackupSvc.ToggleTarget(id, enabled)) || []) as unknown as BackupTarget[],
+    deleteTarget: async (id: string): Promise<BackupTarget[]> =>
+      ((await BackupSvc.DeleteTarget(id)) || []) as unknown as BackupTarget[],
+    testTarget: (target: BackupTarget): Promise<void> =>
+      BackupSvc.TestTarget(target as never),
+    upload: async (targetId: string): Promise<BackupSnapshotInfo> =>
+      (await BackupSvc.UploadBackup(targetId)) as unknown as BackupSnapshotInfo,
+    listSnapshots: async (targetId: string): Promise<BackupSnapshotInfo[]> =>
+      ((await BackupSvc.ListSnapshots(targetId)) || []) as unknown as BackupSnapshotInfo[],
+    restore: async (targetId: string, key: string): Promise<void> => {
+      await BackupSvc.RestoreBackup(targetId, key);
+    },
+    deleteSnapshot: (targetId: string, key: string): Promise<void> =>
+      BackupSvc.DeleteSnapshot(targetId, key),
+  },
+  subscribeBackupUpdated: (cb: (targets: BackupTarget[]) => void): (() => void) => {
+    try {
+      return Events.On('backup:updated', (evt: { data: BackupTarget[] }) => {
+        if (Array.isArray(evt?.data)) cb(evt.data);
+      });
+    } catch {
+      return () => {};
+    }
   },
   subscribeTelemetry: (cb: (snap: TelemetrySnapshot) => void): (() => void) => {
     try {

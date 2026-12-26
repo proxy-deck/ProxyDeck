@@ -53,6 +53,7 @@ func main() {
 		subMgr        *subscription.Manager
 		proxySvc      *service.ProxyService
 		appSvc        *service.AppService
+		backupSvc     *service.BackupService
 		trk           *tracker.Tracker
 		taskbarWidget *sys.TaskbarWidget
 	)
@@ -86,6 +87,9 @@ func main() {
 			}
 			if trk != nil {
 				trk.Stop()
+			}
+			if backupSvc != nil {
+				backupSvc.Stop()
 			}
 			if subMgr != nil {
 				subMgr.Stop()
@@ -152,20 +156,49 @@ func main() {
 	ruleSvc.SetDialer(hooks.DialContext)
 	connSvc := service.NewConnectionService(trk, helperClient)
 	dnsSvc := service.NewDNSService(store, dnsEng, helperClient)
+	backupSvc = service.NewBackupService(store, db)
 
 	app.RegisterService(application.NewService(appSvc))
 	app.RegisterService(application.NewService(proxySvc))
 	app.RegisterService(application.NewService(ruleSvc))
 	app.RegisterService(application.NewService(connSvc))
 	app.RegisterService(application.NewService(dnsSvc))
+	app.RegisterService(application.NewService(backupSvc))
+
+	backupSvc.SetOnRestore(func(restored model.Config) {
+		if err := registry.Rebuild(restored.Proxies, restored.ProxyGraphs, restored.Subscriptions); err != nil {
+			slog.Warn("rebuild proxy registry after restore warning", "error", err)
+		}
+		ruleEng.SetRules(restored.Rules)
+		ruleEng.SetSubscriptionPolicies(restored.Subscriptions, restored.Proxies, mihomoHome)
+		if err := dnsEng.UpdateConfig(restored.DNS); err != nil {
+			slog.Warn("update dns config after restore warning", "error", err)
+		}
+		dnsEng.SetStaticRules(restored.StaticDNS)
+		dnsEng.SetExcluded(restored.ExcludedDomains)
+		dnsEng.SetLogRetention(restored.Settings.LogRetention)
+		trk.SetLogRetention(restored.Settings.LogRetention)
+		if taskbarWidget != nil {
+			taskbarWidget.SetPrimaryColor(restored.Settings.PrimaryColor)
+			taskbarWidget.SetVisible(restored.Settings.ShowTaskbarSpeed)
+		}
+		appSvc.SyncHelperConfig()
+	})
 
 	proxySvc.SetOnChange(func() {
 		latest := store.Get()
 		ruleEng.SetSubscriptionPolicies(latest.Subscriptions, latest.Proxies, mihomoHome)
 		appSvc.SyncHelperConfig()
+		backupSvc.TriggerAutoSync()
 	})
-	ruleSvc.SetOnChange(appSvc.SyncHelperConfig)
-	dnsSvc.SetOnChange(appSvc.SyncHelperConfig)
+	ruleSvc.SetOnChange(func() {
+		appSvc.SyncHelperConfig()
+		backupSvc.TriggerAutoSync()
+	})
+	dnsSvc.SetOnChange(func() {
+		appSvc.SyncHelperConfig()
+		backupSvc.TriggerAutoSync()
+	})
 
 	// Start background subscription auto-sync and proxy group health probing.
 	subMgr.StartAutoSync(proxySvc.ListSubscriptions, func(id string) {
@@ -215,6 +248,9 @@ func main() {
 		app.Event.Emit(name, data)
 	})
 	ruleSvc.SetEventEmitter(func(name string, data any) {
+		app.Event.Emit(name, data)
+	})
+	backupSvc.SetEventEmitter(func(name string, data any) {
 		app.Event.Emit(name, data)
 	})
 	appSvc.AttachWails(app, win)

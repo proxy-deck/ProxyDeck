@@ -155,6 +155,12 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_dns_logs_mode ON dns_logs(mode)`,
 	`CREATE INDEX IF NOT EXISTS idx_dns_logs_domain ON dns_logs(domain)`,
 	`CREATE INDEX IF NOT EXISTS idx_dns_logs_created_at ON dns_logs(created_at DESC)`,
+	`CREATE TABLE IF NOT EXISTS backup_targets (
+		id          TEXT PRIMARY KEY,
+		config_json TEXT NOT NULL,
+		sort_order  INTEGER NOT NULL DEFAULT 0,
+		updated_at  INTEGER NOT NULL
+	)`,
 }
 
 func (d *DB) migrate() error {

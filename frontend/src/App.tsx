@@ -1401,6 +1401,7 @@ const ProxyDeckShell: React.FC<{
                 message.error(String(err));
               }
             }}
+            onConfigRestored={loadAll}
           />
         )}
         </div>

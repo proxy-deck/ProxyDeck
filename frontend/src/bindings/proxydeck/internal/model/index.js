@@ -20,6 +20,26 @@ import * as $models from "./models.js";
  */
 
 /**
+ * BackupEnvironmentInfo reports platform availability for backup providers.
+ * @typedef {$models.BackupEnvironmentInfo} BackupEnvironmentInfo
+ */
+
+/**
+ * BackupSnapshotInfo describes a remote backup file stored in iCloud or S3.
+ * @typedef {$models.BackupSnapshotInfo} BackupSnapshotInfo
+ */
+
+/**
+ * BackupTarget represents a configured cloud backup destination.
+ * @typedef {$models.BackupTarget} BackupTarget
+ */
+
+/**
+ * Config is the persisted root configuration document.
+ * @typedef {$models.Config} Config
+ */
+
+/**
  * ConnectionLog represents a historical connection routing decision.
  * @typedef {$models.ConnectionLog} ConnectionLog
  */
@@ -153,6 +173,12 @@ import * as $models from "./models.js";
 /**
  * ProxyGraph is a reusable single-entry, single-exit proxy canvas asset.
  * @typedef {$models.ProxyGraph} ProxyGraph
+ */
+
+/**
+ * ProxyGroup is the legacy flat load-balance or multi-hop chain proxy group model.
+ * Kept solely for migrating older SQLite databases and config.json files to ProxyGraph.
+ * @typedef {$models.ProxyGroup} ProxyGroup
  */
 
 /**

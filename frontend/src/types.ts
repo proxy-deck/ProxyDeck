@@ -501,3 +501,40 @@ export type ProxyPoolSubTab = 'subs' | 'nodes' | 'groups';
 export type RulesSubTab = 'rules' | 'sub-rules';
 export type ConnectionsSubTab = 'active' | 'logs';
 export type DnsSubTab = 'logs' | 'cache' | 'static' | 'exclude';
+
+export type BackupProvider = 'icloud' | 's3';
+
+export interface BackupTarget {
+  id: string;
+  name: string;
+  provider: BackupProvider | string;
+  enabled: boolean;
+  autoSync: boolean;
+  configured: boolean;
+  icloudSubdir?: string;
+  s3Endpoint?: string;
+  s3Region?: string;
+  s3Bucket?: string;
+  s3Prefix?: string;
+  s3AccessKey?: string;
+  s3SecretKey?: string;
+  s3PathStyle?: boolean;
+  keepCount?: number;
+  lastSyncAt?: string;
+  lastSyncAction?: 'uploaded' | 'restored' | 'error' | string;
+  lastSyncError?: string;
+}
+
+export interface BackupSnapshotInfo {
+  key: string;
+  name: string;
+  sizeBytes: number;
+  createdAt: string;
+  device?: string;
+}
+
+export interface BackupEnvironmentInfo {
+  os: string;
+  icloudAvailable: boolean;
+  icloudRoot?: string;
+}
