@@ -3,6 +3,9 @@ import { Button, Empty, Input, Modal, Select, Tag, Tooltip, useThemeToken } from
 import { ArrowDown, ArrowUp, Ban, Check, ChevronsUpDown, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
+import { useTelemetryStore, type ProxyLatencyEntry } from '../stores';
+
+const EMPTY_LATENCIES: Record<string, ProxyLatencyEntry> = {};
 
 const TARGET_TRIGGER_TONES: Record<string, { dot: string; text: string }> = {
   green: { dot: 'bg-emerald-500', text: 'text-emerald-700 dark:text-emerald-400' },
@@ -108,7 +111,7 @@ const latencySortValue = (latency?: number) => {
 export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   open,
   value,
-  proxies,
+  proxies: rawProxies,
   proxyGraphs,
   subscriptions,
   allowReject = true,
@@ -117,6 +120,18 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   onCancel,
 }) => {
   const { token } = useThemeToken();
+  const proxyLatencies = useTelemetryStore((s) => (open ? s.proxyLatencies : EMPTY_LATENCIES));
+  const proxies = useMemo(() => {
+    if (!open || proxyLatencies === EMPTY_LATENCIES) return rawProxies;
+    let changed = false;
+    const merged = rawProxies.map((p) => {
+      const live = proxyLatencies[p.id];
+      if (!live || p.latency === live.latency) return p;
+      changed = true;
+      return { ...p, latency: live.latency, status: live.status, lastError: live.lastError };
+    });
+    return changed ? merged : rawProxies;
+  }, [open, rawProxies, proxyLatencies]);
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | EntryKind>('all');
   const [sectionFilter, setSectionFilter] = useState('all');

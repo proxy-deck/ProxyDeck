@@ -20,6 +20,36 @@ import { isCatchAllRule, latencyColorClass } from '../utils/format';
 import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 import { RuleModal, setLastRuleTarget } from './RuleModal';
+import { useTelemetryStore } from '../stores';
+
+const RuleHitsCell: React.FC<{
+  ruleId: string;
+  initialHits: number;
+  onJumpConnections: () => void;
+}> = ({ ruleId, initialHits, onJumpConnections }) => {
+  const hits = useTelemetryStore((s) => s.ruleHits[ruleId] ?? initialHits);
+  const activeCnt = useTelemetryStore((s) => s.activeConnCountByRule[ruleId] || 0);
+  return (
+    <div className="tabular-nums text-right">
+      <div className="font-mono text-xs">{(hits || 0).toLocaleString()}</div>
+      {activeCnt > 0 ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onJumpConnections();
+          }}
+          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#389e0d] hover:underline cursor-pointer bg-transparent border-0 p-0"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-[#52c41a]" />
+          {activeCnt} 活跃
+        </button>
+      ) : (
+        <div className="mt-0.5 text-[11px] font-mono opacity-40">0 活跃</div>
+      )}
+    </div>
+  );
+};
 
 const getRuleName = (rule: RoutingRule): string => {
   const explicit = (rule.name || '').trim();
@@ -37,7 +67,6 @@ interface RulesViewProps {
   proxies: ProxyNode[];
   proxyGraphs: ProxyGraph[];
   subscriptions: Subscription[];
-  activeConnCountByRule: Record<string, number>;
   resolveTargetLabel: (id: string) => string;
   resolveTargetColor: (id: string) => string;
   highlightedRuleId?: string | null;
@@ -56,7 +85,6 @@ export const RulesView: React.FC<RulesViewProps> = ({
   proxies,
   proxyGraphs,
   subscriptions,
-  activeConnCountByRule,
   resolveTargetLabel,
   resolveTargetColor,
   highlightedRuleId = null,
@@ -416,26 +444,12 @@ export const RulesView: React.FC<RulesViewProps> = ({
         meta: { align: 'right' },
         cell: ({ row }) => {
           const rule = row.original;
-          const activeCnt = activeConnCountByRule[rule.id] || 0;
           return (
-            <div className="tabular-nums text-right">
-              <div className="font-mono text-xs">{(rule.hits || 0).toLocaleString()}</div>
-              {activeCnt > 0 ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onJumpConnections();
-                  }}
-                  className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#389e0d] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#52c41a]" />
-                  {activeCnt} 活跃
-                </button>
-              ) : (
-                <div className="mt-0.5 text-[11px] font-mono opacity-40">0 活跃</div>
-              )}
-            </div>
+            <RuleHitsCell
+              ruleId={rule.id}
+              initialHits={rule.hits || 0}
+              onJumpConnections={onJumpConnections}
+            />
           );
         },
       },
@@ -484,7 +498,6 @@ export const RulesView: React.FC<RulesViewProps> = ({
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      activeConnCountByRule,
       canDrag,
       modal,
       onDeleteRule,

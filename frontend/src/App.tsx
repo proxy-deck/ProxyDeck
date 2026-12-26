@@ -7,117 +7,558 @@ import { SubNavBar, type SubNavItem } from './components/SubNavBar';
 import { TunStoppedBanner } from './components/TunStoppedBanner';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RulesView } from './views/RulesView';
-import { SubscriptionRulesView } from './views/SubscriptionRulesView';
 import { RuleModal } from './views/RuleModal';
 import { ConnectionsView } from './views/ConnectionsView';
 import { DnsView } from './views/DnsView';
 import { SettingsView } from './views/SettingsView';
-import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS } from './constants/defaults';
 import { buildDevMockData } from './constants/devMockData';
 import { flagFontFamily, flagFontStack } from './constants/flagFonts';
-import { countTotalEffectiveSubRules } from './utils/clashRules';
+import { useConfigStore, useProxiesWithLatency, useTelemetryStore, useUIStore } from './stores';
 import type {
-  ActiveConnection,
-  AppSettings,
-  ConnectionLog,
-  ConnectionLogQuery,
   ConnectionsSubTab,
-  DNSCacheEntry,
-  DNSConfig,
-  DNSLogEntry,
-  DNSLogQuery,
   DnsSubTab,
-  GraphRuntimeState,
   GraphTestOptions,
-  NavKey,
   ProxyGraph,
   ProxyNode,
   ProxyPoolSubTab,
   RoutingRule,
-  RulesSubTab,
-  RuntimeInfo,
-  StaticDNSRule,
   Subscription,
-  SubscriptionRulePatch,
-  SubscriptionRulePatchInfo,
-  TrafficPoint,
 } from './types';
 
-const ProxyDeckShell: React.FC<{
-  settings: AppSettings;
-  setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
-}> = ({ settings, setSettings }) => {
-  const { message, modal } = useApp();
-  const { token } = useThemeToken();
-  const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-  const [activeNav, setActiveNav] = useState<NavKey>('proxies');
-  const [proxySubTab, setProxySubTab] = useState<ProxyPoolSubTab>('subs');
-  const [rulesSubTab, setRulesSubTab] = useState<RulesSubTab>('rules');
-  const [connSubTab, setConnSubTab] = useState<ConnectionsSubTab>('active');
-  const [dnsSubTab, setDnsSubTab] = useState<DnsSubTab>('logs');
-  const [proxyGraphResetSeq, setProxyGraphResetSeq] = useState(0);
-  const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo>(DEFAULT_RUNTIME);
-  const [runtimeLoaded, setRuntimeLoaded] = useState(() => !isWailsRuntime());
-  const [tunLoading, setTunLoading] = useState(false);
-  const [helperAction, setHelperAction] = useState<'install' | 'uninstall' | null>(null);
+/** Polls SQLite connection/DNS logs only while those pages are active, isolated from ProxyDeckShell. */
+const TelemetryLogPoller: React.FC = () => {
+  const activeNav = useUIStore((s) => s.activeNav);
+  const connLogQuery = useTelemetryStore((s) => s.connLogQuery);
+  const dnsLogQuery = useTelemetryStore((s) => s.dnsLogQuery);
 
-  const [proxies, setProxies] = useState<ProxyNode[]>([]);
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-  const [proxyGraphs, setProxyGraphs] = useState<ProxyGraph[]>([]);
-  const [graphRuntimeStates, setGraphRuntimeStates] = useState<Record<string, GraphRuntimeState>>({});
-  const [rules, setRules] = useState<RoutingRule[]>([]);
-  const [connections, setConnections] = useState<ActiveConnection[]>([]);
-  const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
-  const [connLogMeta, setConnLogMeta] = useState({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0, proxyCount: 0, directCount: 0 });
-  const [connLogQuery, setConnLogQuery] = useState<ConnectionLogQuery>({ limit: 100 });
-  const [dnsConfig, setDnsConfig] = useState<DNSConfig>(DEFAULT_DNS);
-  const [dnsLogs, setDnsLogs] = useState<DNSLogEntry[]>([]);
-  const [dnsLogMeta, setDnsLogMeta] = useState({ total: 0, allTotal: 0 });
-  const [dnsLogQuery, setDnsLogQuery] = useState<DNSLogQuery>({ limit: 100 });
-  const [dnsCache, setDnsCache] = useState<DNSCacheEntry[]>([]);
-  const [staticDns, setStaticDns] = useState<StaticDNSRule[]>([]);
-  const [excludedDomains, setExcludedDomains] = useState<string[]>([
-    '*.lan',
-    '*.local',
-    'localhost',
-    '*.home.arpa',
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    if (activeNav !== 'connections' && activeNav !== 'dns') return;
+    let cancelled = false;
+    const refresh = () => {
+      const tel = useTelemetryStore.getState();
+      if (activeNav === 'connections') {
+        api.conn
+          .queryLogs(connLogQuery)
+          .then((page) => {
+            if (!cancelled) {
+              tel.setConnLogs(page.items, {
+                total: page.total,
+                groupTotal: page.groupTotal ?? 0,
+                allTotal: page.allTotal,
+                blockedCount: page.blockedCount,
+                proxyCount: page.proxyCount,
+                directCount: page.directCount,
+              });
+            }
+          })
+          .catch(() => {});
+      } else {
+        api.dns
+          .queryLogs(dnsLogQuery)
+          .then((page) => {
+            if (!cancelled) {
+              tel.setDnsLogs(page.items, { total: page.total, allTotal: page.allTotal });
+            }
+          })
+          .catch(() => {});
+        api.dns
+          .listCache()
+          .then((items) => {
+            if (!cancelled) tel.setDnsCache(items);
+          })
+          .catch(() => {});
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeNav, connLogQuery, dnsLogQuery]);
+
+  return null;
+};
+
+/** Sub-nav bar isolated from ProxyDeckShell so telemetry count ticks never re-render the shell. */
+const AppSubNavBar: React.FC = () => {
+  const activeNav = useUIStore((s) => s.activeNav);
+  const proxySubTab = useUIStore((s) => s.proxySubTab);
+  const connSubTab = useUIStore((s) => s.connSubTab);
+  const dnsSubTab = useUIStore((s) => s.dnsSubTab);
+  const setProxySubTab = useUIStore((s) => s.setProxySubTab);
+  const setConnSubTab = useUIStore((s) => s.setConnSubTab);
+  const setDnsSubTab = useUIStore((s) => s.setDnsSubTab);
+  const bumpProxyGraphResetSeq = useUIStore((s) => s.bumpProxyGraphResetSeq);
+
+  const primaryColor = useConfigStore((s) => s.settings.primaryColor);
+  const subscriptions = useConfigStore((s) => s.subscriptions);
+  const proxiesCount = useConfigStore((s) => s.proxies.length);
+  const proxyGraphsCount = useConfigStore((s) => s.proxyGraphs.length);
+  const rulesCount = useConfigStore((s) => s.rules.length);
+  const staticDnsCount = useConfigStore((s) => s.staticDns.length);
+  const excludedDomainsCount = useConfigStore((s) => s.excludedDomains.length);
+
+  // Only subscribe to high-frequency counts when on their respective tabs.
+  const activeConnCount = useTelemetryStore((s) =>
+    activeNav === 'connections' ? s.connections.length : 0
+  );
+  const connLogAllTotal = useTelemetryStore((s) =>
+    activeNav === 'connections' ? s.connLogMeta.allTotal : 0
+  );
+  const dnsLogAllTotal = useTelemetryStore((s) =>
+    activeNav === 'dns' ? s.dnsLogMeta.allTotal : 0
+  );
+  const dnsCacheCount = useTelemetryStore((s) =>
+    activeNav === 'dns' ? s.dnsCache.length : 0
+  );
+
+  const subNav = useMemo<{
+    items: SubNavItem[];
+    activeKey: string;
+    onSelect: (key: string) => void;
+  } | null>(() => {
+    if (activeNav === 'proxies') {
+      return {
+        items: [
+          { key: 'subs', label: 'Clash 订阅源', count: subscriptions.length },
+          { key: 'nodes', label: '代理节点', count: proxiesCount },
+          { key: 'groups', label: '代理图', count: proxyGraphsCount },
+        ],
+        activeKey: proxySubTab,
+        onSelect: (key) => {
+          if (key === 'groups' && proxySubTab === 'groups') {
+            bumpProxyGraphResetSeq();
+            return;
+          }
+          setProxySubTab(key as ProxyPoolSubTab);
+        },
+      };
+    }
+    if (activeNav === 'rules') {
+      return {
+        items: [{ key: 'rules', label: '分流规则引擎', count: rulesCount }],
+        activeKey: 'rules',
+        onSelect: () => {},
+      };
+    }
+    if (activeNav === 'connections') {
+      return {
+        items: [
+          { key: 'active', label: '活跃连接', count: activeConnCount },
+          { key: 'logs', label: '连接日志', count: connLogAllTotal },
+        ],
+        activeKey: connSubTab,
+        onSelect: (key) => setConnSubTab(key as ConnectionsSubTab),
+      };
+    }
+    if (activeNav === 'dns') {
+      return {
+        items: [
+          { key: 'logs', label: 'DNS 请求日志', count: dnsLogAllTotal },
+          { key: 'cache', label: '本地 DNS 缓存', count: dnsCacheCount },
+          { key: 'static', label: '固定 DNS 解析', count: staticDnsCount },
+          { key: 'exclude', label: '排除域名', count: excludedDomainsCount },
+        ],
+        activeKey: dnsSubTab,
+        onSelect: (key) => setDnsSubTab(key as DnsSubTab),
+      };
+    }
+    return null;
+  }, [
+    activeNav,
+    proxySubTab,
+    connSubTab,
+    dnsSubTab,
+    subscriptions.length,
+    proxiesCount,
+    proxyGraphsCount,
+    rulesCount,
+    activeConnCount,
+    connLogAllTotal,
+    dnsLogAllTotal,
+    dnsCacheCount,
+    staticDnsCount,
+    excludedDomainsCount,
+    bumpProxyGraphResetSeq,
+    setProxySubTab,
+    setConnSubTab,
+    setDnsSubTab,
   ]);
 
-  const [upRate, setUpRate] = useState(0);
-  const [downRate, setDownRate] = useState(0);
-  const [totalUpBytes, setTotalUpBytes] = useState(0);
-  const [totalDownBytes, setTotalDownBytes] = useState(0);
-  const [trafficRange, setTrafficRange] = useState('1m');
-  const [trafficHistory, setTrafficHistory] = useState<TrafficPoint[]>([]);
-  const [livePaused, setLivePaused] = useState(false);
-  const [presetRuleDraft, setPresetRuleDraft] = useState<Partial<RoutingRule> | null>(null);
-  const [highlightedRuleId, setHighlightedRuleId] = useState<string | null>(null);
-  const clearHighlightedRule = useCallback(() => setHighlightedRuleId(null), []);
+  if (!subNav) return null;
+  return (
+    <SubNavBar
+      key={activeNav}
+      items={subNav.items}
+      activeKey={subNav.activeKey}
+      primaryColor={primaryColor}
+      onSelect={subNav.onSelect}
+    />
+  );
+};
+
+/** Connects ProxyPoolView to live proxyLatencies & graphRuntimeStates without re-rendering ProxyDeckShell. */
+const ConnectedProxyPoolView: React.FC<
+  Omit<React.ComponentProps<typeof ProxyPoolView>, 'proxies' | 'graphRuntimeStates'>
+> = (props) => {
+  const baseProxies = useConfigStore((s) => s.proxies);
+  const proxies = useProxiesWithLatency(baseProxies);
+  const graphRuntimeStates = useTelemetryStore((s) => s.graphRuntimeStates);
+  return <ProxyPoolView {...props} proxies={proxies} graphRuntimeStates={graphRuntimeStates} />;
+};
+
+/** Connects ConnectionsView to high-frequency telemetry without re-rendering ProxyDeckShell. */
+const ConnectedConnectionsView: React.FC<{
+  resolveTargetLabel: (id: string) => string;
+  resolveTargetColor: (id: string) => string;
+}> = ({ resolveTargetLabel, resolveTargetColor }) => {
+  const { message } = useApp();
+  const activeTab = useUIStore((s) => s.connSubTab);
+  const setPresetRuleDraft = useUIStore((s) => s.setPresetRuleDraft);
+  const dnsMode = useConfigStore((s) => s.dnsConfig.mode);
+  const primaryColor = useConfigStore((s) => s.settings.primaryColor);
+
+  const connections = useTelemetryStore((s) => s.connections);
+  const upRate = useTelemetryStore((s) => s.upRate);
+  const downRate = useTelemetryStore((s) => s.downRate);
+  const totalUpBytes = useTelemetryStore((s) => s.totalUpBytes);
+  const totalDownBytes = useTelemetryStore((s) => s.totalDownBytes);
+  const trafficRange = useTelemetryStore((s) => s.trafficRange);
+  const trafficHistory = useTelemetryStore((s) => s.trafficHistory);
+  const livePaused = useTelemetryStore((s) => s.livePaused);
+  const connLogs = useTelemetryStore((s) => s.connLogs);
+  const connLogMeta = useTelemetryStore((s) => s.connLogMeta);
+  const toggleLivePaused = useTelemetryStore((s) => s.toggleLivePaused);
+  const setTrafficRange = useTelemetryStore((s) => s.setTrafficRange);
+  const setTrafficHistory = useTelemetryStore((s) => s.setTrafficHistory);
+  const setConnections = useTelemetryStore((s) => s.setConnections);
+  const setConnLogQuery = useTelemetryStore((s) => s.setConnLogQuery);
+  const clearConnLogs = useTelemetryStore((s) => s.clearConnLogs);
+
+  return (
+    <ConnectionsView
+      activeTab={activeTab}
+      connections={connections}
+      dnsMode={dnsMode}
+      upRate={upRate}
+      downRate={downRate}
+      totalUpBytes={totalUpBytes}
+      totalDownBytes={totalDownBytes}
+      trafficRange={trafficRange}
+      trafficHistory={trafficHistory}
+      livePaused={livePaused}
+      primaryColor={primaryColor}
+      onTogglePause={toggleLivePaused}
+      onChangeRange={async (range) => {
+        setTrafficRange(range);
+        if (isWailsRuntime()) {
+          setTrafficHistory(await api.conn.getHistory(range));
+        }
+      }}
+      onCloseConn={async (id) => {
+        try {
+          if (isWailsRuntime()) {
+            await api.conn.close(id);
+            setConnections(await api.conn.listActive());
+          }
+          message.info('已断开该连接');
+        } catch (err) {
+          message.error(`断开连接失败：${formatErr(err)}`);
+        }
+      }}
+      onCloseAll={async () => {
+        try {
+          if (isWailsRuntime()) {
+            await api.conn.closeAll();
+            setConnections([]);
+          }
+          message.info('已断开全部活跃连接');
+        } catch (err) {
+          message.error(`断开全部连接失败：${formatErr(err)}`);
+        }
+      }}
+      onKillProcess={async (conn) => {
+        if (isWailsRuntime()) {
+          try {
+            const closed = await api.conn.killProcess(conn.pid);
+            setConnections(await api.conn.listActive());
+            message.info(`已结束 ${conn.process} (PID ${conn.pid})，断开 ${closed} 条连接`);
+          } catch (err) {
+            message.error(`结束进程失败：${String(err)}`);
+          }
+        }
+      }}
+      onQuickAddRule={(conn) => {
+        setPresetRuleDraft({
+          name: `${conn.process || conn.domain} → ${conn.domain}`,
+          processes: conn.process ? [conn.process] : [],
+          dests: [conn.domain],
+          target: conn.target,
+          note: '',
+        });
+      }}
+      resolveTargetLabel={resolveTargetLabel}
+      resolveTargetColor={resolveTargetColor}
+      logs={connLogs}
+      totalLogCount={connLogMeta.total}
+      groupTotal={connLogMeta.groupTotal}
+      allTotalLogCount={connLogMeta.allTotal}
+      blockedCount={connLogMeta.blockedCount}
+      proxyCount={connLogMeta.proxyCount}
+      directCount={connLogMeta.directCount}
+      onLogQueryChange={setConnLogQuery}
+      onClearLogs={async () => {
+        try {
+          if (isWailsRuntime()) await api.conn.clearLogs();
+          clearConnLogs();
+          message.info('已清空连接日志');
+        } catch (err) {
+          message.error(`清空连接日志失败：${formatErr(err)}`);
+        }
+      }}
+      onQuickAddLogRule={(log, mode) => {
+        setPresetRuleDraft({
+          name: mode === 'DOMAIN' ? `${log.process} → ${log.domain}` : `${log.process} 放行`,
+          processes: [log.process],
+          dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
+          note: '',
+        });
+      }}
+    />
+  );
+};
+
+/** Connects DnsView to high-frequency DNS logs/cache without re-rendering ProxyDeckShell. */
+const ConnectedDnsView: React.FC = () => {
+  const { message } = useApp();
+  const activeTab = useUIStore((s) => s.dnsSubTab);
+  const dnsConfig = useConfigStore((s) => s.dnsConfig);
+  const staticDns = useConfigStore((s) => s.staticDns);
+  const excludedDomains = useConfigStore((s) => s.excludedDomains);
+  const setDnsConfig = useConfigStore((s) => s.setDnsConfig);
+  const setStaticDns = useConfigStore((s) => s.setStaticDns);
+  const setExcludedDomains = useConfigStore((s) => s.setExcludedDomains);
+
+  const dnsLogs = useTelemetryStore((s) => s.dnsLogs);
+  const dnsLogMeta = useTelemetryStore((s) => s.dnsLogMeta);
+  const dnsCache = useTelemetryStore((s) => s.dnsCache);
+  const setDnsLogQuery = useTelemetryStore((s) => s.setDnsLogQuery);
+  const clearDnsLogs = useTelemetryStore((s) => s.clearDnsLogs);
+  const setDnsCache = useTelemetryStore((s) => s.setDnsCache);
+
+  return (
+    <DnsView
+      activeTab={activeTab}
+      dnsConfig={dnsConfig}
+      dnsLogs={dnsLogs}
+      dnsLogTotal={dnsLogMeta.total}
+      dnsLogAllTotal={dnsLogMeta.allTotal}
+      onLogQueryChange={setDnsLogQuery}
+      dnsCache={dnsCache}
+      staticDns={staticDns}
+      excludedDomains={excludedDomains}
+      onSetMode={async (mode) => {
+        try {
+          if (isWailsRuntime()) {
+            setDnsConfig(await api.dns.setMode(mode));
+            setDnsCache(await api.dns.listCache());
+          } else {
+            setDnsConfig((prev) => ({ ...prev, mode }));
+          }
+          message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
+        } catch (err) {
+          message.error(`切换 DNS 模式失败：${formatErr(err)}`);
+        }
+      }}
+      onClearLogs={async () => {
+        try {
+          if (isWailsRuntime()) await api.dns.clearLogs();
+          clearDnsLogs();
+          message.info('已清空 DNS 请求日志');
+        } catch (err) {
+          message.error(`清空 DNS 日志失败：${formatErr(err)}`);
+        }
+      }}
+      onEditCache={async (domain, ip, ttl) => {
+        try {
+          if (isWailsRuntime()) {
+            await api.dns.editCache(domain, ip, ttl);
+            setDnsCache(await api.dns.listCache());
+          }
+          message.success('已更新本地 DNS 缓存');
+        } catch (err) {
+          message.error(`更新 DNS 缓存失败：${formatErr(err)}`);
+          throw err;
+        }
+      }}
+      onDeleteCache={async (domain) => {
+        try {
+          if (isWailsRuntime()) {
+            await api.dns.deleteCache(domain);
+            setDnsCache(await api.dns.listCache());
+          }
+          message.info(dnsConfig.mode === 'fake-ip' ? `已移除 ${domain} 映射` : `已移除 ${domain} 缓存`);
+        } catch (err) {
+          message.error(`移除 DNS 缓存失败：${formatErr(err)}`);
+        }
+      }}
+      onClearCache={async () => {
+        try {
+          if (isWailsRuntime()) await api.dns.clearCache();
+          setDnsCache([]);
+          message.info(dnsConfig.mode === 'fake-ip' ? '已清空 Fake-IP 映射' : '已清空本地 DNS 缓存');
+        } catch (err) {
+          message.error(`清空 DNS 缓存失败：${formatErr(err)}`);
+        }
+      }}
+      onAddStatic={async (rule) => {
+        try {
+          if (isWailsRuntime()) {
+            setStaticDns(await api.dns.addStatic(rule));
+          }
+          message.success('已添加固定 DNS 解析');
+        } catch (err) {
+          message.error(`添加固定 DNS 解析失败：${formatErr(err)}`);
+          throw err;
+        }
+      }}
+      onUpdateStatic={async (rule) => {
+        try {
+          if (isWailsRuntime()) {
+            setStaticDns(await api.dns.updateStatic(rule));
+          } else {
+            setStaticDns((prev) =>
+              prev.map((item) =>
+                item.id === rule.id
+                  ? { ...item, domain: rule.domain, ip: rule.ip, remark: rule.remark }
+                  : item
+              )
+            );
+          }
+          message.success('已更新固定 DNS 解析');
+        } catch (err) {
+          message.error(`更新固定 DNS 解析失败：${formatErr(err)}`);
+          throw err;
+        }
+      }}
+      onToggleStatic={async (id, enabled) => {
+        try {
+          if (isWailsRuntime()) {
+            setStaticDns(await api.dns.toggleStatic(id, enabled));
+          }
+        } catch (err) {
+          message.error(`切换固定 DNS 解析状态失败：${formatErr(err)}`);
+        }
+      }}
+      onDeleteStatic={async (id) => {
+        try {
+          if (isWailsRuntime()) {
+            setStaticDns(await api.dns.deleteStatic(id));
+          }
+          message.info('已删除固定解析记录');
+        } catch (err) {
+          message.error(`删除固定 DNS 解析失败：${formatErr(err)}`);
+        }
+      }}
+      onAddExcluded={async (pat) => {
+        try {
+          if (isWailsRuntime()) {
+            setExcludedDomains(await api.dns.addExcluded(pat));
+          }
+          message.success(`已排除域名模式「${pat}」`);
+        } catch (err) {
+          message.error(`添加排除域名失败：${formatErr(err)}`);
+          throw err;
+        }
+      }}
+      onRemoveExcluded={async (pat) => {
+        try {
+          if (isWailsRuntime()) {
+            setExcludedDomains(await api.dns.removeExcluded(pat));
+          }
+          message.info(`已移除排除规则「${pat}」`);
+        } catch (err) {
+          message.error(`移除排除域名失败：${formatErr(err)}`);
+        }
+      }}
+    />
+  );
+};
+
+const ProxyDeckShell: React.FC = () => {
+  const { message, modal } = useApp();
+  const { token } = useThemeToken();
+
+  const activeNav = useUIStore((s) => s.activeNav);
+  const proxySubTab = useUIStore((s) => s.proxySubTab);
+  const proxyGraphResetSeq = useUIStore((s) => s.proxyGraphResetSeq);
+  const tunLoading = useUIStore((s) => s.tunLoading);
+  const helperAction = useUIStore((s) => s.helperAction);
+  const presetRuleDraft = useUIStore((s) => s.presetRuleDraft);
+  const highlightedRuleId = useUIStore((s) => s.highlightedRuleId);
+  const isFullscreen = useUIStore((s) => s.isFullscreen);
+
+  const setActiveNav = useUIStore((s) => s.setActiveNav);
+  const setProxySubTab = useUIStore((s) => s.setProxySubTab);
+  const setConnSubTab = useUIStore((s) => s.setConnSubTab);
+  const setTunLoading = useUIStore((s) => s.setTunLoading);
+  const setHelperAction = useUIStore((s) => s.setHelperAction);
+  const setPresetRuleDraft = useUIStore((s) => s.setPresetRuleDraft);
+  const setHighlightedRuleId = useUIStore((s) => s.setHighlightedRuleId);
+  const setIsFullscreen = useUIStore((s) => s.setIsFullscreen);
+
+  const runtimeInfo = useConfigStore((s) => s.runtimeInfo);
+  const runtimeLoaded = useConfigStore((s) => s.runtimeLoaded);
+  const settings = useConfigStore((s) => s.settings);
+  const proxies = useConfigStore((s) => s.proxies);
+  const subscriptions = useConfigStore((s) => s.subscriptions);
+  const proxyGraphs = useConfigStore((s) => s.proxyGraphs);
+  const rules = useConfigStore((s) => s.rules);
+  const dnsConfig = useConfigStore((s) => s.dnsConfig);
+
+  const setRuntimeInfo = useConfigStore((s) => s.setRuntimeInfo);
+  const setRuntimeLoaded = useConfigStore((s) => s.setRuntimeLoaded);
+  const setSettings = useConfigStore((s) => s.setSettings);
+  const setProxies = useConfigStore((s) => s.setProxies);
+  const setSubscriptions = useConfigStore((s) => s.setSubscriptions);
+  const setProxyGraphs = useConfigStore((s) => s.setProxyGraphs);
+  const setRules = useConfigStore((s) => s.setRules);
+  const setDnsConfig = useConfigStore((s) => s.setDnsConfig);
+  const setStaticDns = useConfigStore((s) => s.setStaticDns);
+  const setExcludedDomains = useConfigStore((s) => s.setExcludedDomains);
+
+  const clearHighlightedRule = useCallback(() => setHighlightedRuleId(null), [setHighlightedRuleId]);
 
   const loadAll = useCallback(async () => {
+    const tel = useTelemetryStore.getState();
     if (!isWailsRuntime()) {
       if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) {
         const mock = buildDevMockData();
         setRuntimeInfo(mock.runtimeInfo);
         setSettings(mock.settings);
         setProxies(mock.proxies);
+        tel.seedProxyLatencies(mock.proxies);
         setSubscriptions(mock.subscriptions);
         setProxyGraphs(mock.proxyGraphs);
-        setGraphRuntimeStates(mock.graphRuntimeStates);
+        tel.setGraphRuntimeStates(mock.graphRuntimeStates);
         setRules(mock.rules);
-        setConnections(mock.connections);
-        setConnLogs(mock.connLogs);
-        setConnLogMeta(mock.connLogMeta);
-        setDnsLogs(mock.dnsLogs);
-        setDnsLogMeta(mock.dnsLogMeta);
-        setDnsCache(mock.dnsCache);
+        tel.seedRuleHits(mock.rules);
+        tel.setConnections(mock.connections);
+        tel.setConnLogs(mock.connLogs, mock.connLogMeta);
+        tel.setDnsLogs(mock.dnsLogs, mock.dnsLogMeta);
+        tel.setDnsCache(mock.dnsCache);
         setStaticDns(mock.staticDns);
-        setTrafficHistory(mock.trafficHistory);
-        setUpRate(mock.upRate);
-        setDownRate(mock.downRate);
-        setTotalUpBytes(mock.totalUpBytes);
-        setTotalDownBytes(mock.totalDownBytes);
+        tel.setTrafficHistory(mock.trafficHistory);
+        tel.setTrafficStats({
+          upRate: mock.upRate,
+          downRate: mock.downRate,
+          totalUpBytes: mock.totalUpBytes,
+          totalDownBytes: mock.totalDownBytes,
+        });
       }
       setRuntimeLoaded(true);
       return;
@@ -144,143 +585,75 @@ const ProxyDeckShell: React.FC<{
       setRuntimeInfo(rt);
       setSettings(st);
       setProxies(prx);
+      tel.seedProxyLatencies(prx);
       setSubscriptions(subs);
       setProxyGraphs(grps);
-      setGraphRuntimeStates(gStates);
+      tel.setGraphRuntimeStates(gStates);
       setRules(rls);
+      tel.seedRuleHits(rls);
       setDnsConfig(dnsCfg);
       setStaticDns(stDns);
       setExcludedDomains(excl);
-      setTrafficHistory(hist);
-      setConnections(conns);
-      setConnLogs(cLogs.items);
-      setConnLogMeta({ total: cLogs.total, groupTotal: cLogs.groupTotal ?? 0, allTotal: cLogs.allTotal, blockedCount: cLogs.blockedCount, proxyCount: cLogs.proxyCount, directCount: cLogs.directCount });
-      setDnsLogs(dLogs.items);
-      setDnsLogMeta({ total: dLogs.total, allTotal: dLogs.allTotal });
-      setDnsCache(dCache);
+      tel.setTrafficHistory(hist);
+      tel.setConnections(conns);
+      tel.setConnLogs(cLogs.items, {
+        total: cLogs.total,
+        groupTotal: cLogs.groupTotal ?? 0,
+        allTotal: cLogs.allTotal,
+        blockedCount: cLogs.blockedCount,
+        proxyCount: cLogs.proxyCount,
+        directCount: cLogs.directCount,
+      });
+      tel.setDnsLogs(dLogs.items, { total: dLogs.total, allTotal: dLogs.allTotal });
+      tel.setDnsCache(dCache);
     } catch (err) {
       message.error(`初始化数据失败：${String(err)}`);
     } finally {
       setRuntimeLoaded(true);
     }
-  }, [message, setSettings]);
+  }, [
+    message,
+    setDnsConfig,
+    setExcludedDomains,
+    setProxies,
+    setProxyGraphs,
+    setRules,
+    setRuntimeInfo,
+    setRuntimeLoaded,
+    setSettings,
+    setStaticDns,
+    setSubscriptions,
+  ]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
-  // Subscribe to Wails 1s telemetry snapshot.
+  // Subscribe to Wails 1s telemetry snapshot (writes directly to Zustand without re-rendering ProxyDeckShell).
   useEffect(() => {
     if (!isWailsRuntime()) return;
-    const unsub = api.subscribeTelemetry((snap) => {
-      setRuntimeLoaded(true);
-      setRuntimeInfo((prev) =>
-        prev.tunRunning === snap.tunRunning ? prev : { ...prev, tunRunning: snap.tunRunning }
-      );
-      if (livePaused) return;
-      setUpRate(snap.upRate || 0);
-      setDownRate(snap.downRate || 0);
-      setTotalUpBytes(snap.totalUpBytes || 0);
-      setTotalDownBytes(snap.totalDownBytes || 0);
-      setConnections(snap.connections || []);
-      if (snap.ruleHits) {
-        setRules((prev) => {
-          let changed = false;
-          const next = prev.map((r) => {
-            const hit = snap.ruleHits[r.id];
-            if (hit !== undefined && hit !== r.hits) {
-              changed = true;
-              return { ...r, hits: hit };
-            }
-            return r;
-          });
-          return changed ? next : prev;
-        });
-      }
-      if (trafficRange === '1m' && snap.latestPoint) {
-        setTrafficHistory((prev) => [...prev.slice(-19), snap.latestPoint]);
-      }
+    return api.subscribeTelemetry((snap) => {
+      const cfg = useConfigStore.getState();
+      cfg.setRuntimeLoaded(true);
+      cfg.setTunRunning(snap.tunRunning);
+      useTelemetryStore.getState().applyTelemetry(snap);
     });
-    return unsub;
-  }, [livePaused, trafficRange]);
+  }, []);
 
-  // Update each proxy's latency as soon as an individual test completes.
+  // Update each proxy/graph latency directly in useTelemetryStore without mutating useConfigStore.proxies.
   useEffect(() => {
     if (!isWailsRuntime()) return;
     const unsub = api.subscribeProxyLatency((res) => {
-      const testedAt = res.lastTestedAt && res.lastTestedAt > 0 ? res.lastTestedAt : Math.floor(Date.now() / 1000);
-      setProxies((prev) =>
-        prev.map((p) =>
-          p.id === res.id
-            ? {
-                ...p,
-                latency: res.latency,
-                status: res.status,
-                lastTestedAt: testedAt,
-                lastError: res.latency > 0 ? '' : res.error || '',
-              }
-            : p
-        )
-      );
+      useTelemetryStore.getState().setProxyLatency(res);
     });
     const unsubGraph = api.subscribeGraphLatency((res) => {
-      setGraphRuntimeStates((prev) => ({
-        ...prev,
-        [res.id]: {
-          ...(prev[res.id] || { id: res.id, ready: true, latency: 0 }),
-          latency: res.latency,
-          lastTestedAt: res.lastTestedAt || Math.floor(Date.now() / 1000),
-          error: res.latency > 0 ? '' : res.error || '',
-        },
-      }));
+      useTelemetryStore.getState().setGraphLatency(res);
     });
     return () => {
       unsub();
       unsubGraph();
     };
   }, []);
-
-  // Keep connection/DNS logs (queried from SQLite) and DNS cache live while their pages are visible.
-  useEffect(() => {
-    if (!isWailsRuntime()) return;
-    if (activeNav !== 'connections' && activeNav !== 'dns') return;
-    let cancelled = false;
-    const refresh = () => {
-      if (activeNav === 'connections') {
-        api.conn
-          .queryLogs(connLogQuery)
-          .then((page) => {
-            if (!cancelled) {
-              setConnLogs(page.items);
-              setConnLogMeta({ total: page.total, groupTotal: page.groupTotal ?? 0, allTotal: page.allTotal, blockedCount: page.blockedCount, proxyCount: page.proxyCount, directCount: page.directCount });
-            }
-          })
-          .catch(() => {});
-      } else {
-        api.dns
-          .queryLogs(dnsLogQuery)
-          .then((page) => {
-            if (!cancelled) {
-              setDnsLogs(page.items);
-              setDnsLogMeta({ total: page.total, allTotal: page.allTotal });
-            }
-          })
-          .catch(() => {});
-        api.dns
-          .listCache()
-          .then((items) => {
-            if (!cancelled) setDnsCache(items);
-          })
-          .catch(() => {});
-      }
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 1000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeNav, connLogQuery, dnsLogQuery]);
 
   const effectivePlatform: 'mac' | 'win' = useMemo(() => {
     if (settings.windowPlatform === 'mac') return 'mac';
@@ -292,7 +665,6 @@ const ProxyDeckShell: React.FC<{
     () => isWailsRuntime() && (System.IsMac() || (runtimeLoaded && runtimeInfo.os === 'darwin')),
     [runtimeLoaded, runtimeInfo.os]
   );
-  const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     if (!isNativeMac) {
@@ -304,7 +676,7 @@ const ProxyDeckShell: React.FC<{
       .catch(() => {});
     const unsub = api.subscribeWindowFullscreen(setIsFullscreen);
     return unsub;
-  }, [isNativeMac]);
+  }, [isNativeMac, setIsFullscreen]);
 
   const resolveTargetLabel = useCallback(
     (targetId: string): string => {
@@ -352,14 +724,6 @@ const ProxyDeckShell: React.FC<{
     },
     [proxyGraphs]
   );
-
-  const activeConnCountByRule = useMemo(() => {
-    const map: Record<string, number> = {};
-    connections.forEach((c) => {
-      if (c.ruleId) map[c.ruleId] = (map[c.ruleId] || 0) + 1;
-    });
-    return map;
-  }, [connections]);
 
   const handleInstallHelper = async () => {
     if (helperAction) return;
@@ -441,7 +805,9 @@ const ProxyDeckShell: React.FC<{
     try {
       if (isWailsRuntime()) {
         await api.proxy.save(node);
-        setProxies(await api.proxy.list());
+        const list = await api.proxy.list();
+        setProxies(list);
+        useTelemetryStore.getState().seedProxyLatencies(list);
       } else {
         setProxies((prev) =>
           node.id ? prev.map((p) => (p.id === node.id ? node : p)) : [{ ...node, id: `p-${Date.now()}` }, ...prev]
@@ -451,7 +817,7 @@ const ProxyDeckShell: React.FC<{
     } catch (err) {
       message.error(`保存节点失败：${String(err)}`);
     }
-  }, [message]);
+  }, [message, setProxies]);
 
   const defaultTestUrl = settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204';
   const testUrls = useMemo(
@@ -466,8 +832,13 @@ const ProxyDeckShell: React.FC<{
     try {
       if (isWailsRuntime()) {
         await api.proxy.remove(id);
-        setProxies(await api.proxy.list());
-        setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
+        const [list, states] = await Promise.all([
+          api.proxy.list(),
+          api.proxy.getGraphRuntimeStates(),
+        ]);
+        setProxies(list);
+        useTelemetryStore.getState().seedProxyLatencies(list);
+        useTelemetryStore.getState().setGraphRuntimeStates(states);
       } else {
         setProxies((prev) => prev.filter((p) => p.id !== id));
       }
@@ -475,7 +846,7 @@ const ProxyDeckShell: React.FC<{
     } catch (err) {
       message.error(`删除节点失败：${formatErr(err)}`);
     }
-  }, [message]);
+  }, [message, setProxies]);
 
   const handleTestOne = useCallback(async (id: string) => {
     if (!isWailsRuntime()) {
@@ -484,7 +855,7 @@ const ProxyDeckShell: React.FC<{
     }
     try {
       const res = await api.proxy.testOne(id);
-      setProxies(await api.proxy.list());
+      useTelemetryStore.getState().seedProxyLatencies(await api.proxy.list());
       if (res && res.latency < 0) {
         message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
       } else {
@@ -499,7 +870,7 @@ const ProxyDeckShell: React.FC<{
     if (!isWailsRuntime()) return;
     try {
       await api.proxy.testGroup(source);
-      setProxies(await api.proxy.list());
+      useTelemetryStore.getState().seedProxyLatencies(await api.proxy.list());
       message.success(`已完成「${source}」分组测速`);
     } catch (err) {
       message.error(`分组测速失败：${formatErr(err)}`);
@@ -510,7 +881,7 @@ const ProxyDeckShell: React.FC<{
     if (!isWailsRuntime()) return;
     try {
       await api.proxy.testAll();
-      setProxies(await api.proxy.list());
+      useTelemetryStore.getState().seedProxyLatencies(await api.proxy.list());
       message.success('已完成全部代理节点延迟测速');
     } catch (err) {
       message.error(`全部测速失败：${formatErr(err)}`);
@@ -529,15 +900,16 @@ const ProxyDeckShell: React.FC<{
         ]);
         setSubscriptions(subs);
         setProxies(prx);
+        useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
-        setGraphRuntimeStates(gStates);
+        useTelemetryStore.getState().setGraphRuntimeStates(gStates);
         message.success(`订阅「${sub.name}」已拉取 ${sub.nodeCount} 个节点`);
       }
     } catch (err) {
       message.error(`拉取订阅失败：${String(err)}`);
       throw err;
     }
-  }, [message]);
+  }, [message, setProxies, setProxyGraphs, setSubscriptions]);
 
   const handleUpdateSub = useCallback(async (sub: Subscription) => {
     try {
@@ -551,8 +923,9 @@ const ProxyDeckShell: React.FC<{
         ]);
         setSubscriptions(subs);
         setProxies(prx);
+        useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
-        setGraphRuntimeStates(gStates);
+        useTelemetryStore.getState().setGraphRuntimeStates(gStates);
         message.success(`订阅「${updated.name || sub.name}」已保存`);
       } else {
         setSubscriptions((prev) =>
@@ -565,7 +938,7 @@ const ProxyDeckShell: React.FC<{
       message.error(`保存订阅失败：${msg}`);
       throw err;
     }
-  }, [message]);
+  }, [message, setProxies, setProxyGraphs, setSubscriptions]);
 
   const handleSyncSub = useCallback(async (sub: Subscription) => {
     try {
@@ -579,8 +952,9 @@ const ProxyDeckShell: React.FC<{
         ]);
         setSubscriptions(subs);
         setProxies(prx);
+        useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
-        setGraphRuntimeStates(gStates);
+        useTelemetryStore.getState().setGraphRuntimeStates(gStates);
         message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
       }
     } catch (err) {
@@ -588,7 +962,7 @@ const ProxyDeckShell: React.FC<{
       message.error(`更新「${sub.name}」失败：${msg}`);
       throw err;
     }
-  }, [message]);
+  }, [message, setProxies, setProxyGraphs, setSubscriptions]);
 
   const handleSyncSubs = useCallback(async (subs: Subscription[]) => {
     const failedMap: Record<string, string> = {};
@@ -602,8 +976,9 @@ const ProxyDeckShell: React.FC<{
     ]);
     setSubscriptions(nextSubs);
     setProxies(prx);
+    useTelemetryStore.getState().seedProxyLatencies(prx);
     setProxyGraphs(graphs);
-    setGraphRuntimeStates(gStates);
+    useTelemetryStore.getState().setGraphRuntimeStates(gStates);
     const failedNames: string[] = [];
     results.forEach((r, idx) => {
       if (r.status === 'rejected') {
@@ -649,8 +1024,9 @@ const ProxyDeckShell: React.FC<{
         ]);
         setSubscriptions(subs);
         setProxies(prx);
+        useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
-        setGraphRuntimeStates(gStates);
+        useTelemetryStore.getState().setGraphRuntimeStates(gStates);
       } else {
         setSubscriptions((prev) => prev.filter((s) => s.id !== sub.id));
         setProxies((prev) =>
@@ -672,7 +1048,7 @@ const ProxyDeckShell: React.FC<{
           api.proxy.getGraphRuntimeStates(),
         ]);
         setProxyGraphs(list);
-        setGraphRuntimeStates(states);
+        useTelemetryStore.getState().setGraphRuntimeStates(states);
         message.success(`已保存代理图「${saved.name}」`);
         return saved;
       }
@@ -697,7 +1073,7 @@ const ProxyDeckShell: React.FC<{
           api.proxy.getGraphRuntimeStates(),
         ]);
         setProxyGraphs(list);
-        setGraphRuntimeStates(states);
+        useTelemetryStore.getState().setGraphRuntimeStates(states);
       } else {
         setProxyGraphs((prev) => prev.filter((g) => g.id !== graph.id));
       }
@@ -719,7 +1095,7 @@ const ProxyDeckShell: React.FC<{
       throw new Error('浏览器预览模式不支持真实链路测试');
     }
     const res = await api.proxy.testGraph(id);
-    setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
+    useTelemetryStore.getState().setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
     return res;
   }, []);
 
@@ -728,7 +1104,7 @@ const ProxyDeckShell: React.FC<{
       throw new Error('浏览器预览模式不支持真实链路测试');
     }
     const res = await api.proxy.testGraphWithOptions(id, opts);
-    setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
+    useTelemetryStore.getState().setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
     return res;
   }, []);
 
@@ -766,171 +1142,13 @@ const ProxyDeckShell: React.FC<{
     }
   }, [message]);
 
-  const handleLoadSubRulePatch = useCallback(
-    async (subId: string): Promise<SubscriptionRulePatchInfo> => {
-      if (isWailsRuntime()) {
-        return api.rule.getSubRulePatch(subId);
-      }
-      const sub = subscriptions.find((s) => s.id === subId);
-      return {
-        subscriptionId: subId,
-        filePath: `~/Library/Application Support/ProxyDeck/rule-patches/${subId}.json`,
-        patch: sub?.rulePatch || {
-          version: 1,
-          subscriptionId: subId,
-          overrides: [],
-          additions: [],
-        },
-      };
-    },
-    [subscriptions]
-  );
-
-  const handleSaveSubRulePatch = useCallback(
-    async (subId: string, patch: SubscriptionRulePatch): Promise<SubscriptionRulePatchInfo> => {
-      try {
-        if (isWailsRuntime()) {
-          const info = await api.rule.saveSubRulePatch(subId, patch);
-          setSubscriptions(await api.proxy.listSubs());
-          return info;
-        }
-        const isEmpty = (patch.overrides?.length || 0) === 0 && (patch.additions?.length || 0) === 0;
-        const nextPatch: SubscriptionRulePatch = {
-          ...patch,
-          version: 1,
-          subscriptionId: subId,
-          updatedAt: isEmpty ? '' : new Date().toISOString().slice(0, 19).replace('T', ' '),
-        };
-        setSubscriptions((prev) =>
-          prev.map((s) => (s.id === subId ? { ...s, rulePatch: isEmpty ? null : nextPatch } : s))
-        );
-        return {
-          subscriptionId: subId,
-          filePath: `~/Library/Application Support/ProxyDeck/rule-patches/${subId}.json`,
-          patch: nextPatch,
-        };
-      } catch (err) {
-        message.error(`保存订阅规则差异失败：${formatErr(err)}`);
-        throw err;
-      }
-    },
-    [message]
-  );
-
-  const handleResetSubRulePatch = useCallback(
-    async (subId: string): Promise<SubscriptionRulePatchInfo> => {
-      try {
-        if (isWailsRuntime()) {
-          const info = await api.rule.resetSubRulePatch(subId);
-          setSubscriptions(await api.proxy.listSubs());
-          return info;
-        }
-        const emptyPatch: SubscriptionRulePatch = {
-          version: 1,
-          subscriptionId: subId,
-          overrides: [],
-          additions: [],
-        };
-        setSubscriptions((prev) =>
-          prev.map((s) => (s.id === subId ? { ...s, rulePatch: null } : s))
-        );
-        return {
-          subscriptionId: subId,
-          filePath: `~/Library/Application Support/ProxyDeck/rule-patches/${subId}.json`,
-          patch: emptyPatch,
-        };
-      } catch (err) {
-        message.error(`重置订阅规则差异失败：${formatErr(err)}`);
-        throw err;
-      }
-    },
-    [message]
-  );
-
-  const totalSubRulesCount = useMemo(
-    () => countTotalEffectiveSubRules(subscriptions),
-    [subscriptions]
-  );
-
-  const subNav = useMemo<{
-    items: SubNavItem[];
-    activeKey: string;
-    onSelect: (key: string) => void;
-  } | null>(() => {
-    if (activeNav === 'proxies') {
-      return {
-        items: [
-          { key: 'subs', label: 'Clash 订阅源', count: subscriptions.length },
-          { key: 'nodes', label: '代理节点', count: proxies.length },
-          { key: 'groups', label: '代理图', count: proxyGraphs.length },
-        ],
-        activeKey: proxySubTab,
-        onSelect: (key) => {
-          if (key === 'groups' && proxySubTab === 'groups') {
-            setProxyGraphResetSeq((n) => n + 1);
-            return;
-          }
-          setProxySubTab(key as ProxyPoolSubTab);
-        },
-      };
-    }
-    if (activeNav === 'rules') {
-      return {
-        items: [
-          { key: 'rules', label: '分流规则引擎', count: rules.length },
-          { key: 'sub-rules', label: '订阅规则', count: totalSubRulesCount },
-        ],
-        activeKey: rulesSubTab,
-        onSelect: (key) => setRulesSubTab(key as RulesSubTab),
-      };
-    }
-    if (activeNav === 'connections') {
-      return {
-        items: [
-          { key: 'active', label: '活跃连接', count: connections.length },
-          { key: 'logs', label: '连接日志', count: connLogMeta.allTotal },
-        ],
-        activeKey: connSubTab,
-        onSelect: (key) => setConnSubTab(key as ConnectionsSubTab),
-      };
-    }
-    if (activeNav === 'dns') {
-      return {
-        items: [
-          { key: 'logs', label: 'DNS 请求日志', count: dnsLogMeta.allTotal },
-          { key: 'cache', label: '本地 DNS 缓存', count: dnsCache.length },
-          { key: 'static', label: '固定 DNS 解析', count: staticDns.length },
-          { key: 'exclude', label: '排除域名', count: excludedDomains.length },
-        ],
-        activeKey: dnsSubTab,
-        onSelect: (key) => setDnsSubTab(key as DnsSubTab),
-      };
-    }
-    return null;
-  }, [
-    activeNav,
-    proxySubTab,
-    rulesSubTab,
-    connSubTab,
-    dnsSubTab,
-    subscriptions.length,
-    proxies.length,
-    proxyGraphs.length,
-    rules.length,
-    totalSubRulesCount,
-    connections.length,
-    connLogMeta.allTotal,
-    dnsLogMeta.allTotal,
-    dnsCache.length,
-    staticDns.length,
-    excludedDomains.length,
-  ]);
-
   return (
     <div
       className="h-screen w-screen overflow-hidden flex flex-col"
       style={{ backgroundColor: token.colorBgLayout, color: token.colorText }}
     >
+      <TelemetryLogPoller />
+
       <TitleBar
         activeNav={activeNav}
         onSelectNav={setActiveNav}
@@ -940,23 +1158,13 @@ const ProxyDeckShell: React.FC<{
         primaryColor={settings.primaryColor}
         tunRunning={runtimeInfo.tunRunning}
         tunLoading={tunLoading}
-        upRate={upRate}
-        downRate={downRate}
         onToggleTun={handleToggleTun}
         onMinimize={() => (isWailsRuntime() ? api.app.minimize() : message.info('桌面窗口最小化'))}
         onToggleMaximize={() => (isWailsRuntime() ? api.app.toggleMaximize() : message.info('桌面窗口最大化切换'))}
         onClose={() => (isWailsRuntime() ? api.app.close() : message.info('关闭窗口'))}
       />
 
-      {subNav && (
-        <SubNavBar
-          key={activeNav}
-          items={subNav.items}
-          activeKey={subNav.activeKey}
-          primaryColor={settings.primaryColor}
-          onSelect={subNav.onSelect}
-        />
-      )}
+      <AppSubNavBar />
 
       <TunStoppedBanner
         tunStopped={runtimeLoaded && !runtimeInfo.tunRunning}
@@ -981,14 +1189,12 @@ const ProxyDeckShell: React.FC<{
           }`}
         >
         {activeNav === 'proxies' && (
-          <ProxyPoolView
+          <ConnectedProxyPoolView
             activeTab={proxySubTab}
             onTabChange={setProxySubTab}
             graphResetSeq={proxyGraphResetSeq}
-            proxies={proxies}
             subscriptions={subscriptions}
             proxyGraphs={proxyGraphs}
-            graphRuntimeStates={graphRuntimeStates}
             defaultTestUrl={defaultTestUrl}
             testUrls={testUrls}
             onSaveProxy={handleSaveProxy}
@@ -1014,13 +1220,12 @@ const ProxyDeckShell: React.FC<{
           />
         )}
 
-        {activeNav === 'rules' && rulesSubTab === 'rules' && (
+        {activeNav === 'rules' && (
           <RulesView
             rules={rules}
             proxies={proxies}
             proxyGraphs={proxyGraphs}
             subscriptions={subscriptions}
-            activeConnCountByRule={activeConnCountByRule}
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
             highlightedRuleId={highlightedRuleId}
@@ -1028,7 +1233,9 @@ const ProxyDeckShell: React.FC<{
             onSaveRule={async (rule) => {
               try {
                 if (isWailsRuntime()) {
-                  setRules(await api.rule.save(rule));
+                  const next = await api.rule.save(rule);
+                  setRules(next);
+                  useTelemetryStore.getState().seedRuleHits(next);
                 }
                 message.success('规则已保存并实时热加载');
               } catch (err) {
@@ -1039,7 +1246,9 @@ const ProxyDeckShell: React.FC<{
             onDeleteRule={async (id) => {
               try {
                 if (isWailsRuntime()) {
-                  setRules(await api.rule.remove(id));
+                  const next = await api.rule.remove(id);
+                  setRules(next);
+                  useTelemetryStore.getState().seedRuleHits(next);
                 }
                 message.info('已删除分流规则');
               } catch (err) {
@@ -1049,7 +1258,9 @@ const ProxyDeckShell: React.FC<{
             onReorderRules={async (ids) => {
               try {
                 if (isWailsRuntime()) {
-                  setRules(await api.rule.reorder(ids));
+                  const next = await api.rule.reorder(ids);
+                  setRules(next);
+                  useTelemetryStore.getState().seedRuleHits(next);
                 } else {
                   setRules((prev) => {
                     const byId = new Map(prev.map((r) => [r.id, r]));
@@ -1075,7 +1286,9 @@ const ProxyDeckShell: React.FC<{
             onToggleRule={async (id, enabled) => {
               try {
                 if (isWailsRuntime()) {
-                  setRules(await api.rule.toggle(id, enabled));
+                  const next = await api.rule.toggle(id, enabled);
+                  setRules(next);
+                  useTelemetryStore.getState().seedRuleHits(next);
                 }
               } catch (err) {
                 message.error(`切换规则状态失败：${formatErr(err)}`);
@@ -1084,7 +1297,9 @@ const ProxyDeckShell: React.FC<{
             onUpdateTarget={async (id, target) => {
               try {
                 if (isWailsRuntime()) {
-                  setRules(await api.rule.updateTarget(id, target));
+                  const next = await api.rule.updateTarget(id, target);
+                  setRules(next);
+                  useTelemetryStore.getState().seedRuleHits(next);
                 }
                 message.success(`已切换至 ${resolveTargetLabel(target)}`);
               } catch (err) {
@@ -1099,249 +1314,14 @@ const ProxyDeckShell: React.FC<{
           />
         )}
 
-        {activeNav === 'rules' && rulesSubTab === 'sub-rules' && (
-          <SubscriptionRulesView
-            subscriptions={subscriptions}
-            onLoadPatchInfo={handleLoadSubRulePatch}
-            onSavePatch={handleSaveSubRulePatch}
-            onResetPatch={handleResetSubRulePatch}
-          />
-        )}
-
         {activeNav === 'connections' && (
-          <ConnectionsView
-            activeTab={connSubTab}
-            connections={connections}
-            dnsMode={dnsConfig.mode}
-            upRate={upRate}
-            downRate={downRate}
-            totalUpBytes={totalUpBytes}
-            totalDownBytes={totalDownBytes}
-            trafficRange={trafficRange}
-            trafficHistory={trafficHistory}
-            livePaused={livePaused}
-            primaryColor={settings.primaryColor}
-            onTogglePause={() => setLivePaused((v) => !v)}
-            onChangeRange={async (range) => {
-              setTrafficRange(range);
-              if (isWailsRuntime()) {
-                setTrafficHistory(await api.conn.getHistory(range));
-              }
-            }}
-            onCloseConn={async (id) => {
-              try {
-                if (isWailsRuntime()) {
-                  await api.conn.close(id);
-                  setConnections(await api.conn.listActive());
-                }
-                message.info('已断开该连接');
-              } catch (err) {
-                message.error(`断开连接失败：${formatErr(err)}`);
-              }
-            }}
-            onCloseAll={async () => {
-              try {
-                if (isWailsRuntime()) {
-                  await api.conn.closeAll();
-                  setConnections([]);
-                }
-                message.info('已断开全部活跃连接');
-              } catch (err) {
-                message.error(`断开全部连接失败：${formatErr(err)}`);
-              }
-            }}
-            onKillProcess={async (conn) => {
-              if (isWailsRuntime()) {
-                try {
-                  const closed = await api.conn.killProcess(conn.pid);
-                  setConnections(await api.conn.listActive());
-                  message.info(`已结束 ${conn.process} (PID ${conn.pid})，断开 ${closed} 条连接`);
-                } catch (err) {
-                  message.error(`结束进程失败：${String(err)}`);
-                }
-              }
-            }}
-            onQuickAddRule={(conn) => {
-              setPresetRuleDraft({
-                name: `${conn.process || conn.domain} → ${conn.domain}`,
-                processes: conn.process ? [conn.process] : [],
-                dests: [conn.domain],
-                target: conn.target,
-                note: `来自活跃连接快速创建 (${conn.process})`,
-              });
-            }}
+          <ConnectedConnectionsView
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
-            logs={connLogs}
-            totalLogCount={connLogMeta.total}
-            groupTotal={connLogMeta.groupTotal}
-            allTotalLogCount={connLogMeta.allTotal}
-            blockedCount={connLogMeta.blockedCount}
-            proxyCount={connLogMeta.proxyCount}
-            directCount={connLogMeta.directCount}
-            onLogQueryChange={setConnLogQuery}
-            onClearLogs={async () => {
-              try {
-                if (isWailsRuntime()) await api.conn.clearLogs();
-                setConnLogs([]);
-                setConnLogMeta({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0, proxyCount: 0, directCount: 0 });
-                message.info('已清空连接日志');
-              } catch (err) {
-                message.error(`清空连接日志失败：${formatErr(err)}`);
-              }
-            }}
-            onQuickAddLogRule={(log, mode) => {
-              setPresetRuleDraft({
-                name:
-                  mode === 'DOMAIN'
-                    ? `${log.process} → ${log.domain}`
-                    : `${log.process} 放行`,
-                processes: [log.process],
-                dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
-                note: mode === 'DOMAIN' ? `放行 ${log.process} 访问 ${log.domain}` : `来自连接日志一键放行`,
-              });
-            }}
           />
         )}
 
-        {activeNav === 'dns' && (
-          <DnsView
-            activeTab={dnsSubTab}
-            dnsConfig={dnsConfig}
-            dnsLogs={dnsLogs}
-            dnsLogTotal={dnsLogMeta.total}
-            dnsLogAllTotal={dnsLogMeta.allTotal}
-            onLogQueryChange={setDnsLogQuery}
-            dnsCache={dnsCache}
-            staticDns={staticDns}
-            excludedDomains={excludedDomains}
-            onSetMode={async (mode) => {
-              try {
-                if (isWailsRuntime()) {
-                  setDnsConfig(await api.dns.setMode(mode));
-                  setDnsCache(await api.dns.listCache());
-                } else {
-                  setDnsConfig((prev) => ({ ...prev, mode }));
-                }
-                message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
-              } catch (err) {
-                message.error(`切换 DNS 模式失败：${formatErr(err)}`);
-              }
-            }}
-            onClearLogs={async () => {
-              try {
-                if (isWailsRuntime()) await api.dns.clearLogs();
-                setDnsLogs([]);
-                setDnsLogMeta({ total: 0, allTotal: 0 });
-                message.info('已清空 DNS 请求日志');
-              } catch (err) {
-                message.error(`清空 DNS 日志失败：${formatErr(err)}`);
-              }
-            }}
-            onEditCache={async (domain, ip, ttl) => {
-              try {
-                if (isWailsRuntime()) {
-                  await api.dns.editCache(domain, ip, ttl);
-                  setDnsCache(await api.dns.listCache());
-                }
-                message.success('已更新本地 DNS 缓存');
-              } catch (err) {
-                message.error(`更新 DNS 缓存失败：${formatErr(err)}`);
-                throw err;
-              }
-            }}
-            onDeleteCache={async (domain) => {
-              try {
-                if (isWailsRuntime()) {
-                  await api.dns.deleteCache(domain);
-                  setDnsCache(await api.dns.listCache());
-                }
-                message.info(dnsConfig.mode === 'fake-ip' ? `已移除 ${domain} 映射` : `已移除 ${domain} 缓存`);
-              } catch (err) {
-                message.error(`移除 DNS 缓存失败：${formatErr(err)}`);
-              }
-            }}
-            onClearCache={async () => {
-              try {
-                if (isWailsRuntime()) await api.dns.clearCache();
-                setDnsCache([]);
-                message.info(dnsConfig.mode === 'fake-ip' ? '已清空 Fake-IP 映射' : '已清空本地 DNS 缓存');
-              } catch (err) {
-                message.error(`清空 DNS 缓存失败：${formatErr(err)}`);
-              }
-            }}
-            onAddStatic={async (rule) => {
-              try {
-                if (isWailsRuntime()) {
-                  setStaticDns(await api.dns.addStatic(rule));
-                }
-                message.success('已添加固定 DNS 解析');
-              } catch (err) {
-                message.error(`添加固定 DNS 解析失败：${formatErr(err)}`);
-                throw err;
-              }
-            }}
-            onUpdateStatic={async (rule) => {
-              try {
-                if (isWailsRuntime()) {
-                  setStaticDns(await api.dns.updateStatic(rule));
-                } else {
-                  setStaticDns((prev) =>
-                    prev.map((item) =>
-                      item.id === rule.id
-                        ? { ...item, domain: rule.domain, ip: rule.ip, remark: rule.remark }
-                        : item
-                    )
-                  );
-                }
-                message.success('已更新固定 DNS 解析');
-              } catch (err) {
-                message.error(`更新固定 DNS 解析失败：${formatErr(err)}`);
-                throw err;
-              }
-            }}
-            onToggleStatic={async (id, enabled) => {
-              try {
-                if (isWailsRuntime()) {
-                  setStaticDns(await api.dns.toggleStatic(id, enabled));
-                }
-              } catch (err) {
-                message.error(`切换固定 DNS 解析状态失败：${formatErr(err)}`);
-              }
-            }}
-            onDeleteStatic={async (id) => {
-              try {
-                if (isWailsRuntime()) {
-                  setStaticDns(await api.dns.deleteStatic(id));
-                }
-                message.info('已删除固定解析记录');
-              } catch (err) {
-                message.error(`删除固定 DNS 解析失败：${formatErr(err)}`);
-              }
-            }}
-            onAddExcluded={async (pat) => {
-              try {
-                if (isWailsRuntime()) {
-                  setExcludedDomains(await api.dns.addExcluded(pat));
-                }
-                message.success(`已排除域名模式「${pat}」`);
-              } catch (err) {
-                message.error(`添加排除域名失败：${formatErr(err)}`);
-                throw err;
-              }
-            }}
-            onRemoveExcluded={async (pat) => {
-              try {
-                if (isWailsRuntime()) {
-                  setExcludedDomains(await api.dns.removeExcluded(pat));
-                }
-                message.info(`已移除排除规则「${pat}」`);
-              } catch (err) {
-                message.error(`移除排除域名失败：${formatErr(err)}`);
-              }
-            }}
-          />
-        )}
+        {activeNav === 'dns' && <ConnectedDnsView />}
 
         {activeNav === 'settings' && (
           <SettingsView
@@ -1438,7 +1418,9 @@ const ProxyDeckShell: React.FC<{
 };
 
 export default function App() {
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const themeMode = useConfigStore((s) => s.settings.themeMode);
+  const flagFont = useConfigStore((s) => s.settings.flagFont);
+  const primaryColor = useConfigStore((s) => s.settings.primaryColor);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false
   );
@@ -1450,7 +1432,7 @@ export default function App() {
     return () => mq.removeEventListener('change', handler);
   }, []);
 
-  const isDark = settings.themeMode === 'dark' || (settings.themeMode === 'system' && systemDark);
+  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemDark);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1469,8 +1451,8 @@ export default function App() {
   }, [isDark]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--font-sans', flagFontStack(settings.flagFont));
-    const family = flagFontFamily(settings.flagFont);
+    document.documentElement.style.setProperty('--font-sans', flagFontStack(flagFont));
+    const family = flagFontFamily(flagFont);
     if (!family) return;
     // Preload the active flag font during idle time so the first visit to a tab
     // containing flag emoji (e.g. proxy groups / nodes) doesn't stall decoding it.
@@ -1487,18 +1469,18 @@ export default function App() {
     }
     const timer = window.setTimeout(loadFlagFont, 200);
     return () => window.clearTimeout(timer);
-  }, [settings.flagFont]);
+  }, [flagFont]);
 
   useEffect(() => {
-    const primary = (settings.primaryColor || '#1677ff').trim();
+    const primary = (primaryColor || '#1677ff').trim();
     document.documentElement.style.setProperty('--primary', primary);
     document.documentElement.style.setProperty('--primary-foreground', '#ffffff');
     document.documentElement.style.setProperty('--ring', primary);
-  }, [settings.primaryColor]);
+  }, [primaryColor]);
 
   return (
     <AppProvider isDark={isDark}>
-      <ProxyDeckShell settings={settings} setSettings={setSettings} />
+      <ProxyDeckShell />
     </AppProvider>
   );
 }

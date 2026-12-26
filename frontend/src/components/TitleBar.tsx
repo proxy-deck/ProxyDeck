@@ -16,6 +16,33 @@ import {
 import appIcon from '../assets/appicon.png';
 import type { NavKey } from '../types';
 import { formatBytes } from '../utils/format';
+import { useTelemetryStore } from '../stores';
+
+const TitleBarSpeedPill: React.FC<{ primaryColor: string }> = ({ primaryColor }) => {
+  const { token } = useThemeToken();
+  const upRate = useTelemetryStore((s) => s.upRate);
+  const downRate = useTelemetryStore((s) => s.downRate);
+  return (
+    <div
+      className="hidden xl:flex items-center gap-2.5 px-2.5 py-1 rounded-[6px] border text-xs tabular-nums whitespace-nowrap"
+      style={{
+        backgroundColor: token.colorFillAlter,
+        borderColor: token.colorBorderSecondary,
+        color: token.colorTextSecondary,
+      }}
+    >
+      <span className="flex items-center justify-between gap-1 w-[82px]">
+        <ArrowUpRight className="w-3.5 h-3.5 shrink-0" style={{ color: primaryColor }} />
+        <span className="text-right">{formatBytes(upRate)}/s</span>
+      </span>
+      <span className="w-[1px] h-3 shrink-0" style={{ backgroundColor: token.colorBorder }} />
+      <span className="flex items-center justify-between gap-1 w-[82px]">
+        <ArrowDownLeft className="w-3.5 h-3.5 shrink-0 text-[#52c41a]" />
+        <span className="text-right">{formatBytes(downRate)}/s</span>
+      </span>
+    </div>
+  );
+};
 
 interface TitleBarProps {
   activeNav: NavKey;
@@ -26,8 +53,6 @@ interface TitleBarProps {
   primaryColor: string;
   tunRunning: boolean;
   tunLoading?: boolean;
-  upRate: number;
-  downRate: number;
   onToggleTun: (checked: boolean) => void;
   onMinimize: () => void;
   onToggleMaximize: () => void;
@@ -50,8 +75,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   primaryColor,
   tunRunning,
   tunLoading,
-  upRate,
-  downRate,
   onToggleTun,
   onMinimize,
   onToggleMaximize,
@@ -214,24 +237,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
         {/* Right: telemetry + TUN switch + settings + win controls */}
         <div className="flex items-center gap-3 shrink-0 h-full">
-          <div
-            className="hidden xl:flex items-center gap-2.5 px-2.5 py-1 rounded-[6px] border text-xs tabular-nums whitespace-nowrap"
-            style={{
-              backgroundColor: token.colorFillAlter,
-              borderColor: token.colorBorderSecondary,
-              color: token.colorTextSecondary,
-            }}
-          >
-            <span className="flex items-center justify-between gap-1 w-[82px]">
-              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" style={{ color: primaryColor }} />
-              <span className="text-right">{formatBytes(upRate)}/s</span>
-            </span>
-            <span className="w-[1px] h-3 shrink-0" style={{ backgroundColor: token.colorBorder }} />
-            <span className="flex items-center justify-between gap-1 w-[82px]">
-              <ArrowDownLeft className="w-3.5 h-3.5 shrink-0 text-[#52c41a]" />
-              <span className="text-right">{formatBytes(downRate)}/s</span>
-            </span>
-          </div>
+          <TitleBarSpeedPill primaryColor={primaryColor} />
 
           <div
             className="wails-no-drag flex items-center gap-2 pl-2 border-l"
