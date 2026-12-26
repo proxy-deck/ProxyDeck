@@ -146,6 +146,23 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 		}
 		for i := range cfg.Rules {
 			if cfg.Rules[i].ID == rule.ID {
+				if model.IsCatchAllRule(cfg.Rules[i]) && !cfg.Rules[i].IsSubscriptionPolicy() {
+					rule.Processes = []string{}
+					rule.Dests = []string{"*"}
+					rule.SubscriptionID = ""
+					rule.SubMode = ""
+					rule.OverrideTarget = ""
+					rule.FallbackTarget = ""
+					if rule.Target == "" || strings.HasPrefix(rule.Target, "sub-policy:") {
+						rule.Target = cfg.Rules[i].Target
+						if rule.Target == "" {
+							rule.Target = "DIRECT"
+						}
+					}
+					if rule.Name == "" {
+						rule.Name = model.DefaultRuleName
+					}
+				}
 				rule.Hits = cfg.Rules[i].Hits
 				cfg.Rules[i] = rule
 				return nil

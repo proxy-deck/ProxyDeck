@@ -110,6 +110,7 @@ export function VirtualDataTable<T>({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 || pressSnapshot !== null) return;
+      if ((e.target as HTMLElement | null)?.closest('[draggable="true"]')) return;
       setPressSnapshot(data);
     },
     [data, pressSnapshot]
@@ -118,12 +119,20 @@ export function VirtualDataTable<T>({
   useEffect(() => {
     if (pressSnapshot === null) return;
     const release = () => setPressSnapshot(null);
-    window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('mouseup', release, true);
+    window.addEventListener('dragstart', release, true);
+    window.addEventListener('drop', release, true);
+    window.addEventListener('dragend', release, true);
     window.addEventListener('blur', release);
     return () => {
-      window.removeEventListener('pointerup', release);
-      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('mouseup', release, true);
+      window.removeEventListener('dragstart', release, true);
+      window.removeEventListener('drop', release, true);
+      window.removeEventListener('dragend', release, true);
       window.removeEventListener('blur', release);
     };
   }, [pressSnapshot]);
@@ -323,9 +332,18 @@ export function VirtualDataTable<T>({
     [stickyGroupIndices]
   );
 
+  const getItemKey = useCallback(
+    (index: number) => {
+      const item = displayData[index];
+      return item !== undefined ? getRowKeyRef.current(item) : index;
+    },
+    [displayData]
+  );
+
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
+    getItemKey,
     estimateSize: (index) => estimateRowHeight(displayData[index]),
     overscan,
     rangeExtractor,

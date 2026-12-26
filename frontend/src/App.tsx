@@ -12,6 +12,7 @@ import { ConnectionsView } from './views/ConnectionsView';
 import { DnsView } from './views/DnsView';
 import { SettingsView } from './views/SettingsView';
 import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS } from './constants/defaults';
+import { buildDevMockData } from './constants/devMockData';
 import { flagFontFamily, flagFontStack } from './constants/flagFonts';
 import type {
   ActiveConnection,
@@ -89,7 +90,32 @@ const ProxyDeckShell: React.FC<{
   const clearHighlightedRule = useCallback(() => setHighlightedRuleId(null), []);
 
   const loadAll = useCallback(async () => {
-    if (!isWailsRuntime()) return;
+    if (!isWailsRuntime()) {
+      if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) {
+        const mock = buildDevMockData();
+        setRuntimeInfo(mock.runtimeInfo);
+        setSettings(mock.settings);
+        setProxies(mock.proxies);
+        setSubscriptions(mock.subscriptions);
+        setProxyGraphs(mock.proxyGraphs);
+        setGraphRuntimeStates(mock.graphRuntimeStates);
+        setRules(mock.rules);
+        setConnections(mock.connections);
+        setConnLogs(mock.connLogs);
+        setConnLogMeta(mock.connLogMeta);
+        setDnsLogs(mock.dnsLogs);
+        setDnsLogMeta(mock.dnsLogMeta);
+        setDnsCache(mock.dnsCache);
+        setStaticDns(mock.staticDns);
+        setTrafficHistory(mock.trafficHistory);
+        setUpRate(mock.upRate);
+        setDownRate(mock.downRate);
+        setTotalUpBytes(mock.totalUpBytes);
+        setTotalDownBytes(mock.totalDownBytes);
+      }
+      setRuntimeLoaded(true);
+      return;
+    }
     try {
       const [rt, st, prx, subs, grps, gStates, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
         await Promise.all([
@@ -927,6 +953,22 @@ const ProxyDeckShell: React.FC<{
               try {
                 if (isWailsRuntime()) {
                   setRules(await api.rule.reorder(ids));
+                } else {
+                  setRules((prev) => {
+                    const byId = new Map(prev.map((r) => [r.id, r]));
+                    const seen = new Set<string>();
+                    const next: RoutingRule[] = [];
+                    for (const id of ids) {
+                      const item = byId.get(id);
+                      if (!item || seen.has(id)) continue;
+                      seen.add(id);
+                      next.push(item);
+                    }
+                    for (const item of prev) {
+                      if (!seen.has(item.id)) next.push(item);
+                    }
+                    return next;
+                  });
                 }
                 message.success('规则优先级已更新');
               } catch (err) {
@@ -1273,8 +1315,19 @@ export default function App() {
   const isDark = settings.themeMode === 'dark' || (settings.themeMode === 'system' && systemDark);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
-    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    root.dataset.theme = isDark ? 'dark' : 'light';
+    root.style.colorScheme = isDark ? 'dark' : 'light';
+    // Flush styles before re-enabling transitions so theme switches do not flash mid-gray.
+    void root.offsetHeight;
+    const rafId = window.requestAnimationFrame(() => {
+      root.classList.remove('theme-switching');
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      root.classList.remove('theme-switching');
+    };
   }, [isDark]);
 
   useEffect(() => {

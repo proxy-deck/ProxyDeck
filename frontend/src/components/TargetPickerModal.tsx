@@ -1,8 +1,52 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, Modal, Select, Tag, useThemeToken } from './ui';
-import { ArrowDown, ArrowUp, Ban, Check, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
+import { Button, Empty, Input, Modal, Select, Tag, Tooltip, useThemeToken } from './ui';
+import { ArrowDown, ArrowUp, Ban, Check, ChevronsUpDown, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
+
+const TARGET_TRIGGER_TONES: Record<string, { dot: string; text: string }> = {
+  green: { dot: 'bg-emerald-500', text: 'text-emerald-700 dark:text-emerald-400' },
+  red: { dot: 'bg-rose-500', text: 'text-rose-700 dark:text-rose-400' },
+  purple: { dot: 'bg-purple-500', text: 'text-purple-700 dark:text-purple-300' },
+  cyan: { dot: 'bg-cyan-500', text: 'text-cyan-700 dark:text-cyan-300' },
+  geekblue: { dot: 'bg-indigo-500', text: 'text-indigo-700 dark:text-indigo-300' },
+  blue: { dot: 'bg-blue-500', text: 'text-blue-700 dark:text-blue-300' },
+};
+
+export interface TargetPickerTriggerProps {
+  label: string;
+  color?: string;
+  size?: 'small' | 'middle';
+  tooltip?: string;
+  className?: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+}
+
+export const TargetPickerTrigger: React.FC<TargetPickerTriggerProps> = ({
+  label,
+  color = 'blue',
+  size = 'middle',
+  tooltip,
+  className = '',
+  onClick,
+}) => {
+  const tone = TARGET_TRIGGER_TONES[color] || TARGET_TRIGGER_TONES.blue;
+  const sizeCls = size === 'small' ? 'h-7 px-2.5 text-xs' : 'h-8 px-2.5 text-[13px]';
+  const btn = (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group/picker w-full ${sizeCls} inline-flex items-center justify-between gap-2 rounded-md border border-zinc-200/90 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.04] hover:border-[var(--primary)]/60 hover:bg-zinc-50 dark:hover:bg-white/[0.08] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)] transition-all cursor-pointer text-left min-w-0 ${className}`}
+    >
+      <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tone.dot}`} />
+        <span className={`font-medium truncate ${tone.text}`}>{label}</span>
+      </span>
+      <ChevronsUpDown className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/picker:opacity-90 transition-opacity" />
+    </button>
+  );
+  return tooltip ? <Tooltip title={tooltip}>{btn}</Tooltip> : btn;
+};
 
 interface TargetPickerModalProps {
   open: boolean;

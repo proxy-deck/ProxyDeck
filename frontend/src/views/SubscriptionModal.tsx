@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Input, InputNumber, Modal, Switch, Tag, Tooltip, useThemeToken } from '../components/ui';
-import { Edit3 } from 'lucide-react';
-import { TargetPickerModal } from '../components/TargetPickerModal';
+import { Input, InputNumber, Modal, Switch } from '../components/ui';
+import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
 import type { AddSubscriptionRequest, ProxyGraph, ProxyNode, Subscription } from '../types';
 
 interface SubscriptionModalProps {
@@ -27,7 +26,6 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   onCancel,
   onSave,
 }) => {
-  const { token } = useThemeToken();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [autoUpdate, setAutoUpdate] = useState(true);
@@ -124,36 +122,12 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                 （默认直连，订阅被墙或超时时可指定代理）
               </span>
             </label>
-            <Tooltip title="点击选择订阅更新代理">
-              <button
-                type="button"
-                onClick={() => setPickerOpen(true)}
-                className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-                style={{
-                  borderColor: token.colorBorder,
-                  backgroundColor: token.colorBgContainer,
-                  color: token.colorText,
-                  height: 36,
-                }}
-              >
-                <Tag
-                  color={resolveTargetColor(proxyId)}
-                  style={{
-                    margin: 0,
-                    maxWidth: '100%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {resolveTargetLabel(proxyId)}
-                </Tag>
-                <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                  <Edit3 className="w-3 h-3" />
-                  点击选择
-                </span>
-              </button>
-            </Tooltip>
+            <TargetPickerTrigger
+              label={resolveTargetLabel(proxyId)}
+              color={resolveTargetColor(proxyId)}
+              tooltip="点击切换订阅更新代理"
+              onClick={() => setPickerOpen(true)}
+            />
           </div>
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Modal, Segmented, Select, Tag, Tooltip, useThemeToken } from '../components/ui';
-import { Edit3 } from 'lucide-react';
+import { Input, Modal, Segmented, Select, useThemeToken } from '../components/ui';
+import { Lock } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, RoutingRule, Subscription } from '../types';
-import { TargetPickerModal } from '../components/TargetPickerModal';
+import { isCatchAllRule } from '../utils/format';
+import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
 
 const LAST_RULE_TARGET_KEY = 'proxydeck:last-rule-target';
 
@@ -101,16 +102,22 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   const [targetPickerOpen, setTargetPickerOpen] = useState(false);
   const [pickerFor, setPickerFor] = useState<'target' | 'override'>('target');
 
+  const isCatchAll = Boolean(
+    editing &&
+      isCatchAllRule(editing) &&
+      !((editing.subMode === 'follow' || editing.subMode === 'override') && Boolean(editing.subscriptionId))
+  );
+
   useEffect(() => {
     if (!open) return;
     const defaultSub = subscriptions.find((s) => (s.rules?.length || 0) > 0) || subscriptions[0];
     if (editing) {
       setFormName(editing.name || '');
-      setFormProcessesText((editing.processes || []).join('\n'));
-      setFormDestsText((editing.dests?.length ? editing.dests : ['*']).join('\n'));
+      setFormProcessesText(isCatchAll ? '' : (editing.processes || []).join('\n'));
+      setFormDestsText(isCatchAll ? '*' : (editing.dests?.length ? editing.dests : ['*']).join('\n'));
       setFormTarget(editing.target);
       setFormNote(editing.note || '');
-      if ((editing.subMode === 'follow' || editing.subMode === 'override') && editing.subscriptionId) {
+      if (!isCatchAll && (editing.subMode === 'follow' || editing.subMode === 'override') && editing.subscriptionId) {
         setDestMode('subscription');
         setFormSubId(editing.subscriptionId);
         setFormSubMode(editing.subMode);
@@ -153,9 +160,9 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const processes = parseRuleList(formProcessesText);
-      const dests = parseRuleList(formDestsText);
-      const isSubPolicy = destMode === 'subscription' && Boolean(formSubId);
+      const processes = isCatchAll ? [] : parseRuleList(formProcessesText);
+      const dests = isCatchAll ? ['*'] : parseRuleList(formDestsText);
+      const isSubPolicy = !isCatchAll && destMode === 'subscription' && Boolean(formSubId);
       const payload: RoutingRule = {
         id: editing?.id || '',
         name: formName.trim(),
@@ -187,7 +194,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
     <>
       <Modal
         open={open}
-        title={editing ? '编辑分流规则' : '新建分流规则'}
+        title={isCatchAll ? '编辑默认兜底规则' : editing ? '编辑分流规则' : '新建分流规则'}
         okText="保存规则"
         cancelText="取消"
         confirmLoading={saving}
@@ -208,41 +215,59 @@ export const RuleModal: React.FC<RuleModalProps> = ({
             />
           </div>
           <div>
-            <div className="mb-1 opacity-75">
-              进程名{' '}
-              <span className="opacity-60">（每行一个，也可用逗号/分号分隔；留空不限，支持 *）</span>
+            <div className="mb-1 flex items-center gap-1.5 opacity-75">
+              {isCatchAll && <Lock className="w-3 h-3 opacity-60 shrink-0" />}
+              <span>进程名</span>
+              <span className="opacity-60">
+                {isCatchAll
+                  ? '（默认兜底规则固定不限进程，不可修改）'
+                  : '（每行一个，也可用逗号/分号分隔；留空不限，支持 *）'}
+              </span>
             </div>
             <Input.TextArea
-              autoSize={{ minRows: 2, maxRows: 6 }}
-              value={formProcessesText}
+              autoSize={{ minRows: isCatchAll ? 1 : 2, maxRows: 6 }}
+              value={isCatchAll ? '' : formProcessesText}
+              disabled={isCatchAll}
               onChange={(e) => setFormProcessesText(e.target.value)}
-              placeholder={'每行一个，例如：\nchrome.exe\nmsedge*.exe\nClaude Helper'}
+              placeholder={
+                isCatchAll
+                  ? '不限进程（匹配全部进程）'
+                  : '每行一个，例如：\nchrome.exe\nmsedge*.exe\nClaude Helper'
+              }
               className="font-mono"
             />
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="opacity-75">
-                访问目标{' '}
-                {destMode === 'custom' && (
-                  <span className="opacity-60">（域名 / IP / CIDR，留空视为 *）</span>
+              <div className="flex items-center gap-1.5 opacity-75">
+                {isCatchAll && <Lock className="w-3 h-3 opacity-60 shrink-0" />}
+                <span>访问目标</span>
+                {isCatchAll ? (
+                  <span className="opacity-60">（默认兜底规则固定匹配全部目标，不可修改）</span>
+                ) : (
+                  destMode === 'custom' && (
+                    <span className="opacity-60">（域名 / IP / CIDR，留空视为 *）</span>
+                  )
                 )}
               </div>
-              <Segmented
-                size="small"
-                value={destMode}
-                onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
-                options={[
-                  { label: '自定义目标', value: 'custom' },
-                  { label: '订阅规则', value: 'subscription', disabled: subscriptions.length === 0 },
-                ]}
-              />
+              {!isCatchAll && (
+                <Segmented
+                  size="small"
+                  value={destMode}
+                  onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
+                  options={[
+                    { label: '自定义目标', value: 'custom' },
+                    { label: '订阅规则', value: 'subscription', disabled: subscriptions.length === 0 },
+                  ]}
+                />
+              )}
             </div>
 
-            {destMode === 'custom' ? (
+            {isCatchAll || destMode === 'custom' ? (
               <Input.TextArea
-                autoSize={{ minRows: 2, maxRows: 6 }}
-                value={formDestsText}
+                autoSize={{ minRows: isCatchAll ? 1 : 2, maxRows: 6 }}
+                value={isCatchAll ? '*' : formDestsText}
+                disabled={isCatchAll}
                 onChange={(e) => setFormDestsText(e.target.value)}
                 placeholder={'每行一个，例如：\n*.xxx.com\n*.cn\n192.168.0.0/16'}
                 className="font-mono"
@@ -272,33 +297,15 @@ export const RuleModal: React.FC<RuleModalProps> = ({
             <div className="opacity-75">出站策略 *</div>
 
             {destMode === 'custom' ? (
-              <Tooltip title="点击选择代理方式">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPickerFor('target');
-                    setTargetPickerOpen(true);
-                  }}
-                  className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-                  style={{
-                    borderColor: token.colorBorder,
-                    backgroundColor: token.colorBgContainer,
-                    color: token.colorText,
-                    height: 36,
-                  }}
-                >
-                  <Tag
-                    color={resolveTargetColor(formTarget)}
-                    style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                  >
-                    {resolveTargetLabel(formTarget)}
-                  </Tag>
-                  <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                    <Edit3 className="w-3 h-3" />
-                    点击选择
-                  </span>
-                </button>
-              </Tooltip>
+              <TargetPickerTrigger
+                label={resolveTargetLabel(formTarget)}
+                color={resolveTargetColor(formTarget)}
+                tooltip="点击切换代理方式"
+                onClick={() => {
+                  setPickerFor('target');
+                  setTargetPickerOpen(true);
+                }}
+              />
             ) : (
               <div
                 className="rounded border p-3 space-y-2.5"
@@ -327,33 +334,15 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                 </div>
 
                 {formSubMode === 'override' && (
-                  <Tooltip title="点击选择出站策略">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerFor('override');
-                        setTargetPickerOpen(true);
-                      }}
-                      className="w-full min-w-0 rounded border px-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:opacity-85 transition-opacity"
-                      style={{
-                        borderColor: token.colorBorder,
-                        backgroundColor: token.colorBgContainer,
-                        color: token.colorText,
-                        height: 36,
-                      }}
-                    >
-                      <Tag
-                        color={resolveTargetColor(formOverrideTarget)}
-                        style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                      >
-                        {resolveTargetLabel(formOverrideTarget)}
-                      </Tag>
-                      <span className="inline-flex items-center gap-1 text-[11px] opacity-60 shrink-0">
-                        <Edit3 className="w-3 h-3" />
-                        点击选择
-                      </span>
-                    </button>
-                  </Tooltip>
+                  <TargetPickerTrigger
+                    label={resolveTargetLabel(formOverrideTarget)}
+                    color={resolveTargetColor(formOverrideTarget)}
+                    tooltip="点击切换出站策略"
+                    onClick={() => {
+                      setPickerFor('override');
+                      setTargetPickerOpen(true);
+                    }}
+                  />
                 )}
               </div>
             )}
