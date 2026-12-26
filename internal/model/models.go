@@ -674,9 +674,9 @@ func RuleDisplayName(r RoutingRule) string {
 	return "未命名规则"
 }
 
-// IsCatchAllRule returns true when a rule matches all processes and "*".
+// IsCatchAllRule returns true when a non-subscription-policy rule matches all processes and "*".
 func IsCatchAllRule(r RoutingRule) bool {
-	return len(r.Processes) == 0 && len(r.Dests) == 1 && r.Dests[0] == "*"
+	return !r.IsSubscriptionPolicy() && len(r.Processes) == 0 && len(r.Dests) == 1 && r.Dests[0] == "*"
 }
 
 // ResolveTargetLabel returns a human-readable label for a routing target ID.

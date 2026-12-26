@@ -130,7 +130,21 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 	}
 
 	err := s.store.Update(func(cfg *model.Config) error {
+		hasCatchAllExcluding := func(excludeID string) bool {
+			for _, existing := range cfg.Rules {
+				if excludeID != "" && existing.ID == excludeID {
+					continue
+				}
+				if model.IsCatchAllRule(existing) {
+					return true
+				}
+			}
+			return false
+		}
 		if isNew {
+			if model.IsCatchAllRule(rule) && hasCatchAllExcluding("") {
+				return errors.New("已存在默认兜底规则，请至少填写适用进程或访问目标")
+			}
 			// Insert above bottom catch-all rule.
 			lastIdx := len(cfg.Rules) - 1
 			if lastIdx >= 0 && model.IsCatchAllRule(cfg.Rules[lastIdx]) {
@@ -162,11 +176,16 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 					if rule.Name == "" {
 						rule.Name = model.DefaultRuleName
 					}
+				} else if model.IsCatchAllRule(rule) && hasCatchAllExcluding(rule.ID) {
+					return errors.New("已存在默认兜底规则，请至少填写适用进程或访问目标")
 				}
 				rule.Hits = cfg.Rules[i].Hits
 				cfg.Rules[i] = rule
 				return nil
 			}
+		}
+		if model.IsCatchAllRule(rule) && hasCatchAllExcluding("") {
+			return errors.New("已存在默认兜底规则，请至少填写适用进程或访问目标")
 		}
 		cfg.Rules = append(cfg.Rules, rule)
 		return nil
@@ -181,10 +200,16 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 
 func (s *RuleService) DeleteRule(id string) ([]model.RoutingRule, error) {
 	err := s.store.Update(func(cfg *model.Config) error {
+		catchAllCount := 0
+		for _, r := range cfg.Rules {
+			if model.IsCatchAllRule(r) {
+				catchAllCount++
+			}
+		}
 		next := make([]model.RoutingRule, 0, len(cfg.Rules))
 		for _, r := range cfg.Rules {
 			if r.ID == id {
-				if model.IsCatchAllRule(r) {
+				if model.IsCatchAllRule(r) && catchAllCount <= 1 {
 					return errors.New("默认兜底规则不可删除")
 				}
 				continue

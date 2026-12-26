@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Input, Modal, Segmented, Select, useThemeToken } from '../components/ui';
-import { Lock } from 'lucide-react';
+import { ArrowRight, Ban, Globe, Layers, Lock, Sparkles, Zap } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, RoutingRule, Subscription } from '../types';
 import { isCatchAllRule } from '../utils/format';
 import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
@@ -61,6 +61,27 @@ const parseRuleList = (text: string): string[] =>
     )
   );
 
+const formatInitialDests = (dests?: string[]): string => {
+  if (!dests || dests.length === 0) return '';
+  if (dests.length === 1 && dests[0].trim() === '*') return '';
+  return dests.join('\n');
+};
+
+const TARGET_DOT_COLORS: Record<string, string> = {
+  green: 'bg-emerald-500',
+  red: 'bg-rose-500',
+  purple: 'bg-purple-500',
+  cyan: 'bg-cyan-500',
+  geekblue: 'bg-indigo-500',
+  blue: 'bg-blue-500',
+};
+
+const summarizeItems = (items: string[], emptyLabel: string, unit: string): string => {
+  if (items.length === 0) return emptyLabel;
+  if (items.length === 1) return items[0];
+  return `${items[0]} 等 ${items.length} ${unit}`;
+};
+
 interface RuleModalProps {
   open: boolean;
   /** Existing rule when editing; null when creating a new rule. */
@@ -114,7 +135,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
     if (editing) {
       setFormName(editing.name || '');
       setFormProcessesText(isCatchAll ? '' : (editing.processes || []).join('\n'));
-      setFormDestsText(isCatchAll ? '*' : (editing.dests?.length ? editing.dests : ['*']).join('\n'));
+      setFormDestsText(isCatchAll ? '*' : formatInitialDests(editing.dests));
       setFormTarget(editing.target);
       setFormNote(editing.note || '');
       if (!isCatchAll && (editing.subMode === 'follow' || editing.subMode === 'override') && editing.subscriptionId) {
@@ -157,11 +178,14 @@ export const RuleModal: React.FC<RuleModalProps> = ({
     setTargetPickerOpen(false);
   }, [open, editing, initialDraft, proxies, proxyGraphs, subscriptions]);
 
+  const parsedProcesses = useMemo(() => parseRuleList(formProcessesText), [formProcessesText]);
+  const parsedDests = useMemo(() => parseRuleList(formDestsText), [formDestsText]);
+
   const handleSave = async () => {
     setSaving(true);
     try {
-      const processes = isCatchAll ? [] : parseRuleList(formProcessesText);
-      const dests = isCatchAll ? ['*'] : parseRuleList(formDestsText);
+      const processes = isCatchAll ? [] : parsedProcesses;
+      const dests = isCatchAll ? ['*'] : parsedDests;
       const isSubPolicy = !isCatchAll && destMode === 'subscription' && Boolean(formSubId);
       const payload: RoutingRule = {
         id: editing?.id || '',
@@ -189,114 +213,122 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   };
 
   const selectedSub = subscriptions.find((s) => s.id === formSubId);
+  const hasSpecificProcess = parsedProcesses.some((p) => p !== '*');
+  const hasSpecificDest = parsedDests.some((d) => d !== '*');
+  const isEmptyCustomMatcher = !isCatchAll && destMode === 'custom' && !hasSpecificProcess && !hasSpecificDest;
+  const saveDisabled = isEmptyCustomMatcher || (!isCatchAll && destMode === 'subscription' && !formSubId);
+  const activeTargetId =
+    !isCatchAll && destMode === 'subscription' && formSubMode === 'override' ? formOverrideTarget : formTarget;
+  const activeTargetDot = TARGET_DOT_COLORS[resolveTargetColor(activeTargetId)] || TARGET_DOT_COLORS.blue;
+
+  const statusBadgeClass = (active: boolean) =>
+    active ? 'text-[11px] text-[var(--primary)] font-medium' : 'text-[11px] opacity-55';
 
   return (
     <>
       <Modal
         open={open}
+        width={560}
         title={isCatchAll ? '编辑默认兜底规则' : editing ? '编辑分流规则' : '新建分流规则'}
         okText="保存规则"
         cancelText="取消"
         confirmLoading={saving}
+        okButtonProps={{ disabled: saveDisabled }}
         onCancel={onCancel}
         onOk={handleSave}
         destroyOnHidden
+        styles={{ body: { paddingTop: 20, paddingBottom: 20 } }}
       >
-        <div className="space-y-4 mt-3 text-xs">
-          <div>
-            <div className="mb-1 opacity-75">
-              规则名称 <span className="opacity-60">（用于连接日志和详情展示，留空将自动生成）</span>
-            </div>
-            <Input
-              value={formName}
-              onChange={(e) => setFormName(e.target.value)}
-              placeholder="例如：Claude 走香港 / 公司内网直连"
-              maxLength={60}
-            />
-          </div>
-          <div>
-            <div className="mb-1 flex items-center gap-1.5 opacity-75">
-              {isCatchAll && <Lock className="w-3 h-3 opacity-60 shrink-0" />}
-              <span>进程名</span>
-              <span className="opacity-60">
-                {isCatchAll
-                  ? '（默认兜底规则固定不限进程，不可修改）'
-                  : '（每行一个，也可用逗号/分号分隔；留空不限，支持 *）'}
-              </span>
-            </div>
-            <Input.TextArea
-              autoSize={{ minRows: isCatchAll ? 1 : 2, maxRows: 6 }}
-              value={isCatchAll ? '' : formProcessesText}
-              disabled={isCatchAll}
-              onChange={(e) => setFormProcessesText(e.target.value)}
-              placeholder={
-                isCatchAll
-                  ? '不限进程（匹配全部进程）'
-                  : '每行一个，例如：\nchrome.exe\nmsedge*.exe\nClaude Helper'
-              }
-              className="font-mono"
-            />
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 opacity-75">
-                {isCatchAll && <Lock className="w-3 h-3 opacity-60 shrink-0" />}
-                <span>访问目标</span>
-                {isCatchAll ? (
-                  <span className="opacity-60">（默认兜底规则固定匹配全部目标，不可修改）</span>
-                ) : (
-                  destMode === 'custom' && (
-                    <span className="opacity-60">（域名 / IP / CIDR，留空视为 *）</span>
-                  )
-                )}
+        <div className="space-y-5 text-xs">
+          {/* A. Catch-All Info Banner */}
+          {isCatchAll && (
+            <div
+              className="rounded-md px-3 py-2 flex items-start gap-2.5"
+              style={{ backgroundColor: token.colorFillAlter }}
+            >
+              <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-60" />
+              <div className="text-[11.5px] leading-relaxed opacity-80">
+                默认兜底规则会匹配所有未被上方规则命中的流量。匹配条件固定为「全部进程 + 全部目标」，仅可修改出站策略与名称/备注。
               </div>
-              {!isCatchAll && (
-                <Segmented
-                  size="small"
-                  value={destMode}
-                  onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
-                  options={[
-                    { label: '自定义目标', value: 'custom' },
-                    { label: '订阅规则', value: 'subscription', disabled: subscriptions.length === 0 },
-                  ]}
-                />
+            </div>
+          )}
+
+          {/* B. Step 1 — 适用进程 */}
+          {!isCatchAll && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-4 h-4 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                  <span className="font-semibold text-[12.5px]">适用进程</span>
+                </div>
+                <span className={statusBadgeClass(parsedProcesses.length > 0)}>
+                  {parsedProcesses.length === 0 ? '不限进程' : `已填 ${parsedProcesses.length} 个`}
+                </span>
+              </div>
+              <Input.TextArea
+                autoSize={{ minRows: 3, maxRows: 6 }}
+                value={formProcessesText}
+                onChange={(e) => setFormProcessesText(e.target.value)}
+                placeholder={'留空匹配全部进程；每行一个，支持 * 通配，例如：\nchrome.exe\nClaude Helper'}
+                className="font-mono"
+              />
+            </section>
+          )}
+
+          {/* C. Step 2 — 访问目标与出站 */}
+          <section
+            className="border-t pt-4 space-y-3.5"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-4 h-4 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                  {isCatchAll ? '1' : '2'}
+                </span>
+                <span className="font-semibold text-[12.5px]">
+                  {isCatchAll ? '兜底出站策略' : '访问目标与出站'}
+                </span>
+              </div>
+
+              {isCatchAll ? (
+                <button
+                  type="button"
+                  onClick={() => setFormTarget('DIRECT')}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border-0 transition-colors cursor-pointer ${
+                    formTarget === 'DIRECT'
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium'
+                      : 'bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--fill-secondary)] hover:text-emerald-600 dark:hover:text-emerald-400'
+                  }`}
+                >
+                  <Zap className="w-3 h-3" />
+                  直连
+                </button>
+              ) : (
+                <span className="text-[11px] opacity-55">
+                  {destMode === 'custom' ? '留空匹配全部目标' : '按订阅规则自动分流'}
+                </span>
               )}
             </div>
 
-            {isCatchAll || destMode === 'custom' ? (
-              <Input.TextArea
-                autoSize={{ minRows: isCatchAll ? 1 : 2, maxRows: 6 }}
-                value={isCatchAll ? '*' : formDestsText}
-                disabled={isCatchAll}
-                onChange={(e) => setFormDestsText(e.target.value)}
-                placeholder={'每行一个，例如：\n*.xxx.com\n*.cn\n192.168.0.0/16'}
-                className="font-mono"
+            {!isCatchAll && (
+              <Segmented
+                block
+                value={destMode}
+                onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
+                options={[
+                  { label: '自定义目标', value: 'custom' },
+                  {
+                    label: subscriptions.length === 0 ? '订阅规则集（暂无订阅）' : '订阅规则集',
+                    value: 'subscription',
+                    disabled: subscriptions.length === 0,
+                  },
+                ]}
               />
-            ) : (
-              <div>
-                <Select
-                  className="w-full"
-                  value={formSubId || undefined}
-                  onChange={setFormSubId}
-                  placeholder="选择要使用的 Clash 订阅规则"
-                  options={subscriptions.map((sub) => ({
-                    value: sub.id,
-                    label: `${sub.name}（${sub.rules?.length || 0} 条规则 · ${sub.proxyGroups?.length || 0} 个代理组）`,
-                  }))}
-                />
-                {selectedSub && (selectedSub.rules?.length || 0) === 0 && (
-                  <div className="mt-1 text-[11px]" style={{ color: token.colorWarning }}>
-                    该订阅暂无 Clash 规则，请先在代理池更新订阅或确认其为 Clash YAML 格式。
-                  </div>
-                )}
-              </div>
             )}
-          </div>
 
-          <div className="space-y-2">
-            <div className="opacity-75">出站策略 *</div>
-
-            {destMode === 'custom' ? (
+            {isCatchAll ? (
               <TargetPickerTrigger
                 label={resolveTargetLabel(formTarget)}
                 color={resolveTargetColor(formTarget)}
@@ -306,50 +338,254 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                   setTargetPickerOpen(true);
                 }}
               />
-            ) : (
-              <div
-                className="rounded border p-3 space-y-2.5"
-                style={{ borderColor: token.colorBorderSecondary, backgroundColor: token.colorFillQuaternary }}
-              >
-                <div className="flex flex-col gap-2">
-                  {[
-                    { value: 'follow', label: '使用订阅规则里的代理组策略（原样执行）' },
-                    { value: 'override', label: '手动指定出站策略（保留 DIRECT / REJECT，其余统一走指定代理）' },
-                  ].map((opt) => (
-                    <label
-                      key={opt.value}
-                      className="inline-flex items-center gap-2 text-xs cursor-pointer select-none"
-                    >
-                      <input
-                        type="radio"
-                        name="formSubMode"
-                        value={opt.value}
-                        checked={formSubMode === opt.value}
-                        onChange={() => setFormSubMode(opt.value as 'follow' | 'override')}
-                        className="accent-[var(--primary)] cursor-pointer"
-                      />
-                      <span>{opt.label}</span>
-                    </label>
-                  ))}
+            ) : destMode === 'custom' ? (
+              <>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-medium opacity-85">
+                      <Globe className="w-3.5 h-3.5 opacity-65" />
+                      访问目标
+                    </span>
+                    <span className={statusBadgeClass(parsedDests.length > 0)}>
+                      {parsedDests.length === 0 ? '全部目标 (*)' : `已填 ${parsedDests.length} 项`}
+                    </span>
+                  </div>
+                  <Input.TextArea
+                    autoSize={{ minRows: 4, maxRows: 7 }}
+                    value={formDestsText}
+                    onChange={(e) => setFormDestsText(e.target.value)}
+                    placeholder={'留空匹配全部目标；支持域名 / IP / CIDR，每行一个：\n*.anthropic.com\n*.cn\n192.168.0.0/16'}
+                    className="font-mono"
+                  />
                 </div>
 
-                {formSubMode === 'override' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium opacity-85">出站策略</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setFormTarget('DIRECT')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border-0 transition-colors cursor-pointer ${
+                          formTarget === 'DIRECT'
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium'
+                            : 'bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--fill-secondary)] hover:text-emerald-600 dark:hover:text-emerald-400'
+                        }`}
+                      >
+                        <Zap className="w-3 h-3" />
+                        直连
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormTarget('REJECT')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border-0 transition-colors cursor-pointer ${
+                          formTarget === 'REJECT'
+                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 font-medium'
+                            : 'bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--fill-secondary)] hover:text-rose-600 dark:hover:text-rose-400'
+                        }`}
+                      >
+                        <Ban className="w-3 h-3" />
+                        阻断
+                      </button>
+                    </div>
+                  </div>
                   <TargetPickerTrigger
-                    label={resolveTargetLabel(formOverrideTarget)}
-                    color={resolveTargetColor(formOverrideTarget)}
-                    tooltip="点击切换出站策略"
+                    label={resolveTargetLabel(formTarget)}
+                    color={resolveTargetColor(formTarget)}
+                    tooltip="点击切换代理方式"
                     onClick={() => {
-                      setPickerFor('override');
+                      setPickerFor('target');
                       setTargetPickerOpen(true);
                     }}
                   />
-                )}
-              </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-medium opacity-85">
+                      <Layers className="w-3.5 h-3.5 opacity-65" />
+                      订阅规则集
+                    </span>
+                    {selectedSub && (
+                      <span className={statusBadgeClass((selectedSub.rules?.length || 0) > 0)}>
+                        {selectedSub.rules?.length || 0} 条规则
+                      </span>
+                    )}
+                  </div>
+                  <Select
+                    className="w-full"
+                    value={formSubId || undefined}
+                    onChange={setFormSubId}
+                    placeholder="选择要使用的 Clash 订阅规则"
+                    options={subscriptions.map((sub) => ({
+                      value: sub.id,
+                      label: `${sub.name}（${sub.rules?.length || 0} 条规则 · ${sub.proxyGroups?.length || 0} 个代理组）`,
+                    }))}
+                  />
+                  {selectedSub && (selectedSub.rules?.length || 0) === 0 && (
+                    <div className="pt-0.5 text-[11px]" style={{ color: token.colorWarning }}>
+                      该订阅暂无 Clash 规则，请先在代理池更新订阅或确认其为 Clash YAML 格式。
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="font-medium opacity-85">出站策略</div>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFormSubMode('follow')}
+                      className="w-full text-left rounded-md px-2 py-2 flex items-start gap-2.5 border-0 bg-transparent hover:bg-[var(--fill-secondary)]/60 transition-colors cursor-pointer"
+                    >
+                      <span
+                        className={`mt-0.5 w-3.5 h-3.5 rounded-full border inline-flex items-center justify-center shrink-0 ${
+                          formSubMode === 'follow' ? 'border-[var(--primary)]' : 'border-[var(--border)]'
+                        }`}
+                      >
+                        {formSubMode === 'follow' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" />}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block font-medium text-[12px] leading-snug">跟随订阅策略</span>
+                        <span className="block text-[11px] opacity-60 mt-0.5">原样执行订阅规则中的代理组、直连与阻断</span>
+                      </span>
+                    </button>
+
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setFormSubMode('override')}
+                        className="w-full text-left rounded-md px-2 py-2 flex items-start gap-2.5 border-0 bg-transparent hover:bg-[var(--fill-secondary)]/60 transition-colors cursor-pointer"
+                      >
+                        <span
+                          className={`mt-0.5 w-3.5 h-3.5 rounded-full border inline-flex items-center justify-center shrink-0 ${
+                            formSubMode === 'override' ? 'border-[var(--primary)]' : 'border-[var(--border)]'
+                          }`}
+                        >
+                          {formSubMode === 'override' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block font-medium text-[12px] leading-snug">统一指定代理</span>
+                          <span className="block text-[11px] opacity-60 mt-0.5">
+                            保留订阅中的 DIRECT / REJECT，其余流量走下方指定代理
+                          </span>
+                        </span>
+                      </button>
+                      {formSubMode === 'override' && (
+                        <div className="pl-6 pt-1.5 pb-1 pr-1">
+                          <TargetPickerTrigger
+                            label={resolveTargetLabel(formOverrideTarget)}
+                            color={resolveTargetColor(formOverrideTarget)}
+                            tooltip="点击切换出站策略"
+                            onClick={() => {
+                              setPickerFor('override');
+                              setTargetPickerOpen(true);
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </>
             )}
-          </div>
-          <div>
-            <div className="mb-1 opacity-75">备注说明</div>
-            <Input value={formNote} onChange={(e) => setFormNote(e.target.value)} placeholder="可选备注" />
+          </section>
+
+          {/* E. Live Rule Summary Preview */}
+          {isEmptyCustomMatcher ? (
+            <div
+              className="rounded-md px-3.5 py-2.5 text-[11px] leading-snug"
+              style={{ backgroundColor: token.colorFillAlter, color: token.colorWarning }}
+            >
+              请至少填写「适用进程」或「访问目标」中的一项；如需修改全量兜底策略，请直接编辑底部的「默认规则」。
+            </div>
+          ) : (
+            <div
+              className="rounded-md px-3.5 py-2.5 flex flex-wrap items-center gap-1.5 text-[11px] leading-snug"
+              style={{ backgroundColor: token.colorFillAlter }}
+            >
+              <span className="inline-flex items-center gap-1 text-[10.5px] opacity-55 mr-0.5 shrink-0">
+                <Sparkles className="w-3 h-3" />
+                效果预览
+              </span>
+              {isCatchAll ? (
+                <>
+                  <span className="font-medium">未命中上方规则的流量</span>
+                  <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
+                    {resolveTargetLabel(formTarget)}
+                  </span>
+                </>
+              ) : destMode === 'custom' ? (
+                <>
+                  <span className="opacity-65">当</span>
+                  <span className="font-mono font-medium max-w-[160px] truncate">
+                    {summarizeItems(parsedProcesses, '全部进程', '个')}
+                  </span>
+                  <span className="opacity-65">访问</span>
+                  <span className="font-mono font-medium max-w-[180px] truncate">
+                    {summarizeItems(parsedDests, '全部目标', '项')}
+                  </span>
+                  <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
+                  <span className="inline-flex items-center gap-1.5 font-medium max-w-[180px] truncate">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
+                    <span className="truncate">{resolveTargetLabel(formTarget)}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="opacity-65">当</span>
+                  <span className="font-mono font-medium max-w-[140px] truncate">
+                    {summarizeItems(parsedProcesses, '全部进程', '个')}
+                  </span>
+                  <span className="opacity-65">命中</span>
+                  <span className="font-medium max-w-[160px] truncate">
+                    「{selectedSub?.name || '未选择订阅'}」
+                  </span>
+                  <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
+                  {formSubMode === 'follow' ? (
+                    <span className="font-medium">按订阅策略分流</span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <span>统一走</span>
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
+                      <span className="max-w-[120px] truncate">{resolveTargetLabel(formOverrideTarget)}</span>
+                      <span className="opacity-60 font-normal">（保留直连/阻断）</span>
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* F. Optional Metadata */}
+          <div
+            className="border-t pt-4 grid grid-cols-2 gap-3.5"
+            style={{ borderColor: token.colorBorderSecondary }}
+          >
+            <div>
+              <div className="mb-1.5 opacity-75">
+                规则名称 <span className="opacity-55">（可选，留空自动生成）</span>
+              </div>
+              <Input
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+                placeholder="例如：Claude 走香港"
+                maxLength={60}
+              />
+            </div>
+            <div>
+              <div className="mb-1.5 opacity-75">
+                备注说明 <span className="opacity-55">（可选）</span>
+              </div>
+              <Input
+                value={formNote}
+                onChange={(e) => setFormNote(e.target.value)}
+                placeholder="例如：仅工作用"
+              />
+            </div>
           </div>
         </div>
       </Modal>

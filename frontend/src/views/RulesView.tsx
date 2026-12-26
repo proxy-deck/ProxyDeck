@@ -134,6 +134,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   const canDrag = search.trim() === '' && modeFilter === 'ALL';
 
+  const protectedCatchAllId = useMemo(() => {
+    for (let i = rules.length - 1; i >= 0; i--) {
+      if (isCatchAllRule(rules[i])) return rules[i].id;
+    }
+    return null;
+  }, [rules]);
+
   const openTableTargetPicker = (rule: RoutingRule) => {
     setTargetPickerRuleId(rule.id);
     setTargetPickerOpen(true);
@@ -442,7 +449,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
         meta: { align: 'right' },
         cell: ({ row }) => {
           const rule = row.original;
-          const isCatchAll = isCatchAllRule(rule);
+          const isProtectedCatchAll = rule.id === protectedCatchAllId;
           return (
             <div
               className="inline-flex items-center justify-end gap-2 whitespace-nowrap"
@@ -455,10 +462,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   type="text"
                   danger
                   size="small"
-                  disabled={isCatchAll}
+                  disabled={isProtectedCatchAll}
                   icon={<Trash2 className="w-3.5 h-3.5" />}
                   onClick={() => {
-                    if (isCatchAll) return;
+                    if (isProtectedCatchAll) return;
                     modal.confirm({
                       title: '确认删除此分流规则？',
                       content: getRuleName(rule),
@@ -483,6 +490,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       onDeleteRule,
       onJumpConnections,
       onToggleRule,
+      protectedCatchAllId,
       resolveTargetColor,
       resolveTargetLabel,
       rules,

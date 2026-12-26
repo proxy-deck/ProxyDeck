@@ -131,6 +131,7 @@ export const latencyErrorLabel = (errorText?: string): string => {
 export const isCatchAllRule = (rule?: RoutingRule): boolean =>
   Boolean(
     rule &&
+      !((rule.subMode === 'follow' || rule.subMode === 'override') && Boolean(rule.subscriptionId)) &&
       (!rule.processes || rule.processes.length === 0) &&
       Array.isArray(rule.dests) &&
       rule.dests.length === 1 &&
