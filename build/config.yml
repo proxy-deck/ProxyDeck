@@ -8,7 +8,7 @@ info:
   description: "Cross-platform transparent proxy desktop client"
   copyright: "(c) 2026, ProxyDeck"
   comments: "ProxyDeck Desktop Client"
-  version: "1.0.0"
+  version: "0.1.0"
 
 dev_mode:
   root_path: .

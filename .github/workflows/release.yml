@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            os: macos-latest
+            goos: darwin
+            goarch: arm64
+            cgo_enabled: "1"
+            ext: ""
+            ldflags: "-s -w"
+          - target: windows-x64
+            os: windows-latest
+            goos: windows
+            goarch: amd64
+            cgo_enabled: "0"
+            ext: ".exe"
+            ldflags: "-s -w -H=windowsgui"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Generate Windows resource (.syso)
+        if: matrix.goos == 'windows'
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          wails3 generate syso -arch "${{ matrix.goarch }}" -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out "rsrc_windows_${{ matrix.goarch }}.syso"
+
+      - name: Build binaries
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: ${{ matrix.cgo_enabled }}
+        run: |
+          mkdir -p dist
+          go build -trimpath -tags "with_gvisor" -ldflags "${{ matrix.ldflags }}" -o "dist/ProxyDeck${{ matrix.ext }}" .
+          go build -trimpath -tags "with_gvisor" -ldflags "${{ matrix.ldflags }}" -o "dist/proxydeck-helper${{ matrix.ext }}" ./cmd/proxydeck-helper
+
+      - name: Package zip (macOS)
+        if: matrix.goos == 'darwin'
+        shell: bash
+        run: |
+          cd dist
+          zip -r "../ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip" ProxyDeck proxydeck-helper
+
+      - name: Package zip (Windows)
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/ProxyDeck.exe", "dist/proxydeck-helper.exe" -DestinationPath "ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProxyDeck-${{ matrix.target }}
+          path: ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.zip
+          generate_release_notes: true
