@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,7 +70,8 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Mac: application.MacOptions{
-			// 以菜单栏附件应用（Accessory）运行：不在 Dock 显示图标，仅保留右上角状态栏图标。
+			// 默认以 Accessory 启动（避免“启动时最小化”闪烁 Dock 图标）；
+			// 主窗口显示时切回 Regular 在 Dock 显示，关闭到菜单栏时切回 Accessory 隐藏。
 			ActivationPolicy: application.ActivationPolicyAccessory,
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
@@ -77,6 +79,7 @@ func main() {
 			UniqueID: "com.proxydeck.app",
 			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
 				if mainWin != nil {
+					sys.SetDockIconVisible(true)
 					mainWin.Show()
 					mainWin.Focus()
 				}
@@ -271,11 +274,36 @@ func main() {
 	})
 	appSvc.AttachWails(app, win)
 
+	// Track whether the main window is visible so we skip full telemetry JSON/IPC pushes while hidden in tray.
+	var mainWinVisible atomic.Bool
+	mainWinVisible.Store(!cfg.Settings.StartMinimized)
+
 	// Intercept window close according to settings.CloseAction.
+	showMainWindow := func() {
+		mainWinVisible.Store(true)
+		sys.SetDockIconVisible(true)
+		win.Show()
+		win.Focus()
+	}
+	if !cfg.Settings.StartMinimized {
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
+			sys.SetDockIconVisible(true)
+		})
+	}
+	win.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
+		mainWinVisible.Store(true)
+		sys.SetDockIconVisible(true)
+	})
+	win.OnWindowEvent(events.Common.WindowHide, func(_ *application.WindowEvent) {
+		mainWinVisible.Store(false)
+		sys.SetDockIconVisible(false)
+	})
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if store.Get().Settings.CloseAction == "tray" {
 			e.Cancel()
+			mainWinVisible.Store(false)
 			win.Hide()
+			sys.SetDockIconVisible(false)
 			return
 		}
 		e.Cancel()
@@ -289,10 +317,7 @@ func main() {
 	})
 
 	// Taskbar traffic speed indicator (Windows taskbar next to system tray).
-	taskbarWidget = sys.NewTaskbarWidget(func() {
-		win.Show()
-		win.Focus()
-	})
+	taskbarWidget = sys.NewTaskbarWidget(showMainWindow)
 	taskbarWidget.SetPrimaryColor(cfg.Settings.PrimaryColor)
 	taskbarWidget.SetVisible(cfg.Settings.ShowTaskbarSpeed)
 	taskbarWidget.Start()
@@ -309,8 +334,7 @@ func main() {
 	}
 	menu := app.NewMenu()
 	menu.Add("显示主窗口").OnClick(func(_ *application.Context) {
-		win.Show()
-		win.Focus()
+		showMainWindow()
 	})
 	menu.Add("开启 / 停止 TUN").OnClick(func(_ *application.Context) {
 		_, _ = appSvc.ToggleTUN(!tunEng.IsRunning())
@@ -332,25 +356,27 @@ func main() {
 		appSvc.Quit()
 	})
 	tray.SetMenu(menu)
-	tray.OnClick(func() {
-		win.Show()
-		win.Focus()
-	})
+	tray.OnClick(showMainWindow)
 
-	// Emit telemetry snapshots to frontend every 1s (preferring helper daemon when running).
+	// Emit telemetry snapshots to frontend every 1s while visible (preferring helper daemon when running).
 	trk.Start(tunEng.IsRunning, ruleEng.HitsSnapshot, func(snap model.TelemetrySnapshot) {
+		visible := mainWinVisible.Load()
 		if helperClient.IsRunning() {
 			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 			if hSnap, err := helperClient.GetTelemetry(ctx); err == nil {
 				cancel()
 				taskbarWidget.Update(hSnap.UpRate, hSnap.DownRate)
-				app.Event.Emit("telemetry:snapshot", hSnap)
+				if visible {
+					app.Event.Emit("telemetry:snapshot", hSnap)
+				}
 				return
 			}
 			cancel()
 		}
 		taskbarWidget.Update(snap.UpRate, snap.DownRate)
-		app.Event.Emit("telemetry:snapshot", snap)
+		if visible {
+			app.Event.Emit("telemetry:snapshot", snap)
+		}
 	})
 
 	// Guarantee route & DNS cleanup on OS termination signals.

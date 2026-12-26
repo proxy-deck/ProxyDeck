@@ -309,6 +309,7 @@ func (s *AppService) WindowClose() {
 	}
 	if win != nil {
 		win.Hide()
+		sys.SetDockIconVisible(false)
 	}
 }
 
