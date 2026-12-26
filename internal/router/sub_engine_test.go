@@ -253,3 +253,144 @@ func TestTwoStageSubscriptionPolicyRouting(t *testing.T) {
 		t.Fatalf("expected DIRECT-defaulting group resolved to DIRECT in follow mode, got %+v", dec)
 	}
 }
+
+func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
+	sub := model.Subscription{
+		ID:   "sub-stc",
+		Name: "STC-SPADES",
+		ProxyGroups: []model.SubscriptionProxyGroup{
+			{
+				// select group with empty Selected: should default to first member (nested url-test).
+				Name:    "🚀 节点选择",
+				Type:    "select",
+				Proxies: []string{"♻️ 自动选择", "🇭🇰 香港 01"},
+			},
+			{
+				Name:    "♻️ 自动选择",
+				Type:    "url-test",
+				Proxies: []string{"🇭🇰 香港 01", "🇸🇬 新加坡 01", "🇯🇵 日本 01"},
+			},
+			{
+				Name:     "📺 流媒体",
+				Type:     "select",
+				Selected: "故障转移",
+				Proxies:  []string{"故障转移", "🇯🇵 日本 01"},
+			},
+			{
+				Name:    "故障转移",
+				Type:    "fallback",
+				Proxies: []string{"🇯🇵 日本 01", "🇭🇰 香港 01"},
+			},
+			{
+				Name:    "均衡组",
+				Type:    "load-balance",
+				Proxies: []string{"🇭🇰 香港 01", "🇸🇬 新加坡 01"},
+			},
+			{
+				Name:    "链式组",
+				Type:    "relay",
+				Proxies: []string{"🇭🇰 香港 01", "🇯🇵 日本 01"},
+			},
+			{
+				Name:    "环A",
+				Type:    "select",
+				Proxies: []string{"环B"},
+			},
+			{
+				Name:    "环B",
+				Type:    "select",
+				Proxies: []string{"环A"},
+			},
+		},
+		Rules: []string{
+			"DOMAIN-KEYWORD,google,🚀 节点选择",
+			"DOMAIN-KEYWORD,netflix,📺 流媒体",
+			"DOMAIN-KEYWORD,lbtest,均衡组",
+			"DOMAIN-KEYWORD,relaytest,链式组",
+			"DOMAIN-KEYWORD,cycletest,环A",
+		},
+	}
+	nodes := []model.ProxyNode{
+		{ID: "n-hk", Name: "🇭🇰 香港 01", SubscriptionID: "sub-stc"},
+		{ID: "n-sg", Name: "🇸🇬 新加坡 01", SubscriptionID: "sub-stc"},
+		{ID: "n-jp", Name: "🇯🇵 日本 01", SubscriptionID: "sub-stc"},
+	}
+	rules := []model.RoutingRule{
+		{
+			ID:             "r-sub",
+			Name:           "curl",
+			Processes:      []string{"curl"},
+			Dests:          []string{"*"},
+			Target:         "sub-policy:sub-stc",
+			SubscriptionID: "sub-stc",
+			SubMode:        "follow",
+			FallbackTarget: "DIRECT",
+			Enabled:        true,
+		},
+		{
+			ID:        "r-direct-pg",
+			Name:      "直指代理组",
+			Processes: []string{"wget"},
+			Dests:     []string{"*"},
+			Target:    "sub-pg:sub-stc:🚀 节点选择",
+			Enabled:   true,
+		},
+	}
+
+	eng := NewEngine(rules, func(id string) string { return id })
+	eng.SetSubscriptionPolicies([]model.Subscription{sub}, nodes, t.TempDir())
+
+	// Without latency data, url-test falls back to first member.
+	res := eng.MatchTest("curl", "www.google.com")
+	if res.ResolutionPath != "STC-SPADES · 🚀 节点选择 → ♻️ 自动选择 → 🇭🇰 香港 01" {
+		t.Fatalf("expected default select->url-test chain, got %q", res.ResolutionPath)
+	}
+
+	// With latency data, url-test picks the lowest positive latency node and displays latency.
+	eng.SetLatencyResolver(func(id string) int {
+		switch id {
+		case "n-hk":
+			return 120
+		case "n-sg":
+			return 38
+		case "n-jp":
+			return 75
+		default:
+			return 0
+		}
+	})
+	res = eng.MatchTest("curl", "www.google.com")
+	if res.ResolutionPath != "STC-SPADES · 🚀 节点选择 → ♻️ 自动选择 → 🇸🇬 新加坡 01 (38ms)" {
+		t.Fatalf("expected lowest-latency node in chain, got %q", res.ResolutionPath)
+	}
+
+	// Select -> fallback -> concrete node.
+	res = eng.MatchTest("curl", "www.netflix.com")
+	if res.ResolutionPath != "STC-SPADES · 📺 流媒体 → 故障转移 → 🇯🇵 日本 01 (75ms)" {
+		t.Fatalf("expected select->fallback chain, got %q", res.ResolutionPath)
+	}
+
+	// Load-balance group shows summary.
+	res = eng.MatchTest("curl", "lbtest.example")
+	if res.ResolutionPath != "STC-SPADES · 均衡组 → 负载均衡(2 个节点，如 🇭🇰 香港 01)" {
+		t.Fatalf("unexpected load-balance path: %q", res.ResolutionPath)
+	}
+
+	// Relay group shows chain hops.
+	res = eng.MatchTest("curl", "relaytest.example")
+	if res.ResolutionPath != "STC-SPADES · 链式组 → 链式(🇭🇰 香港 01 → 🇯🇵 日本 01)" {
+		t.Fatalf("unexpected relay path: %q", res.ResolutionPath)
+	}
+
+	// Cycle protection terminates cleanly.
+	res = eng.MatchTest("curl", "cycletest.example")
+	if res.ResolutionPath != "STC-SPADES · 环A → 环B → 环A" {
+		t.Fatalf("unexpected cycle path: %q", res.ResolutionPath)
+	}
+
+	// Non-sub-policy rule targeting a subscription proxy-group directly also resolves its path.
+	res = eng.MatchTest("wget", "example.com")
+	if res.ResolutionPath != "STC-SPADES · 🚀 节点选择 → ♻️ 自动选择 → 🇸🇬 新加坡 01 (38ms)" {
+		t.Fatalf("expected direct sub-pg rule to resolve path, got %q", res.ResolutionPath)
+	}
+}

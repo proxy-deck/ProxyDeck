@@ -97,6 +97,7 @@ type Subscription struct {
 	Rules         []string                            `json:"rules,omitempty"`
 	RuleProviders map[string]SubscriptionRuleProvider `json:"ruleProviders,omitempty"`
 	SubRules      map[string][]string                 `json:"subRules,omitempty"`
+	RulePatch     *SubscriptionRulePatch              `json:"rulePatch,omitempty"`
 }
 
 // AddSubscriptionRequest is the payload for importing a subscription.
@@ -471,7 +472,7 @@ func AggregateConnectionLogs(logs []ConnectionLog) []ConnectionLog {
 // ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
 type ConnectionLogQuery struct {
 	Search          string   `json:"search,omitempty"`
-	Action          string   `json:"action,omitempty"` // ALL | REJECT | ALLOW
+	Action          string   `json:"action,omitempty"` // ALL | REJECT | PROXY | DIRECT | ALLOW
 	HiddenProcesses []string `json:"hiddenProcesses,omitempty"`
 	Limit           int      `json:"limit,omitempty"`
 }
@@ -483,6 +484,8 @@ type ConnectionLogPage struct {
 	GroupTotal   int             `json:"groupTotal"` // matched aggregated groups
 	AllTotal     int             `json:"allTotal"`
 	BlockedCount int             `json:"blockedCount"`
+	ProxyCount   int             `json:"proxyCount"`
+	DirectCount  int             `json:"directCount"`
 }
 
 // DohServer represents an upstream DoH endpoint.
@@ -542,6 +545,27 @@ type DNSLogPage struct {
 	Items    []DNSLogEntry `json:"items"`
 	Total    int           `json:"total"`
 	AllTotal int           `json:"allTotal"`
+}
+
+// DNSTestAnswer represents a single DNS answer record returned by a test query.
+type DNSTestAnswer struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Value string `json:"value"`
+	TTL   int    `json:"ttl"`
+}
+
+// DNSTestResult reports the outcome and latency of a manual DNS resolution test.
+type DNSTestResult struct {
+	Domain    string          `json:"domain"`
+	QType     string          `json:"qtype"`
+	DohURL    string          `json:"dohUrl"`
+	Proxy     string          `json:"proxy"`
+	LatencyMs int             `json:"latencyMs"`
+	Status    string          `json:"status"` // ok | error
+	RCode     string          `json:"rcode,omitempty"`
+	Answers   []DNSTestAnswer `json:"answers,omitempty"`
+	Error     string          `json:"error,omitempty"`
 }
 
 // StaticDNSRule maps a domain pattern to a fixed IP address.

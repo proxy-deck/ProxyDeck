@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
-import { Check, Copy, Cpu, Database, FolderOpen, Globe, Plus, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
-import type { AppSettings, DNSConfig, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
+import { Activity, Check, Copy, Cpu, Database, FolderOpen, Globe, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
+import type { AppSettings, DNSConfig, DNSTestResult, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
 import { api, isWailsRuntime } from '../api/client';
 import { formatBytes, PRIMARY_COLORS } from '../utils/format';
+import { DEFAULT_SETTINGS } from '../constants/defaults';
 import { defaultFlagFontId, FLAG_FONT_OPTIONS, flagFontStack, resolveFlagFont } from '../constants/flagFonts';
 
 interface SettingsViewProps {
@@ -16,6 +17,7 @@ interface SettingsViewProps {
   onSaveSettings: (s: AppSettings) => Promise<void>;
   onSaveDns: (d: DNSConfig) => Promise<void>;
   onAddDoh: (name: string, url: string) => Promise<void>;
+  onDeleteDoh: (id: string) => Promise<void>;
   helperAction?: 'install' | 'uninstall' | null;
   onInstallHelper: () => Promise<void>;
   onUninstallHelper: () => Promise<void>;
@@ -46,6 +48,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveSettings,
   onSaveDns,
   onAddDoh,
+  onDeleteDoh,
   helperAction = null,
   onInstallHelper,
   onUninstallHelper,
@@ -55,7 +58,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [dnsDraft, setDnsDraft] = useState<DNSConfig>(dnsConfig);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(settings);
   const [newDohUrl, setNewDohUrl] = useState('');
-  const [newTestUrl, setNewTestUrl] = useState('');
+  const [testDomain, setTestDomain] = useState('');
+  const [testQType, setTestQType] = useState<'A' | 'AAAA'>('A');
+  const [testingDns, setTestingDns] = useState(false);
+  const [dnsTestResult, setDnsTestResult] = useState<DNSTestResult | null>(null);
+  const [urlTestProxyId, setUrlTestProxyId] = useState<string>(dnsConfig.dohProxyId || 'DIRECT');
+  const [testingUrl, setTestingUrl] = useState(false);
+  const [urlTestResult, setUrlTestResult] = useState<{
+    url: string;
+    proxyLabel: string;
+    status: string;
+    latency: number;
+    error?: string;
+  } | null>(null);
   const [geoStatus, setGeoStatus] = useState<GeoDBStatus | null>(null);
   const [geoProgress, setGeoProgress] = useState<GeoDBProgress | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
@@ -125,17 +140,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const geoTotalBytes = geoFiles.reduce((sum, f) => sum + (f.exists ? f.sizeBytes : 0), 0);
   const geoReadyCount = geoFiles.filter((f) => f.exists).length;
 
-  const handleAddTestUrl = () => {
-    const url = newTestUrl.trim();
-    if (!url) return;
-    const cur = settingsDraft.latencyTestUrls || [];
-    if (!cur.includes(url)) {
-      patchSettings({
-        latencyTestUrls: [...cur, url],
-        latencyTestUrl: settingsDraft.latencyTestUrl || url,
-      });
+  const handleTestDns = async () => {
+    const domain = testDomain.trim();
+    if (!domain) {
+      message.warning('请输入要测试的域名');
+      return;
     }
-    setNewTestUrl('');
+    if (!isWailsRuntime()) {
+      message.info('请在桌面客户端中执行 DNS 解析测试');
+      return;
+    }
+    setTestingDns(true);
+    try {
+      const res = await api.dns.testResolve(domain, testQType, dnsDraft);
+      setDnsTestResult(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setDnsTestResult({
+        domain,
+        qtype: testQType,
+        dohUrl: dnsDraft.dohServers.find((s) => s.id === dnsDraft.selectedDohId)?.url || '',
+        proxy: resolveTargetLabel(dnsDraft.dohProxyId),
+        latencyMs: 0,
+        status: 'error',
+        error: msg || '未知错误',
+      });
+    } finally {
+      setTestingDns(false);
+    }
+  };
+
+  const handleTestLatencyUrl = async (targetUrl: string) => {
+    if (!isWailsRuntime()) {
+      message.info('请在桌面客户端中执行检测地址连通性测试');
+      return;
+    }
+    const proxyId = urlTestProxyId || 'DIRECT';
+    const proxyLabel = resolveTargetLabel(proxyId);
+    const timeoutSec = settingsDraft.latencyTestTimeoutSec || 5;
+    setTestingUrl(true);
+    try {
+      const res = await api.proxy.testUrl(proxyId, targetUrl, timeoutSec);
+      setUrlTestResult({
+        url: targetUrl,
+        proxyLabel,
+        status: res.status,
+        latency: res.latency,
+        error: res.error,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setUrlTestResult({
+        url: targetUrl,
+        proxyLabel,
+        status: 'timeout',
+        latency: -1,
+        error: msg || '测试失败',
+      });
+    } finally {
+      setTestingUrl(false);
+    }
   };
 
   const patchSettings = async (partial: Partial<AppSettings>) => {
@@ -214,19 +278,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {isWailsRuntime() && runtimeInfo.os === 'darwin' ? (
-              <>
-                <div>
-                  <div className="font-medium">窗口按钮风格</div>
-                  <div className="opacity-60 mt-0.5">macOS 已使用系统原生窗口控制按钮</div>
-                </div>
-                <span className="text-[11px] text-[var(--muted-foreground)]">系统原生</span>
-              </>
-            ) : (
-              <>
+          {runtimeInfo.os !== 'darwin' && (
+            <>
+              <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-medium">窗口按钮风格</div>
                   <div className="opacity-60 mt-0.5">切换标题栏无边框窗口控制按钮的位置</div>
@@ -240,9 +295,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     { value: 'win', label: 'Windows（右侧）' },
                   ]}
                 />
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
 
           <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
 
@@ -358,8 +413,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium">任务栏显示实时网速</div>
-              <div className="opacity-60 mt-0.5">在 Windows 任务栏系统托盘左侧显示上下行速率</div>
+              <div className="font-medium">
+                {runtimeInfo.os === 'darwin' ? '菜单栏显示实时网速' : '任务栏显示实时网速'}
+              </div>
+              <div className="opacity-60 mt-0.5">
+                {runtimeInfo.os === 'darwin'
+                  ? '在 macOS 顶部菜单栏图标旁显示实时上下行速率'
+                  : '在 Windows 任务栏系统托盘左侧显示上下行速率'}
+              </div>
             </div>
             <Switch
               checked={settingsDraft.showTaskbarSpeed ?? true}
@@ -486,12 +547,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <div className="mb-1.5 opacity-75">DoH 上游服务器（单选）</div>
-              <Select
-                className="w-full font-mono"
-                value={dnsDraft.selectedDohId}
-                onChange={(v) => setDnsDraft({ ...dnsDraft, selectedDohId: v })}
-                options={dnsDraft.dohServers.map((s) => ({ value: s.id, label: `${s.name} — ${s.url}` }))}
-              />
+              <div className="flex gap-2">
+                <Select
+                  showSearch
+                  className="flex-1 min-w-0 font-mono"
+                  value={dnsDraft.selectedDohId}
+                  onChange={(v) => setDnsDraft({ ...dnsDraft, selectedDohId: v })}
+                  options={dnsDraft.dohServers.map((s) => ({ value: s.id, label: `${s.name} — ${s.url}` }))}
+                />
+                <Tooltip
+                  title={
+                    dnsDraft.selectedDohId.startsWith('doh-')
+                      ? '删除当前自定义 DoH 服务器'
+                      : '内置 DoH 服务器不支持删除'
+                  }
+                >
+                  <Button
+                    disabled={!dnsDraft.selectedDohId.startsWith('doh-')}
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    aria-label="删除自定义 DoH 服务器"
+                    onClick={() => onDeleteDoh(dnsDraft.selectedDohId)}
+                  />
+                </Tooltip>
+              </div>
             </div>
             <div>
               <div className="mb-1.5 opacity-75">添加自定义 DoH 地址</div>
@@ -517,6 +595,120 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               当前 DoH 请求将经由 <strong>{resolveTargetLabel(dnsDraft.dohProxyId)}</strong> 转发，查询结果在本地缓存{' '}
               {dnsDraft.cacheMinTtl}s ~ {dnsDraft.cacheMaxTtl}s。
             </div>
+          </div>
+
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-medium">
+                <Activity className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
+                <span>DoH 解析测试</span>
+              </div>
+              <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
+                使用上方所选上游与出口代理实时测试（不写入缓存，未保存的更改也会生效）
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <Input
+                value={testDomain}
+                onChange={(e) => setTestDomain(e.target.value)}
+                onPressEnter={handleTestDns}
+                placeholder="输入域名，例如 google.com"
+                className="font-mono flex-1"
+              />
+              <Select
+                className="w-24 font-mono shrink-0"
+                value={testQType}
+                onChange={(v) => setTestQType(v === 'AAAA' ? 'AAAA' : 'A')}
+                options={[
+                  { value: 'A', label: 'A' },
+                  { value: 'AAAA', label: 'AAAA' },
+                ]}
+              />
+              <Button
+                loading={testingDns}
+                disabled={!testDomain.trim()}
+                onClick={handleTestDns}
+                className="shrink-0"
+              >
+                {testingDns ? '解析中…' : '测试解析'}
+              </Button>
+            </div>
+
+            {dnsTestResult && (
+              <div
+                className={`rounded-[8px] border px-3 py-2.5 space-y-2 ${
+                  dnsTestResult.status === 'ok'
+                    ? 'border-emerald-500/20 bg-emerald-500/[0.06]'
+                    : 'border-rose-500/25 bg-rose-500/[0.06]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <Tag color={dnsTestResult.status === 'ok' ? 'green' : 'red'} style={{ margin: 0 }}>
+                      {dnsTestResult.status === 'ok' ? '解析成功' : '解析失败'}
+                    </Tag>
+                    <span className="font-mono font-medium truncate" style={{ color: token.colorText }}>
+                      {dnsTestResult.domain}
+                    </span>
+                    <span className="font-mono text-[11px]" style={{ color: token.colorTextSecondary }}>
+                      {dnsTestResult.qtype}
+                      {dnsTestResult.rcode ? ` · ${dnsTestResult.rcode}` : ''}
+                    </span>
+                    <span className="text-[11px] truncate" style={{ color: token.colorTextTertiary }}>
+                      经由 {dnsTestResult.proxy}
+                    </span>
+                  </div>
+                  <span
+                    className={`font-mono tabular-nums font-semibold shrink-0 ${
+                      dnsTestResult.status !== 'ok'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : dnsTestResult.latencyMs < 150
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : dnsTestResult.latencyMs < 500
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {dnsTestResult.latencyMs} ms
+                  </span>
+                </div>
+
+                {dnsTestResult.status === 'ok' ? (
+                  dnsTestResult.answers && dnsTestResult.answers.length > 0 ? (
+                    <div className="rounded-[6px] bg-black/[0.03] dark:bg-black/20 divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
+                      {dnsTestResult.answers.map((ans, idx) => (
+                        <div key={`${ans.type}-${ans.value}-${idx}`} className="flex items-center justify-between gap-3 px-2.5 py-1.5 font-mono">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.08] shrink-0"
+                              style={{ color: token.colorTextSecondary }}
+                            >
+                              {ans.type}
+                            </span>
+                            <span className="truncate select-all" style={{ color: token.colorText }}>
+                              {ans.value}
+                            </span>
+                          </div>
+                          <span className="text-[11px] tabular-nums shrink-0" style={{ color: token.colorTextTertiary }}>
+                            TTL {ans.ttl}s
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px]" style={{ color: token.colorTextSecondary }}>
+                      未返回解析记录（{dnsTestResult.rcode || 'NOERROR'}）
+                    </div>
+                  )
+                ) : (
+                  <div className="font-mono text-[11px] break-all text-rose-600 dark:text-rose-400">
+                    {dnsTestResult.error}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end pt-1">
@@ -549,8 +741,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ) : null}
         </div>
         <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 flex flex-col gap-3.5 text-xs">
-          {/* Header row: description + primary action */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Header row: description + summary */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <div className="font-medium" style={{ color: token.colorText }}>
                 GeoIP / GeoSite / ASN 数据库文件
@@ -559,16 +751,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 用于分流规则中的地理库与 ASN 匹配
               </div>
             </div>
-            <Button
-              type="primary"
-              icon={<RefreshCw className={`w-3.5 h-3.5 ${updatingGeo ? 'animate-spin' : ''}`} />}
-              loading={updatingGeo}
-              disabled={!isWailsRuntime()}
-              onClick={handleUpdateGeoDB}
-              className="shrink-0 self-start sm:self-auto"
-            >
-              {updatingGeo ? '正在下载…' : geoStatus && !geoStatus.ready ? '下载 GeoDB' : '下载 / 更新 GeoDB'}
-            </Button>
+            {geoFiles.length > 0 && (
+              <div
+                className="font-mono tabular-nums text-[11px] shrink-0"
+                style={{ color: token.colorTextTertiary }}
+              >
+                {geoReadyCount}/{geoFiles.length} 已就绪 · 共 {formatBytes(geoTotalBytes)}
+              </div>
+            )}
           </div>
 
           {/* 2x2 borderless file grid */}
@@ -657,8 +847,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {/* Footer: path + summary */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.06]">
+          {/* Footer: path + primary action */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <div className="flex items-center gap-1.5 min-w-0" style={{ color: token.colorTextSecondary }}>
               <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70" />
               <Tooltip title={geoStatus?.dir || '未初始化'}>
@@ -678,14 +868,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </Tooltip>
               )}
             </div>
-            {geoFiles.length > 0 && (
-              <div
-                className="font-mono tabular-nums text-[11px] shrink-0"
-                style={{ color: token.colorTextTertiary }}
-              >
-                {geoReadyCount}/{geoFiles.length} 已就绪 · 共 {formatBytes(geoTotalBytes)}
-              </div>
-            )}
+            <Button
+              type="primary"
+              icon={<RefreshCw className={`w-3.5 h-3.5 ${updatingGeo ? 'animate-spin' : ''}`} />}
+              loading={updatingGeo}
+              disabled={!isWailsRuntime()}
+              onClick={handleUpdateGeoDB}
+              className="shrink-0 self-end sm:self-auto"
+            >
+              {updatingGeo ? '正在下载…' : geoStatus && !geoStatus.ready ? '下载 GeoDB' : '下载 / 更新 GeoDB'}
+            </Button>
           </div>
         </div>
       </section>
@@ -787,91 +979,126 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex gap-2">
-              <Input
-                value={newTestUrl}
-                onChange={(e) => setNewTestUrl(e.target.value)}
-                onPressEnter={handleAddTestUrl}
-                placeholder="http://cp.cloudflare.com/generate_204"
-                className="font-mono flex-1"
-              />
-              <Button icon={<Plus className="w-3.5 h-3.5" />} onClick={handleAddTestUrl}>
-                添加
-              </Button>
-            </div>
-
-            <div className="rounded-[8px] bg-zinc-50/90 dark:bg-white/[0.03] divide-y divide-black/[0.05] dark:divide-white/[0.05] overflow-hidden">
-              {(settingsDraft.latencyTestUrls && settingsDraft.latencyTestUrls.length > 0
-                ? settingsDraft.latencyTestUrls
-                : ['http://cp.cloudflare.com/generate_204']
-              ).map((url) => {
-                const isDefault = (settingsDraft.latencyTestUrl || '') === url;
-                const list = settingsDraft.latencyTestUrls || [url];
-                return (
-                  <div
-                    key={url}
-                    className="flex items-center justify-between gap-3 px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          backgroundColor: isDefault ? settingsDraft.primaryColor : 'transparent',
-                          border: isDefault ? 'none' : `1.5px solid ${token.colorBorder}`,
-                        }}
+            {(() => {
+              const urlList = DEFAULT_SETTINGS.latencyTestUrls;
+              const currentUrl =
+                settingsDraft.latencyTestUrl && urlList.includes(settingsDraft.latencyTestUrl)
+                  ? settingsDraft.latencyTestUrl
+                  : urlList[0];
+              const proxyOptions = [
+                { value: 'DIRECT', label: 'DIRECT · 直连（不走代理）' },
+                ...(proxyGraphs.length > 0
+                  ? [
+                      {
+                        label: '代理图',
+                        options: proxyGraphs.map((g) => ({
+                          value: g.id,
+                          label: `${g.name} (${g.kind === 'chain' ? 'Chain' : 'LB'})`,
+                        })),
+                      },
+                    ]
+                  : []),
+                ...(proxies.length > 0
+                  ? [
+                      {
+                        label: '代理节点',
+                        options: proxies.map((p) => ({
+                          value: p.id,
+                          label: `${p.name} (${p.protocol})`,
+                        })),
+                      },
+                    ]
+                  : []),
+              ];
+              return (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
+                        默认检测地址（单选，共 {urlList.length} 个）
+                      </div>
+                      <Select
+                        showSearch
+                        className="w-full font-mono"
+                        value={currentUrl}
+                        onChange={(v) => patchSettings({ latencyTestUrl: String(v) })}
+                        options={urlList.map((u) => ({ value: u, label: u }))}
                       />
-                      <Tooltip title={url}>
-                        <span
-                          className="font-mono text-xs truncate"
-                          style={{ color: isDefault ? token.colorText : token.colorTextSecondary }}
-                        >
-                          {url}
-                        </span>
-                      </Tooltip>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isDefault ? (
-                        <span className="text-[11px] font-medium text-[var(--info-text)]">
-                          默认
-                        </span>
-                      ) : (
+                    <div>
+                      <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
+                        测试出口代理
+                      </div>
+                      <div className="flex gap-2">
+                        <Select
+                          showSearch
+                          className="flex-1 min-w-0"
+                          value={urlTestProxyId}
+                          onChange={(v) => setUrlTestProxyId(String(v))}
+                          options={proxyOptions}
+                        />
                         <Button
-                          type="link"
-                          size="small"
-                          style={{ padding: '0 4px', height: 'auto', fontSize: 12 }}
-                          onClick={() => patchSettings({ latencyTestUrl: url })}
+                          loading={testingUrl}
+                          onClick={() => handleTestLatencyUrl(currentUrl)}
+                          className="shrink-0"
                         >
-                          设为默认
+                          {testingUrl ? '测试中…' : '测试连通性'}
                         </Button>
-                      )}
-                      <Tooltip title={list.length <= 1 ? '至少保留一个检测地址' : '删除'}>
-                        <button
-                          type="button"
-                          disabled={list.length <= 1}
-                          onClick={() => {
-                            const next = list.filter((u) => u !== url);
-                            patchSettings({
-                              latencyTestUrls: next,
-                              latencyTestUrl: isDefault ? next[0] || '' : settingsDraft.latencyTestUrl,
-                            });
-                          }}
-                          aria-label="删除检测地址"
-                          className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </Tooltip>
+                      </div>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  {urlTestResult && (
+                    <div
+                      className={`rounded-[8px] border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                        urlTestResult.status === 'online' && urlTestResult.latency > 0
+                          ? 'border-emerald-500/20 bg-emerald-500/[0.06]'
+                          : 'border-rose-500/25 bg-rose-500/[0.06]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <Tag
+                          color={urlTestResult.status === 'online' && urlTestResult.latency > 0 ? 'green' : 'red'}
+                          style={{ margin: 0 }}
+                        >
+                          {urlTestResult.status === 'online' && urlTestResult.latency > 0 ? '连通' : '失败'}
+                        </Tag>
+                        <span className="font-mono text-[11px] truncate" style={{ color: token.colorText }}>
+                          {urlTestResult.url}
+                        </span>
+                        <span className="text-[11px] shrink-0" style={{ color: token.colorTextTertiary }}>
+                          经由 {urlTestResult.proxyLabel}
+                        </span>
+                        {urlTestResult.error && (
+                          <span className="font-mono text-[11px] break-all text-rose-600 dark:text-rose-400">
+                            {urlTestResult.error}
+                          </span>
+                        )}
+                      </div>
+                      {urlTestResult.status === 'online' && urlTestResult.latency > 0 && (
+                        <span
+                          className={`font-mono tabular-nums font-semibold shrink-0 ${
+                            urlTestResult.latency < 150
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : urlTestResult.latency < 500
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {urlTestResult.latency} ms
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Footer */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
-              修改网卡名、MTU、日志上限或测速超时后需点击保存；URL 列表变更即时生效
+              修改网卡名、MTU、日志上限或测速超时后需点击保存；检测地址变更即时生效
             </span>
             <Button type="primary" onClick={() => onSaveSettings(settingsDraft)} className="shrink-0 self-end sm:self-auto">
               保存设置

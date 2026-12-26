@@ -100,13 +100,15 @@
  * @property {number} groupTotal - matched aggregated groups
  * @property {number} allTotal
  * @property {number} blockedCount
+ * @property {number} proxyCount
+ * @property {number} directCount
  */
 
 /**
  * ConnectionLogQuery specifies server-side filtering for SQLite connection logs.
  * @typedef {Object} ConnectionLogQuery
  * @property {string} [search]
- * @property {string} [action] - ALL | REJECT | ALLOW
+ * @property {string} [action] - ALL | REJECT | PROXY | DIRECT | ALLOW
  * @property {string[] | null} [hiddenProcesses]
  * @property {number} [limit]
  */
@@ -166,6 +168,29 @@
  * @property {string} [search]
  * @property {string} [mode] - ALL | FAKE-IP | DOH | STATIC | EXCLUDED
  * @property {number} [limit]
+ */
+
+/**
+ * DNSTestAnswer represents a single DNS answer record returned by a test query.
+ * @typedef {Object} DNSTestAnswer
+ * @property {string} name
+ * @property {string} type
+ * @property {string} value
+ * @property {number} ttl
+ */
+
+/**
+ * DNSTestResult reports the outcome and latency of a manual DNS resolution test.
+ * @typedef {Object} DNSTestResult
+ * @property {string} domain
+ * @property {string} qtype
+ * @property {string} dohUrl
+ * @property {string} proxy
+ * @property {number} latencyMs
+ * @property {string} status - ok | error
+ * @property {string} [rcode]
+ * @property {DNSTestAnswer[] | null} [answers]
+ * @property {string} [error]
  */
 
 /**
@@ -458,6 +483,7 @@
  * @property {string[] | null} [rules]
  * @property {{ [_ in string]?: SubscriptionRuleProvider } | null} [ruleProviders]
  * @property {{ [_ in string]?: string[] | null } | null} [subRules]
+ * @property {SubscriptionRulePatch | null} [rulePatch]
  */
 
 /**
@@ -471,6 +497,43 @@
  * @property {number} [tolerance]
  * @property {string} [strategy]
  * @property {string} [selected] - user-selected active member for select groups
+ */
+
+/**
+ * SubscriptionRuleAddition represents a user-added custom Clash rule scoped to a subscription.
+ * @typedef {Object} SubscriptionRuleAddition
+ * @property {string} id
+ * @property {string} rule
+ * @property {string} [position] - "top" | "before-match" | "bottom"
+ * @property {boolean} enabled
+ */
+
+/**
+ * SubscriptionRuleOverride represents a user's diff against a single upstream Clash rule.
+ * @typedef {Object} SubscriptionRuleOverride
+ * @property {string} origRule
+ * @property {string} [matchKey]
+ * @property {string} [rule]
+ * @property {boolean} [disabled]
+ */
+
+/**
+ * SubscriptionRulePatch stores all user diffs against a subscription's upstream Clash rules.
+ * It is persisted as a standalone JSON diff file so upstream subscription refreshes never overwrite user edits.
+ * @typedef {Object} SubscriptionRulePatch
+ * @property {number} version
+ * @property {string} subscriptionId
+ * @property {string} [updatedAt]
+ * @property {SubscriptionRuleOverride[] | null} [overrides]
+ * @property {SubscriptionRuleAddition[] | null} [additions]
+ */
+
+/**
+ * SubscriptionRulePatchInfo bundles a subscription's diff patch with its on-disk diff file path.
+ * @typedef {Object} SubscriptionRulePatchInfo
+ * @property {string} subscriptionId
+ * @property {string} filePath
+ * @property {SubscriptionRulePatch} patch
  */
 
 /**

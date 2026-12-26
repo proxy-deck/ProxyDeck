@@ -60,6 +60,34 @@ export interface SubscriptionRuleProvider {
   rawJson?: string;
 }
 
+export interface SubscriptionRuleOverride {
+  origRule: string;
+  matchKey?: string;
+  rule?: string;
+  disabled?: boolean;
+}
+
+export interface SubscriptionRuleAddition {
+  id: string;
+  rule: string;
+  position?: 'top' | 'before-match' | 'bottom' | string;
+  enabled: boolean;
+}
+
+export interface SubscriptionRulePatch {
+  version: number;
+  subscriptionId: string;
+  updatedAt?: string;
+  overrides?: SubscriptionRuleOverride[];
+  additions?: SubscriptionRuleAddition[];
+}
+
+export interface SubscriptionRulePatchInfo {
+  subscriptionId: string;
+  filePath: string;
+  patch: SubscriptionRulePatch;
+}
+
 export interface Subscription {
   id: string;
   name: string;
@@ -76,6 +104,7 @@ export interface Subscription {
   rules?: string[];
   ruleProviders?: Record<string, SubscriptionRuleProvider>;
   subRules?: Record<string, string[]>;
+  rulePatch?: SubscriptionRulePatch | null;
 }
 
 export interface AddSubscriptionRequest {
@@ -337,6 +366,8 @@ export interface ConnectionLogPage {
   groupTotal: number;
   allTotal: number;
   blockedCount: number;
+  proxyCount: number;
+  directCount: number;
 }
 
 export interface DohServer {
@@ -390,6 +421,25 @@ export interface DNSLogPage {
   items: DNSLogEntry[];
   total: number;
   allTotal: number;
+}
+
+export interface DNSTestAnswer {
+  name: string;
+  type: string;
+  value: string;
+  ttl: number;
+}
+
+export interface DNSTestResult {
+  domain: string;
+  qtype: string;
+  dohUrl: string;
+  proxy: string;
+  latencyMs: number;
+  status: 'ok' | 'error' | string;
+  rcode?: string;
+  answers?: DNSTestAnswer[];
+  error?: string;
 }
 
 export interface StaticDNSRule {
@@ -448,5 +498,6 @@ export interface TelemetrySnapshot {
 
 export type NavKey = 'proxies' | 'rules' | 'connections' | 'dns' | 'settings';
 export type ProxyPoolSubTab = 'subs' | 'nodes' | 'groups';
+export type RulesSubTab = 'rules' | 'sub-rules';
 export type ConnectionsSubTab = 'active' | 'logs';
 export type DnsSubTab = 'logs' | 'cache' | 'static' | 'exclude';

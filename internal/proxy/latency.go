@@ -26,6 +26,11 @@ func TestLatency(ctx context.Context, d Dialer, testURL string) model.LatencyRes
 	return testLatencyWithMethod(ctx, d, "http", testURL, model.DefaultHTTPTimeout)
 }
 
+// TestLatencyWithTimeout measures HTTP round-trip latency through the given dialer with a custom timeout.
+func TestLatencyWithTimeout(ctx context.Context, d Dialer, testURL string, timeout time.Duration) model.LatencyResult {
+	return testLatencyWithMethod(ctx, d, "http", testURL, timeout)
+}
+
 func resolveTCPTarget(testURL string) string {
 	raw := strings.TrimSpace(testURL)
 	if raw == "" {

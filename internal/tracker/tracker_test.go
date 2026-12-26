@@ -82,4 +82,16 @@ func TestTrackerQueryLogsAggregatesRepeats(t *testing.T) {
 	if limited.GroupTotal != 2 || len(limited.Items) != 1 {
 		t.Fatalf("unexpected limited aggregated page: %+v", limited)
 	}
+
+	trk.AddLog(model.ConnectionLog{Time: "10:00:05", Process: "safari", PID: 5, Domain: "apple.com", Port: 443, Action: "DIRECT", Reason: "default"})
+
+	proxied := trk.QueryLogs(model.ConnectionLogQuery{Action: "PROXY", Limit: 100})
+	if proxied.Total != 1 || proxied.ProxyCount != 1 || proxied.DirectCount != 1 || proxied.BlockedCount != 3 || proxied.Items[0].Process != "chrome.exe" {
+		t.Fatalf("unexpected proxied page: %+v", proxied)
+	}
+
+	direct := trk.QueryLogs(model.ConnectionLogQuery{Action: "DIRECT", Limit: 100})
+	if direct.Total != 1 || direct.ProxyCount != 1 || direct.DirectCount != 1 || direct.BlockedCount != 3 || direct.Items[0].Process != "safari" {
+		t.Fatalf("unexpected direct page: %+v", direct)
+	}
 }

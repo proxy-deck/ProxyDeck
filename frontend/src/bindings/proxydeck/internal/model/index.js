@@ -66,6 +66,16 @@ import * as $models from "./models.js";
  */
 
 /**
+ * DNSTestAnswer represents a single DNS answer record returned by a test query.
+ * @typedef {$models.DNSTestAnswer} DNSTestAnswer
+ */
+
+/**
+ * DNSTestResult reports the outcome and latency of a manual DNS resolution test.
+ * @typedef {$models.DNSTestResult} DNSTestResult
+ */
+
+/**
  * DohServer represents an upstream DoH endpoint.
  * @typedef {$models.DohServer} DohServer
  */
@@ -178,6 +188,27 @@ import * as $models from "./models.js";
 /**
  * SubscriptionProxyGroup represents a proxy-group parsed from a Clash YAML subscription.
  * @typedef {$models.SubscriptionProxyGroup} SubscriptionProxyGroup
+ */
+
+/**
+ * SubscriptionRuleAddition represents a user-added custom Clash rule scoped to a subscription.
+ * @typedef {$models.SubscriptionRuleAddition} SubscriptionRuleAddition
+ */
+
+/**
+ * SubscriptionRuleOverride represents a user's diff against a single upstream Clash rule.
+ * @typedef {$models.SubscriptionRuleOverride} SubscriptionRuleOverride
+ */
+
+/**
+ * SubscriptionRulePatch stores all user diffs against a subscription's upstream Clash rules.
+ * It is persisted as a standalone JSON diff file so upstream subscription refreshes never overwrite user edits.
+ * @typedef {$models.SubscriptionRulePatch} SubscriptionRulePatch
+ */
+
+/**
+ * SubscriptionRulePatchInfo bundles a subscription's diff patch with its on-disk diff file path.
+ * @typedef {$models.SubscriptionRulePatchInfo} SubscriptionRulePatchInfo
  */
 
 /**

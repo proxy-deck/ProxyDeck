@@ -44,6 +44,17 @@ func (s *DNSService) GetConfig() model.DNSConfig {
 	return s.store.Get().DNS
 }
 
+func (s *DNSService) TestResolve(domain, qtype string, cfg model.DNSConfig) model.DNSTestResult {
+	slog.Info("testing DNS DoH resolution", "domain", domain, "qtype", qtype, "selected_doh", cfg.SelectedDohID, "doh_proxy", cfg.DohProxyID)
+	res := s.engine.TestDoH(context.Background(), domain, qtype, cfg)
+	if res.Status == "error" {
+		slog.Warn("DNS DoH test failed", "domain", res.Domain, "qtype", res.QType, "doh_url", res.DohURL, "proxy", res.Proxy, "latency_ms", res.LatencyMs, "error", res.Error)
+	} else {
+		slog.Info("DNS DoH test completed", "domain", res.Domain, "qtype", res.QType, "doh_url", res.DohURL, "proxy", res.Proxy, "latency_ms", res.LatencyMs, "answers", len(res.Answers))
+	}
+	return res
+}
+
 func (s *DNSService) SaveConfig(cfg model.DNSConfig) (model.DNSConfig, error) {
 	if err := s.engine.UpdateConfig(cfg); err != nil {
 		slog.Error("save dns config failed", "error", err)
@@ -110,6 +121,40 @@ func (s *DNSService) AddDohServer(name, url string) (model.DNSConfig, error) {
 		return next, err
 	}
 	_ = s.engine.UpdateConfig(next)
+	s.notifyChange()
+	return next, nil
+}
+
+func (s *DNSService) DeleteDohServer(id string) (model.DNSConfig, error) {
+	if !strings.HasPrefix(id, "doh-") {
+		return s.store.Get().DNS, errors.New("内置 DoH 服务器不支持删除")
+	}
+	var next model.DNSConfig
+	err := s.store.Update(func(root *model.Config) error {
+		filtered := make([]model.DohServer, 0, len(root.DNS.DohServers))
+		found := false
+		for _, srv := range root.DNS.DohServers {
+			if srv.ID == id {
+				found = true
+				continue
+			}
+			filtered = append(filtered, srv)
+		}
+		if !found {
+			return errors.New("未找到指定的自定义 DoH 服务器")
+		}
+		root.DNS.DohServers = filtered
+		if root.DNS.SelectedDohID == id && len(filtered) > 0 {
+			root.DNS.SelectedDohID = filtered[0].ID
+		}
+		next = root.DNS
+		return nil
+	})
+	if err != nil {
+		return next, err
+	}
+	_ = s.engine.UpdateConfig(next)
+	s.notifyChange()
 	return next, nil
 }
 

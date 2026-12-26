@@ -69,12 +69,7 @@ func DefaultConfig() model.Config {
 			FakeIPPoolSize: 65535,
 			DohProxyID:     "DIRECT",
 			SelectedDohID:  "doh1",
-			DohServers: []model.DohServer{
-				{ID: "doh1", Name: "Google DNS", URL: "https://dns.google/dns-query"},
-				{ID: "doh2", Name: "Cloudflare", URL: "https://cloudflare-dns.com/dns-query"},
-				{ID: "doh3", Name: "AliDNS (阿里)", URL: "https://dns.alidns.com/dns-query"},
-				{ID: "doh4", Name: "DNSPod (腾讯)", URL: "https://doh.pub/dns-query"},
-			},
+			DohServers:     DefaultDohServers(),
 			CacheDefaultTTL: 300,
 			CacheMinTTL:     60,
 			CacheMaxTTL:     3600,
@@ -101,13 +96,8 @@ func DefaultConfig() model.Config {
 			TunName:        tunName,
 			TunMTU:         9000,
 			LogRetention:   storage.DefaultLogMaxRows,
-			LatencyTestURL: "http://cp.cloudflare.com/generate_204",
-			LatencyTestURLs: []string{
-				"http://cp.cloudflare.com/generate_204",
-				"http://www.gstatic.com/generate_204",
-				"http://www.google.com/generate_204",
-				"http://connect.rom.miui.com/generate_204",
-			},
+			LatencyTestURL:  "http://cp.cloudflare.com/generate_204",
+			LatencyTestURLs: DefaultLatencyTestURLs(),
 			LatencyTestTimeoutSec: model.DefaultLatencyTestTimeoutSec,
 		},
 	}
@@ -131,6 +121,7 @@ func NewStoreWithDB(db *storage.DB) (*Store, error) {
 	if ok {
 		s.cfg = cfg
 		s.normalizeLocked()
+		s.loadRulePatchesLocked()
 		return s, nil
 	}
 	// Migrate legacy config.json if it exists alongside the SQLite database.
@@ -142,6 +133,7 @@ func NewStoreWithDB(db *storage.DB) (*Store, error) {
 		}
 	}
 	s.normalizeLocked()
+	s.loadRulePatchesLocked()
 	if err := s.saveLocked(); err != nil {
 		return nil, err
 	}
@@ -179,6 +171,7 @@ func NewStore(path string) (*Store, error) {
 		return nil, err
 	}
 	s.normalizeLocked()
+	s.loadRulePatchesLocked()
 	return s, nil
 }
 
@@ -307,9 +300,7 @@ func (s *Store) normalizeLocked() {
 	if s.cfg.DNS.DohProxyID == "" {
 		s.cfg.DNS.DohProxyID = "DIRECT"
 	}
-	if len(s.cfg.DNS.DohServers) == 0 {
-		s.cfg.DNS.DohServers = def.DNS.DohServers
-	}
+	s.cfg.DNS.DohServers = MergeDefaultDohServers(s.cfg.DNS.DohServers)
 	if s.cfg.DNS.SelectedDohID == "" {
 		s.cfg.DNS.SelectedDohID = s.cfg.DNS.DohServers[0].ID
 	}
@@ -349,9 +340,7 @@ func (s *Store) normalizeLocked() {
 	if s.cfg.Settings.LogRetention <= 0 {
 		s.cfg.Settings.LogRetention = def.Settings.LogRetention
 	}
-	if len(s.cfg.Settings.LatencyTestURLs) == 0 {
-		s.cfg.Settings.LatencyTestURLs = def.Settings.LatencyTestURLs
-	}
+	s.cfg.Settings.LatencyTestURLs = DefaultLatencyTestURLs()
 	if strings.TrimSpace(s.cfg.Settings.LatencyTestURL) == "" {
 		s.cfg.Settings.LatencyTestURL = s.cfg.Settings.LatencyTestURLs[0]
 	}

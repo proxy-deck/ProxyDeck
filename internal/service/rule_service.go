@@ -289,6 +289,51 @@ func (s *RuleService) TestMatch(process, domain string) model.RuleMatchResult {
 	return s.engine.MatchTest(process, domain)
 }
 
+// GetSubscriptionRulePatch returns the diff patch and on-disk diff file path for a subscription.
+func (s *RuleService) GetSubscriptionRulePatch(subID string) (model.SubscriptionRulePatchInfo, error) {
+	return s.store.GetRulePatch(subID)
+}
+
+// SaveSubscriptionRulePatch validates and saves a subscription's rule diff file, then hot-reloads the router.
+func (s *RuleService) SaveSubscriptionRulePatch(subID string, patch model.SubscriptionRulePatch) (model.SubscriptionRulePatchInfo, error) {
+	norm := model.NormalizeSubscriptionRulePatch(subID, patch)
+	for _, ov := range norm.Overrides {
+		if ov.Disabled || ov.Rule == "" {
+			continue
+		}
+		if _, _, _, _, ok := model.SplitClashRule(ov.Rule); !ok {
+			return model.SubscriptionRulePatchInfo{}, fmt.Errorf("规则格式无效：%s", ov.Rule)
+		}
+	}
+	for _, add := range norm.Additions {
+		if _, _, _, _, ok := model.SplitClashRule(add.Rule); !ok {
+			return model.SubscriptionRulePatchInfo{}, fmt.Errorf("新增规则格式无效：%s", add.Rule)
+		}
+	}
+	info, err := s.store.SaveRulePatch(subID, norm)
+	if err != nil {
+		slog.Error("save subscription rule patch failed", "sub_id", subID, "error", err)
+		return info, err
+	}
+	slog.Info(
+		"subscription rule patch saved",
+		"sub_id", subID,
+		"file", info.FilePath,
+		"overrides", len(info.Patch.Overrides),
+		"additions", len(info.Patch.Additions),
+	)
+	s.applyRules()
+	return info, nil
+}
+
+// ResetSubscriptionRulePatch deletes a subscription's rule diff file and restores pure upstream rules.
+func (s *RuleService) ResetSubscriptionRulePatch(subID string) (model.SubscriptionRulePatchInfo, error) {
+	return s.SaveSubscriptionRulePatch(subID, model.SubscriptionRulePatch{
+		Version:        model.RulePatchVersion,
+		SubscriptionID: subID,
+	})
+}
+
 func cleanUnique(items []string) []string {
 	seen := make(map[string]bool)
 	out := make([]string, 0, len(items))

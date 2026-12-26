@@ -478,6 +478,9 @@ func (s *ProxyService) DeleteSubscription(id string) error {
 		slog.Error("delete subscription failed", "sub_id", id, "error", err)
 		return err
 	}
+	if patchErr := s.store.DeleteRulePatch(id); patchErr != nil {
+		slog.Warn("delete subscription rule patch failed", "sub_id", id, "error", patchErr)
+	}
 	slog.Info("subscription deleted", "sub_id", id)
 	_ = s.RebuildRegistry()
 	return nil

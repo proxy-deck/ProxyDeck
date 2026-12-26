@@ -133,6 +133,7 @@ func main() {
 		mihomoHome = base + "/ProxyDeck/mihomo"
 	}
 	ruleEng := router.NewEngine(cfg.Rules, proxySvc.ResolveTargetLabel)
+	ruleEng.SetLatencyResolver(registry.LatencyOf)
 	ruleEng.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHome)
 	dnsEng, err := dns.NewEngine(cfg.DNS, cfg.StaticDNS, cfg.ExcludedDomains, cfg.Settings.LogRetention, registry)
 	if err != nil {
@@ -249,10 +250,11 @@ func main() {
 	tray := app.SystemTray.New()
 	if runtime.GOOS == "darwin" {
 		tray.SetTemplateIcon(trayTemplateIcon)
+		tray.SetLabel("")
 	} else {
 		tray.SetIcon(trayIcon)
+		tray.SetLabel("ProxyDeck")
 	}
-	tray.SetLabel("ProxyDeck")
 	menu := app.NewMenu()
 	menu.Add("显示主窗口").OnClick(func(_ *application.Context) {
 		win.Show()
@@ -261,7 +263,11 @@ func main() {
 	menu.Add("开启 / 停止 TUN").OnClick(func(_ *application.Context) {
 		_, _ = appSvc.ToggleTUN(!tunEng.IsRunning())
 	})
-	menu.Add("显示 / 隐藏任务栏网速").OnClick(func(_ *application.Context) {
+	speedMenuLabel := "显示 / 隐藏任务栏网速"
+	if runtime.GOOS == "darwin" {
+		speedMenuLabel = "显示 / 隐藏菜单栏网速"
+	}
+	menu.Add(speedMenuLabel).OnClick(func(_ *application.Context) {
 		next := !taskbarWidget.IsVisible()
 		taskbarWidget.SetVisible(next)
 		_ = store.Update(func(c *model.Config) error {

@@ -5,6 +5,8 @@
 import * as $models from "./models.js";
 
 /**
- * TaskbarWidget is a no-op stub on non-Windows platforms.
+ * TaskbarWidget tracks live speed display state on non-Windows platforms.
+ * On macOS, it drives a dedicated fixed-width NSStatusItem with two stacked
+ * speed rows and colored diagonal arrows beside the ProxyDeck tray icon.
  * @typedef {$models.TaskbarWidget} TaskbarWidget
  */

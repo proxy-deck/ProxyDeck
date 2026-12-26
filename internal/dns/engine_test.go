@@ -146,3 +146,75 @@ func TestDNSEngineStages(t *testing.T) {
 		t.Fatalf("expected newest log DOH_CACHE, got %s", logs[0].Mode)
 	}
 }
+
+func TestDoHResolve(t *testing.T) {
+	dohSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var q mdns.Msg
+		_ = q.Unpack(body)
+		resp := new(mdns.Msg)
+		resp.SetReply(&q)
+		switch q.Question[0].Name {
+		case "nx.example.":
+			resp.Rcode = mdns.RcodeNameError
+		default:
+			resp.Answer = []mdns.RR{
+				&mdns.CNAME{
+					Hdr:    mdns.RR_Header{Name: q.Question[0].Name, Rrtype: mdns.TypeCNAME, Class: mdns.ClassINET, Ttl: 180},
+					Target: "alias.example.",
+				},
+				&mdns.A{
+					Hdr: mdns.RR_Header{Name: "alias.example.", Rrtype: mdns.TypeA, Class: mdns.ClassINET, Ttl: 120},
+					A:   net.ParseIP("93.184.216.34"),
+				},
+			}
+		}
+		packed, _ := resp.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(packed)
+	}))
+	defer dohSrv.Close()
+
+	reg := proxy.NewRegistry(proxy.NewOutboundHooks())
+	cfg := model.DNSConfig{
+		Mode:           "fake-ip",
+		FakeIPCidr:     "198.18.0.1/16",
+		FakeIPPoolSize: 100,
+		DohProxyID:     "DIRECT",
+		SelectedDohID:  "mock",
+		DohServers: []model.DohServer{
+			{ID: "mock", Name: "Mock", URL: dohSrv.URL},
+		},
+	}
+	eng, err := NewEngine(cfg, nil, nil, 100, reg)
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	res := eng.TestDoH(context.Background(), "www.example.com", "A", cfg)
+	if res.Status != "ok" {
+		t.Fatalf("expected status ok, got %s (%s)", res.Status, res.Error)
+	}
+	if len(res.Answers) != 2 {
+		t.Fatalf("expected 2 answers, got %d", len(res.Answers))
+	}
+	if res.Answers[0].Type != "CNAME" || res.Answers[0].Value != "alias.example" {
+		t.Fatalf("unexpected first answer: %+v", res.Answers[0])
+	}
+	if res.Answers[1].Type != "A" || res.Answers[1].Value != "93.184.216.34" || res.Answers[1].TTL != 120 {
+		t.Fatalf("unexpected second answer: %+v", res.Answers[1])
+	}
+	if res.LatencyMs < 0 {
+		t.Fatalf("expected non-negative latency, got %d", res.LatencyMs)
+	}
+
+	nx := eng.TestDoH(context.Background(), "nx.example", "A", cfg)
+	if nx.Status != "error" || nx.RCode != "NXDOMAIN" {
+		t.Fatalf("expected error/NXDOMAIN, got %+v", nx)
+	}
+
+	empty := eng.TestDoH(context.Background(), "  ", "A", cfg)
+	if empty.Status != "error" || empty.Error == "" {
+		t.Fatalf("expected validation error for empty domain, got %+v", empty)
+	}
+}

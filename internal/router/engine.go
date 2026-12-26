@@ -17,6 +17,7 @@ type Engine struct {
 	rules       []model.RoutingRule
 	hits        map[string]int64
 	labelFn     func(targetID string) string
+	latencyFn   func(targetID string) int
 	subPolicies map[string]*subPolicy
 	subMeta     map[string]model.Subscription
 	subNodeIDs  map[string]map[string]string
@@ -37,6 +38,14 @@ func (e *Engine) SetLabelResolver(fn func(string) string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.labelFn = fn
+}
+
+// SetLatencyResolver updates the callback used to look up cached node latencies
+// when resolving dynamic proxy groups (such as url-test) for simulation and logging.
+func (e *Engine) SetLatencyResolver(fn func(string) int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.latencyFn = fn
 }
 
 // SetRules atomically replaces the rule table while keeping catch-all rules at the bottom.
@@ -131,8 +140,8 @@ func (e *Engine) MatchTest(process, dest string) model.RuleMatchResult {
 	r := e.rules[idx]
 	r.Hits = e.hits[r.ID]
 	labelFn := e.labelFn
-	subMeta := e.subMeta[r.SubscriptionID]
-	subNodes := e.subNodeIDs[r.SubscriptionID]
+	latencyFn := e.latencyFn
+	subMeta, subNodes := e.lookupSubContextLocked(r)
 	e.mu.RUnlock()
 
 	dec := e.resolveDecision(r, idx+1, MatchMeta{
@@ -140,7 +149,7 @@ func (e *Engine) MatchTest(process, dest string) model.RuleMatchResult {
 		Domain:  domain,
 		DstIP:   ip,
 		Network: "tcp",
-	}, subMeta, subNodes, labelFn)
+	}, subMeta, subNodes, labelFn, latencyFn)
 	return model.RuleMatchResult{
 		Matched:        true,
 		Index:          dec.Index,

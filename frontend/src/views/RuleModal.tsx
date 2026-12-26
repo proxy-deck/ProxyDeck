@@ -91,7 +91,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   const { token } = useThemeToken();
   const [formName, setFormName] = useState('');
   const [formProcessesText, setFormProcessesText] = useState('');
-  const [formDestsText, setFormDestsText] = useState('*');
+  const [formDestsText, setFormDestsText] = useState('');
   const [formTarget, setFormTarget] = useState('DIRECT');
   const [formNote, setFormNote] = useState('');
   const [destMode, setDestMode] = useState<'custom' | 'subscription'>('custom');
@@ -131,7 +131,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
     } else if (initialDraft) {
       setFormName(initialDraft.name || '');
       setFormProcessesText((initialDraft.processes || []).join('\n'));
-      setFormDestsText((initialDraft.dests?.length ? initialDraft.dests : ['*']).join('\n'));
+      setFormDestsText((initialDraft.dests || []).join('\n'));
       const defTarget =
         initialDraft.target && isTargetAvailable(initialDraft.target, proxies, proxyGraphs, subscriptions)
           ? initialDraft.target
@@ -146,7 +146,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       const defTarget = resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions);
       setFormName('');
       setFormProcessesText('');
-      setFormDestsText('*');
+      setFormDestsText('');
       setFormTarget(defTarget);
       setFormNote('');
       setDestMode('custom');

@@ -414,10 +414,15 @@ func (t *Tracker) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage 
 	logs := append([]model.ConnectionLog(nil), t.logs...)
 	t.mu.RUnlock()
 
-	blocked := 0
+	blocked, direct, proxy := 0, 0, 0
 	for _, l := range logs {
-		if l.Action == "REJECT" {
+		switch l.Action {
+		case "REJECT":
 			blocked++
+		case "DIRECT":
+			direct++
+		default:
+			proxy++
 		}
 	}
 	hidden := make(map[string]struct{}, len(q.HiddenProcesses))
@@ -432,6 +437,12 @@ func (t *Tracker) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage 
 			continue
 		}
 		if action == "REJECT" && l.Action != "REJECT" {
+			continue
+		}
+		if action == "DIRECT" && l.Action != "DIRECT" {
+			continue
+		}
+		if action == "PROXY" && (l.Action == "REJECT" || l.Action == "DIRECT") {
 			continue
 		}
 		if action == "ALLOW" && l.Action == "REJECT" {
@@ -463,6 +474,8 @@ func (t *Tracker) QueryLogs(q model.ConnectionLogQuery) model.ConnectionLogPage 
 		GroupTotal:   groupTotal,
 		AllTotal:     len(logs),
 		BlockedCount: blocked,
+		ProxyCount:   proxy,
+		DirectCount:  direct,
 	}
 }
 

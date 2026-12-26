@@ -24,7 +24,6 @@ const (
 	settingTunMTU                = "tun_mtu"
 	settingLogRetention          = "log_retention"
 	settingLatencyTestURL        = "latency_test_url"
-	settingLatencyTestURLs       = "latency_test_urls"
 	settingLatencyTestTimeoutSec = "latency_test_timeout_sec"
 
 	settingDNSMode            = "dns.mode"
@@ -277,14 +276,6 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 
 func saveSettingsTx(tx *sql.Tx, cfg model.Config) error {
 	now := time.Now().Unix()
-	latencyURLsJSON := "[]"
-	if len(cfg.Settings.LatencyTestURLs) > 0 {
-		data, err := json.Marshal(cfg.Settings.LatencyTestURLs)
-		if err != nil {
-			return fmt.Errorf("marshal latency_test_urls: %w", err)
-		}
-		latencyURLsJSON = string(data)
-	}
 
 	pairs := [][2]string{
 		{settingThemeMode, cfg.Settings.ThemeMode},
@@ -300,7 +291,6 @@ func saveSettingsTx(tx *sql.Tx, cfg model.Config) error {
 		{settingTunMTU, strconv.Itoa(cfg.Settings.TunMTU)},
 		{settingLogRetention, strconv.Itoa(cfg.Settings.LogRetention)},
 		{settingLatencyTestURL, cfg.Settings.LatencyTestURL},
-		{settingLatencyTestURLs, latencyURLsJSON},
 		{settingLatencyTestTimeoutSec, strconv.Itoa(cfg.Settings.LatencyTestTimeoutSec)},
 
 		{settingDNSMode, cfg.DNS.Mode},
@@ -650,9 +640,6 @@ func (d *DB) loadSettingsLocked(cfg *model.Config) error {
 	cfg.Settings.TunMTU, _ = strconv.Atoi(kv[settingTunMTU])
 	cfg.Settings.LogRetention, _ = strconv.Atoi(kv[settingLogRetention])
 	cfg.Settings.LatencyTestURL = kv[settingLatencyTestURL]
-	if raw := kv[settingLatencyTestURLs]; raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg.Settings.LatencyTestURLs)
-	}
 	cfg.Settings.LatencyTestTimeoutSec, _ = strconv.Atoi(kv[settingLatencyTestTimeoutSec])
 
 	cfg.DNS.Mode = kv[settingDNSMode]

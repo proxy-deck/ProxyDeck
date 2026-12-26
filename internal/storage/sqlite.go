@@ -155,8 +155,13 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	var allTotal, blockedCount int
-	_ = d.sqlDB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN action = 'REJECT' THEN 1 ELSE 0 END), 0) FROM connection_logs`).Scan(&allTotal, &blockedCount)
+	var allTotal, blockedCount, directCount, proxyCount int
+	_ = d.sqlDB.QueryRow(`SELECT
+		COUNT(*),
+		COALESCE(SUM(CASE WHEN action = 'REJECT' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN action = 'DIRECT' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN action != 'REJECT' AND action != 'DIRECT' THEN 1 ELSE 0 END), 0)
+		FROM connection_logs`).Scan(&allTotal, &blockedCount, &directCount, &proxyCount)
 
 	var clauses []string
 	var args []any
@@ -164,6 +169,10 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 	switch strings.ToUpper(strings.TrimSpace(q.Action)) {
 	case "REJECT":
 		clauses = append(clauses, "action = 'REJECT'")
+	case "DIRECT":
+		clauses = append(clauses, "action = 'DIRECT'")
+	case "PROXY":
+		clauses = append(clauses, "action != 'REJECT' AND action != 'DIRECT'")
 	case "ALLOW":
 		clauses = append(clauses, "action != 'REJECT'")
 	}
@@ -302,6 +311,8 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 		GroupTotal:   groupTotal,
 		AllTotal:     allTotal,
 		BlockedCount: blockedCount,
+		ProxyCount:   proxyCount,
+		DirectCount:  directCount,
 	}, nil
 }
 

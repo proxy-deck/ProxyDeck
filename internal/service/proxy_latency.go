@@ -77,6 +77,56 @@ func (s *ProxyService) testOneLatency(id string, method string, testURL string) 
 	return results[0]
 }
 
+// TestURL probes a specific detection URL through the selected proxy (or DIRECT)
+// with the requested timeout in seconds. It prefers the privileged helper daemon
+// when running to avoid TUN routing loops, and falls back to the local registry.
+func (s *ProxyService) TestURL(proxyID string, testURL string, timeoutSec int) model.LatencyResult {
+	proxyID = strings.TrimSpace(proxyID)
+	if proxyID == "" {
+		proxyID = "DIRECT"
+	}
+	testURL = strings.TrimSpace(testURL)
+	if testURL == "" {
+		testURL = strings.TrimSpace(s.store.Get().Settings.LatencyTestURL)
+	}
+	if testURL == "" {
+		testURL = proxy.DefaultTestURL
+	}
+	if timeoutSec <= 0 {
+		timeoutSec = s.store.Get().Settings.LatencyTestTimeoutSec
+	}
+	if timeoutSec <= 0 {
+		timeoutSec = model.DefaultLatencyTestTimeoutSec
+	}
+	timeout := time.Duration(timeoutSec) * time.Second
+
+	if s.helper != nil && s.helper.IsRunning() {
+		if s.onChange != nil {
+			s.onChange()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
+		defer cancel()
+		results, err := s.helper.TestProxyLatencyWithOptions(ctx, []string{proxyID}, 1, "http", testURL, timeout)
+		if err == nil && len(results) == 1 {
+			return results[0]
+		}
+		if err != nil {
+			return timeoutLatencyResult(proxyID, err)
+		}
+	}
+
+	dialer, _ := s.registry.Get(proxyID)
+	if dialer == nil {
+		dialer, _ = s.registry.Get("DIRECT")
+	}
+	if dialer == nil {
+		return timeoutLatencyResult(proxyID, errors.New("未找到可用的出口代理"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+2*time.Second)
+	defer cancel()
+	return proxy.TestLatencyWithTimeout(ctx, dialer, testURL, timeout)
+}
+
 // runLatencyBatch tests each node independently so completed nodes can be
 // pushed to the UI immediately instead of waiting for the whole batch.
 func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) ([]model.LatencyResult, error) {

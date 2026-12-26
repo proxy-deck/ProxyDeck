@@ -703,22 +703,46 @@ export const RulesView: React.FC<RulesViewProps> = ({
                       </Tag>
                     )}
                   </div>
-                  {simResult.resolutionPath && (
-                    <div className="flex items-baseline gap-1.5 min-w-0">
-                      <span
-                        className="shrink-0 text-[11px]"
-                        style={{ color: token.colorTextTertiary }}
-                      >
-                        解析路径
-                      </span>
-                      <span
-                        className="font-mono text-[11px] break-all leading-relaxed select-text"
-                        style={{ color: token.colorTextSecondary }}
-                      >
-                        {simResult.resolutionPath}
-                      </span>
-                    </div>
-                  )}
+                  {simResult.resolutionPath && (() => {
+                    const hops = simResult.resolutionPath.split(' → ').filter(Boolean);
+                    return (
+                      <div className="flex flex-wrap items-center gap-1 min-w-0">
+                        <span
+                          className="shrink-0 text-[11px] mr-0.5"
+                          style={{ color: token.colorTextTertiary }}
+                        >
+                          解析路径
+                        </span>
+                        {hops.map((hop, idx) => {
+                          const isLast = idx === hops.length - 1;
+                          return (
+                            <React.Fragment key={`${idx}-${hop}`}>
+                              {idx > 0 && (
+                                <ChevronRight className="w-3 h-3 shrink-0 opacity-35" />
+                              )}
+                              <span
+                                className={`font-mono text-[11px] break-all leading-snug select-text ${
+                                  isLast && hops.length > 1
+                                    ? 'font-semibold rounded px-1.5 py-px'
+                                    : ''
+                                }`}
+                                style={
+                                  isLast && hops.length > 1
+                                    ? {
+                                        color: token.colorText,
+                                        backgroundColor: token.colorFillTertiary,
+                                      }
+                                    : { color: token.colorTextSecondary }
+                                }
+                              >
+                                {hop}
+                              </span>
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </>
               ) : simResult ? (
                 <div className="flex flex-wrap items-center gap-1.5">

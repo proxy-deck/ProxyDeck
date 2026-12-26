@@ -22,8 +22,8 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 	if len(cfg.Rules) != 1 || !model.IsCatchAllRule(cfg.Rules[0]) {
 		t.Fatalf("expected default catch-all rule, got %+v", cfg.Rules)
 	}
-	if len(cfg.DNS.DohServers) != 4 {
-		t.Fatalf("expected 4 default DoH servers, got %d", len(cfg.DNS.DohServers))
+	if len(cfg.DNS.DohServers) != len(DefaultDohServers()) || len(cfg.DNS.DohServers) < 100 {
+		t.Fatalf("expected %d default DoH servers (>=100), got %d", len(DefaultDohServers()), len(cfg.DNS.DohServers))
 	}
 	if cfg.Settings.LatencyTestTimeoutSec != 5 {
 		t.Fatalf("expected default latency test timeout 5s, got %d", cfg.Settings.LatencyTestTimeoutSec)
@@ -163,5 +163,19 @@ func TestDefaultFlagFontAndNormalization(t *testing.T) {
 				t.Fatalf("normalized FlagFont = %q, want %q", got, wantDefault)
 			}
 		})
+	}
+}
+
+func TestMergeDefaultDohServers(t *testing.T) {
+	existing := []model.DohServer{
+		{ID: "doh1", Name: "Google DNS", URL: "https://dns.google/dns-query/"},
+		{ID: "custom-1", Name: "My DoH", URL: "https://my-doh.example/dns-query"},
+	}
+	merged := MergeDefaultDohServers(existing)
+	if len(merged) != len(DefaultDohServers())+1 {
+		t.Fatalf("expected %d merged servers, got %d", len(DefaultDohServers())+1, len(merged))
+	}
+	if merged[0].ID != "doh1" || merged[1].ID != "custom-1" {
+		t.Fatalf("expected existing entries preserved first, got %+v %+v", merged[0], merged[1])
 	}
 }

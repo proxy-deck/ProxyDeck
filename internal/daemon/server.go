@@ -62,6 +62,7 @@ func NewServer(socketPath string) (*Server, error) {
 		subs:       subscription.NewManagerWithDialer(hooks.DialContext),
 	}
 	s.router = router.NewEngine(cfg.Rules, s.resolveTargetLabel)
+	s.router.SetLatencyResolver(reg.LatencyOf)
 	s.router.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHomeDir())
 	dnsEng, err := dns.NewEngine(cfg.DNS, cfg.StaticDNS, cfg.ExcludedDomains, cfg.Settings.LogRetention, reg)
 	if err != nil {

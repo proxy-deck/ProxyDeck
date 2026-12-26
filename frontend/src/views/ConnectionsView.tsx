@@ -108,6 +108,8 @@ interface ConnectionsViewProps {
   groupTotal: number;
   allTotalLogCount: number;
   blockedCount: number;
+  proxyCount: number;
+  directCount: number;
   onLogQueryChange: (q: ConnectionLogQuery) => void;
   onClearLogs: () => Promise<void>;
   onQuickAddLogRule: (log: ConnectionLog, mode: 'PROCESS' | 'DOMAIN') => void;
@@ -138,6 +140,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   groupTotal,
   allTotalLogCount,
   blockedCount,
+  proxyCount,
+  directCount,
   onLogQueryChange,
   onClearLogs,
   onQuickAddLogRule,
@@ -1065,7 +1069,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 onMouseDown={handleQuickAddMouseDown(log, 'PROCESS')}
                 onClick={handleQuickAddClick(log, 'PROCESS')}
               >
-                按进程
+                添加规则
               </Button>
             </div>
           );
@@ -1290,7 +1294,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 options={[
                   { value: 'ALL', label: `全部状态 (${allTotalLogCount})` },
                   { value: 'REJECT', label: `仅阻断 / REJECT (${blockedCount})` },
-                  { value: 'ALLOW', label: `已放行 / PROXY / DIRECT (${Math.max(0, allTotalLogCount - blockedCount)})` },
+                  { value: 'PROXY', label: `仅代理 / PROXY (${proxyCount})` },
+                  { value: 'DIRECT', label: `仅直连 / DIRECT (${directCount})` },
                 ]}
               />
               {hiddenLogProcesses.size > 0 && (

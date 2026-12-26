@@ -64,6 +64,14 @@ export function DeleteCacheEntry(domain) {
 
 /**
  * @param {string} id
+ * @returns {$CancellablePromise<model$0.DNSConfig>}
+ */
+export function DeleteDohServer(id) {
+    return $Call.ByID(4035199189, id);
+}
+
+/**
+ * @param {string} id
  * @returns {$CancellablePromise<model$0.StaticDNSRule[] | null>}
  */
 export function DeleteStatic(id) {
@@ -153,6 +161,16 @@ export function SetMode(mode) {
  */
 export function SetOnChange(fn) {
     return $Call.ByID(2112283745, fn);
+}
+
+/**
+ * @param {string} domain
+ * @param {string} qtype
+ * @param {model$0.DNSConfig} cfg
+ * @returns {$CancellablePromise<model$0.DNSTestResult>}
+ */
+export function TestResolve(domain, qtype, cfg) {
+    return $Call.ByID(2253816440, domain, qtype, cfg);
 }
 
 /**

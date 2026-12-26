@@ -16,6 +16,7 @@ import type {
   DNSLogEntry,
   DNSLogPage,
   DNSLogQuery,
+  DNSTestResult,
   GeoDBProgress,
   GeoDBStatus,
   GraphReferences,
@@ -30,6 +31,8 @@ import type {
   RuntimeInfo,
   StaticDNSRule,
   Subscription,
+  SubscriptionRulePatch,
+  SubscriptionRulePatchInfo,
   TelemetrySnapshot,
   TrafficPoint,
 } from '../types';
@@ -95,6 +98,8 @@ export const api = {
     save: (node: ProxyNode): Promise<ProxyNode> => ProxySvc.SaveProxy(node as never) as unknown as Promise<ProxyNode>,
     remove: (id: string) => ProxySvc.DeleteProxy(id),
     testOne: (id: string): Promise<LatencyResultItem> => ProxySvc.TestLatency(id) as unknown as Promise<LatencyResultItem>,
+    testUrl: (proxyId: string, testUrl: string, timeoutSec: number): Promise<LatencyResultItem> =>
+      ProxySvc.TestURL(proxyId, testUrl, timeoutSec) as unknown as Promise<LatencyResultItem>,
     testGroup: async (source: string): Promise<LatencyResultItem[]> => ((await ProxySvc.TestGroupLatency(source)) || []) as unknown as LatencyResultItem[],
     testAll: async (): Promise<LatencyResultItem[]> => ((await ProxySvc.TestAllLatency()) || []) as unknown as LatencyResultItem[],
     listSubs: async (): Promise<Subscription[]> => ((await ProxySvc.ListSubscriptions()) || []) as unknown as Subscription[],
@@ -140,6 +145,45 @@ export const api = {
     },
     getGeoDBStatus: async (): Promise<GeoDBStatus> => (await RuleSvc.GetGeoDBStatus()) as unknown as GeoDBStatus,
     updateGeoDB: async (): Promise<GeoDBStatus> => (await RuleSvc.UpdateGeoDB()) as unknown as GeoDBStatus,
+    getSubRulePatch: async (subId: string): Promise<SubscriptionRulePatchInfo> => {
+      const info = (await RuleSvc.GetSubscriptionRulePatch(subId)) as unknown as SubscriptionRulePatchInfo;
+      return {
+        ...info,
+        patch: {
+          version: info?.patch?.version ?? 1,
+          subscriptionId: info?.patch?.subscriptionId || subId,
+          updatedAt: info?.patch?.updatedAt,
+          overrides: Array.isArray(info?.patch?.overrides) ? info.patch.overrides : [],
+          additions: Array.isArray(info?.patch?.additions) ? info.patch.additions : [],
+        },
+      };
+    },
+    saveSubRulePatch: async (subId: string, patch: SubscriptionRulePatch): Promise<SubscriptionRulePatchInfo> => {
+      const info = (await RuleSvc.SaveSubscriptionRulePatch(subId, patch as never)) as unknown as SubscriptionRulePatchInfo;
+      return {
+        ...info,
+        patch: {
+          version: info?.patch?.version ?? 1,
+          subscriptionId: info?.patch?.subscriptionId || subId,
+          updatedAt: info?.patch?.updatedAt,
+          overrides: Array.isArray(info?.patch?.overrides) ? info.patch.overrides : [],
+          additions: Array.isArray(info?.patch?.additions) ? info.patch.additions : [],
+        },
+      };
+    },
+    resetSubRulePatch: async (subId: string): Promise<SubscriptionRulePatchInfo> => {
+      const info = (await RuleSvc.ResetSubscriptionRulePatch(subId)) as unknown as SubscriptionRulePatchInfo;
+      return {
+        ...info,
+        patch: {
+          version: info?.patch?.version ?? 1,
+          subscriptionId: info?.patch?.subscriptionId || subId,
+          updatedAt: info?.patch?.updatedAt,
+          overrides: Array.isArray(info?.patch?.overrides) ? info.patch.overrides : [],
+          additions: Array.isArray(info?.patch?.additions) ? info.patch.additions : [],
+        },
+      };
+    },
   },
   conn: {
     listActive: async (): Promise<ActiveConnection[]> => ((await ConnSvc.ListActive()) || []) as unknown as ActiveConnection[],
@@ -155,6 +199,8 @@ export const api = {
         groupTotal: res?.groupTotal ?? 0,
         allTotal: res?.allTotal ?? 0,
         blockedCount: res?.blockedCount ?? 0,
+        proxyCount: res?.proxyCount ?? 0,
+        directCount: res?.directCount ?? 0,
       };
     },
     clearLogs: () => ConnSvc.ClearLogs(),
@@ -165,6 +211,14 @@ export const api = {
     saveConfig: async (cfg: DNSConfig): Promise<DNSConfig> => normDnsCfg((await DNSSvc.SaveConfig(cfg as never)) as unknown as DNSConfig),
     setMode: async (mode: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.SetMode(mode)) as unknown as DNSConfig),
     addDoh: async (name: string, url: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.AddDohServer(name, url)) as unknown as DNSConfig),
+    deleteDoh: async (id: string): Promise<DNSConfig> => normDnsCfg((await DNSSvc.DeleteDohServer(id)) as unknown as DNSConfig),
+    testResolve: async (domain: string, qtype: string, cfg: DNSConfig): Promise<DNSTestResult> => {
+      const res = (await DNSSvc.TestResolve(domain, qtype, cfg as never)) as unknown as DNSTestResult;
+      return {
+        ...res,
+        answers: Array.isArray(res?.answers) ? res.answers : [],
+      };
+    },
     listLogs: async (): Promise<DNSLogEntry[]> => ((await DNSSvc.ListLogs()) || []) as unknown as DNSLogEntry[],
     queryLogs: async (q: DNSLogQuery): Promise<DNSLogPage> => {
       const res = (await DNSSvc.QueryLogs(q as never)) as unknown as DNSLogPage;

@@ -274,6 +274,15 @@ func (w *TaskbarWidget) Start() {
 	go w.runLoop()
 }
 
+// SetBaseIcon is a no-op on Windows where the taskbar widget draws directly.
+func (w *TaskbarWidget) SetBaseIcon(_ []byte) {}
+
+// SetIconHandler is a no-op on Windows where the taskbar widget draws directly.
+func (w *TaskbarWidget) SetIconHandler(_ func([]byte)) {}
+
+// SetLabelHandler is a no-op on Windows where the taskbar widget draws directly.
+func (w *TaskbarWidget) SetLabelHandler(_ func(string)) {}
+
 // Stop destroys the taskbar window and exits the Win32 message loop.
 func (w *TaskbarWidget) Stop() {
 	w.mu.Lock()

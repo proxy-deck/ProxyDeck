@@ -39,7 +39,7 @@ export interface DevMockDataset {
   rules: RoutingRule[];
   connections: ActiveConnection[];
   connLogs: ConnectionLog[];
-  connLogMeta: { total: number; groupTotal: number; allTotal: number; blockedCount: number };
+  connLogMeta: { total: number; groupTotal: number; allTotal: number; blockedCount: number; proxyCount: number; directCount: number };
   dnsLogs: DNSLogEntry[];
   dnsLogMeta: { total: number; allTotal: number };
   dnsCache: DNSCacheEntry[];
@@ -70,7 +70,15 @@ export function buildDevMockData(): DevMockDataset {
         { name: '自动选择', type: 'url-test', proxies: ['🇭🇰 香港 A01V', '🇭🇰 香港 A04V'], url: 'http://cp.cloudflare.com/generate_204', interval: 300 },
         { name: '负载均衡', type: 'load-balance', proxies: ['🇯🇵 日本 A01', '🇸🇬 新加坡 X1'], strategy: 'round-robin' },
       ],
-      rules: ['DOMAIN-SUFFIX,openai.com,自动选择', 'DOMAIN-SUFFIX,github.com,自动选择'],
+      rules: [
+        'DOMAIN-SUFFIX,openai.com,自动选择',
+        'DOMAIN-SUFFIX,github.com,自动选择',
+        'DOMAIN-KEYWORD,google,负载均衡',
+        'DOMAIN-SUFFIX,doubleclick.net,REJECT',
+        'GEOSITE,cn,DIRECT',
+        'GEOIP,CN,DIRECT,no-resolve',
+        'MATCH,自动选择',
+      ],
     },
     {
       id: 'sub-adx',
@@ -440,7 +448,7 @@ export function buildDevMockData(): DevMockDataset {
     rules,
     connections,
     connLogs,
-    connLogMeta: { total: connLogs.length, groupTotal: connLogs.length, allTotal: 79, blockedCount: 14 },
+    connLogMeta: { total: connLogs.length, groupTotal: connLogs.length, allTotal: 79, blockedCount: 14, proxyCount: 45, directCount: 20 },
     dnsLogs,
     dnsLogMeta: { total: dnsLogs.length, allTotal: dnsLogs.length },
     dnsCache,

@@ -154,7 +154,6 @@ func TestSQLiteNormalizedConfigRoundTrip(t *testing.T) {
 			TunMTU:          9000,
 			LogRetention:    10000,
 			LatencyTestURL:        "http://cp.cloudflare.com/generate_204",
-			LatencyTestURLs:       []string{"http://cp.cloudflare.com/generate_204", "http://www.gstatic.com/generate_204"},
 			LatencyTestTimeoutSec: 8,
 		},
 	}
@@ -334,8 +333,30 @@ func TestQueryConnectionLogsAggregatesByProcessAndRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryConnectionLogs rejected: %v", err)
 	}
-	if rejected.GroupTotal != 2 || rejected.Total != 5 {
+	if rejected.GroupTotal != 2 || rejected.Total != 5 || rejected.BlockedCount != 5 || rejected.ProxyCount != 1 || rejected.DirectCount != 0 {
 		t.Fatalf("unexpected rejected aggregation result: %+v", rejected)
+	}
+
+	if err := db.InsertConnectionLog(model.ConnectionLog{
+		ID: "lg-7", Time: "10:00:07", Process: "safari", PID: 300, Domain: "apple.com", Port: 443, Protocol: "TCP", IP: "17.253.144.10", Action: "DIRECT", ReasonType: "RULE", Reason: "命中规则 #8 默认规则",
+	}); err != nil {
+		t.Fatalf("InsertConnectionLog lg-7: %v", err)
+	}
+
+	proxied, err := db.QueryConnectionLogs(model.ConnectionLogQuery{Action: "PROXY", Limit: 100})
+	if err != nil {
+		t.Fatalf("QueryConnectionLogs proxied: %v", err)
+	}
+	if proxied.Total != 1 || proxied.GroupTotal != 1 || proxied.ProxyCount != 1 || proxied.DirectCount != 1 || proxied.BlockedCount != 5 || proxied.Items[0].ID != "lg-6" {
+		t.Fatalf("unexpected proxied result: %+v", proxied)
+	}
+
+	direct, err := db.QueryConnectionLogs(model.ConnectionLogQuery{Action: "DIRECT", Limit: 100})
+	if err != nil {
+		t.Fatalf("QueryConnectionLogs direct: %v", err)
+	}
+	if direct.Total != 1 || direct.GroupTotal != 1 || direct.ProxyCount != 1 || direct.DirectCount != 1 || direct.BlockedCount != 5 || direct.Items[0].ID != "lg-7" {
+		t.Fatalf("unexpected direct result: %+v", direct)
 	}
 }
 

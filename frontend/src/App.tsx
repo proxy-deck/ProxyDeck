@@ -7,6 +7,7 @@ import { SubNavBar, type SubNavItem } from './components/SubNavBar';
 import { TunStoppedBanner } from './components/TunStoppedBanner';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RulesView } from './views/RulesView';
+import { SubscriptionRulesView } from './views/SubscriptionRulesView';
 import { RuleModal } from './views/RuleModal';
 import { ConnectionsView } from './views/ConnectionsView';
 import { DnsView } from './views/DnsView';
@@ -14,6 +15,7 @@ import { SettingsView } from './views/SettingsView';
 import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS } from './constants/defaults';
 import { buildDevMockData } from './constants/devMockData';
 import { flagFontFamily, flagFontStack } from './constants/flagFonts';
+import { countTotalEffectiveSubRules } from './utils/clashRules';
 import type {
   ActiveConnection,
   AppSettings,
@@ -32,9 +34,12 @@ import type {
   ProxyNode,
   ProxyPoolSubTab,
   RoutingRule,
+  RulesSubTab,
   RuntimeInfo,
   StaticDNSRule,
   Subscription,
+  SubscriptionRulePatch,
+  SubscriptionRulePatchInfo,
   TrafficPoint,
 } from './types';
 
@@ -48,6 +53,7 @@ const ProxyDeckShell: React.FC<{
 
   const [activeNav, setActiveNav] = useState<NavKey>('proxies');
   const [proxySubTab, setProxySubTab] = useState<ProxyPoolSubTab>('subs');
+  const [rulesSubTab, setRulesSubTab] = useState<RulesSubTab>('rules');
   const [connSubTab, setConnSubTab] = useState<ConnectionsSubTab>('active');
   const [dnsSubTab, setDnsSubTab] = useState<DnsSubTab>('logs');
   const [proxyGraphResetSeq, setProxyGraphResetSeq] = useState(0);
@@ -63,7 +69,7 @@ const ProxyDeckShell: React.FC<{
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [connections, setConnections] = useState<ActiveConnection[]>([]);
   const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
-  const [connLogMeta, setConnLogMeta] = useState({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0 });
+  const [connLogMeta, setConnLogMeta] = useState({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0, proxyCount: 0, directCount: 0 });
   const [connLogQuery, setConnLogQuery] = useState<ConnectionLogQuery>({ limit: 100 });
   const [dnsConfig, setDnsConfig] = useState<DNSConfig>(DEFAULT_DNS);
   const [dnsLogs, setDnsLogs] = useState<DNSLogEntry[]>([]);
@@ -148,7 +154,7 @@ const ProxyDeckShell: React.FC<{
       setTrafficHistory(hist);
       setConnections(conns);
       setConnLogs(cLogs.items);
-      setConnLogMeta({ total: cLogs.total, groupTotal: cLogs.groupTotal ?? 0, allTotal: cLogs.allTotal, blockedCount: cLogs.blockedCount });
+      setConnLogMeta({ total: cLogs.total, groupTotal: cLogs.groupTotal ?? 0, allTotal: cLogs.allTotal, blockedCount: cLogs.blockedCount, proxyCount: cLogs.proxyCount, directCount: cLogs.directCount });
       setDnsLogs(dLogs.items);
       setDnsLogMeta({ total: dLogs.total, allTotal: dLogs.allTotal });
       setDnsCache(dCache);
@@ -246,7 +252,7 @@ const ProxyDeckShell: React.FC<{
           .then((page) => {
             if (!cancelled) {
               setConnLogs(page.items);
-              setConnLogMeta({ total: page.total, groupTotal: page.groupTotal ?? 0, allTotal: page.allTotal, blockedCount: page.blockedCount });
+              setConnLogMeta({ total: page.total, groupTotal: page.groupTotal ?? 0, allTotal: page.allTotal, blockedCount: page.blockedCount, proxyCount: page.proxyCount, directCount: page.directCount });
             }
           })
           .catch(() => {});
@@ -760,6 +766,92 @@ const ProxyDeckShell: React.FC<{
     }
   }, [message]);
 
+  const handleLoadSubRulePatch = useCallback(
+    async (subId: string): Promise<SubscriptionRulePatchInfo> => {
+      if (isWailsRuntime()) {
+        return api.rule.getSubRulePatch(subId);
+      }
+      const sub = subscriptions.find((s) => s.id === subId);
+      return {
+        subscriptionId: subId,
+        filePath: `~/Library/Application Support/ProxyDeck/rule-patches/${subId}.json`,
+        patch: sub?.rulePatch || {
+          version: 1,
+          subscriptionId: subId,
+          overrides: [],
+          additions: [],
+        },
+      };
+    },
+    [subscriptions]
+  );
+
+  const handleSaveSubRulePatch = useCallback(
+    async (subId: string, patch: SubscriptionRulePatch): Promise<SubscriptionRulePatchInfo> => {
+      try {
+        if (isWailsRuntime()) {
+          const info = await api.rule.saveSubRulePatch(subId, patch);
+          setSubscriptions(await api.proxy.listSubs());
+          return info;
+        }
+        const isEmpty = (patch.overrides?.length || 0) === 0 && (patch.additions?.length || 0) === 0;
+        const nextPatch: SubscriptionRulePatch = {
+          ...patch,
+          version: 1,
+          subscriptionId: subId,
+          updatedAt: isEmpty ? '' : new Date().toISOString().slice(0, 19).replace('T', ' '),
+        };
+        setSubscriptions((prev) =>
+          prev.map((s) => (s.id === subId ? { ...s, rulePatch: isEmpty ? null : nextPatch } : s))
+        );
+        return {
+          subscriptionId: subId,
+          filePath: `~/Library/Application Support/ProxyDeck/rule-patches/${subId}.json`,
+          patch: nextPatch,
+        };
+      } catch (err) {
+        message.error(`保存订阅规则差异失败：${formatErr(err)}`);
+        throw err;
+      }
+    },
+    [message]
+  );
+
+  const handleResetSubRulePatch = useCallback(
+    async (subId: string): Promise<SubscriptionRulePatchInfo> => {
+      try {
+        if (isWailsRuntime()) {
+          const info = await api.rule.resetSubRulePatch(subId);
+          setSubscriptions(await api.proxy.listSubs());
+          return info;
+        }
+        const emptyPatch: SubscriptionRulePatch = {
+          version: 1,
+          subscriptionId: subId,
+          overrides: [],
+          additions: [],
+        };
+        setSubscriptions((prev) =>
+          prev.map((s) => (s.id === subId ? { ...s, rulePatch: null } : s))
+        );
+        return {
+          subscriptionId: subId,
+          filePath: `~/Library/Application Support/ProxyDeck/rule-patches/${subId}.json`,
+          patch: emptyPatch,
+        };
+      } catch (err) {
+        message.error(`重置订阅规则差异失败：${formatErr(err)}`);
+        throw err;
+      }
+    },
+    [message]
+  );
+
+  const totalSubRulesCount = useMemo(
+    () => countTotalEffectiveSubRules(subscriptions),
+    [subscriptions]
+  );
+
   const subNav = useMemo<{
     items: SubNavItem[];
     activeKey: string;
@@ -784,9 +876,12 @@ const ProxyDeckShell: React.FC<{
     }
     if (activeNav === 'rules') {
       return {
-        items: [{ key: 'rules', label: '分流规则引擎', count: rules.length }],
-        activeKey: 'rules',
-        onSelect: () => {},
+        items: [
+          { key: 'rules', label: '分流规则引擎', count: rules.length },
+          { key: 'sub-rules', label: '订阅规则', count: totalSubRulesCount },
+        ],
+        activeKey: rulesSubTab,
+        onSelect: (key) => setRulesSubTab(key as RulesSubTab),
       };
     }
     if (activeNav === 'connections') {
@@ -815,12 +910,14 @@ const ProxyDeckShell: React.FC<{
   }, [
     activeNav,
     proxySubTab,
+    rulesSubTab,
     connSubTab,
     dnsSubTab,
     subscriptions.length,
     proxies.length,
     proxyGraphs.length,
     rules.length,
+    totalSubRulesCount,
     connections.length,
     connLogMeta.allTotal,
     dnsLogMeta.allTotal,
@@ -917,7 +1014,7 @@ const ProxyDeckShell: React.FC<{
           />
         )}
 
-        {activeNav === 'rules' && (
+        {activeNav === 'rules' && rulesSubTab === 'rules' && (
           <RulesView
             rules={rules}
             proxies={proxies}
@@ -1002,6 +1099,15 @@ const ProxyDeckShell: React.FC<{
           />
         )}
 
+        {activeNav === 'rules' && rulesSubTab === 'sub-rules' && (
+          <SubscriptionRulesView
+            subscriptions={subscriptions}
+            onLoadPatchInfo={handleLoadSubRulePatch}
+            onSavePatch={handleSaveSubRulePatch}
+            onResetPatch={handleResetSubRulePatch}
+          />
+        )}
+
         {activeNav === 'connections' && (
           <ConnectionsView
             activeTab={connSubTab}
@@ -1071,12 +1177,14 @@ const ProxyDeckShell: React.FC<{
             groupTotal={connLogMeta.groupTotal}
             allTotalLogCount={connLogMeta.allTotal}
             blockedCount={connLogMeta.blockedCount}
+            proxyCount={connLogMeta.proxyCount}
+            directCount={connLogMeta.directCount}
             onLogQueryChange={setConnLogQuery}
             onClearLogs={async () => {
               try {
                 if (isWailsRuntime()) await api.conn.clearLogs();
                 setConnLogs([]);
-                setConnLogMeta({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0 });
+                setConnLogMeta({ total: 0, groupTotal: 0, allTotal: 0, blockedCount: 0, proxyCount: 0, directCount: 0 });
                 message.info('已清空连接日志');
               } catch (err) {
                 message.error(`清空连接日志失败：${formatErr(err)}`);
@@ -1260,6 +1368,16 @@ const ProxyDeckShell: React.FC<{
                   setDnsConfig(await api.dns.addDoh(name, url));
                 }
                 message.success('已添加并选中自定义 DoH 上游');
+              } catch (err) {
+                message.error(String(err));
+              }
+            }}
+            onDeleteDoh={async (id) => {
+              try {
+                if (isWailsRuntime()) {
+                  setDnsConfig(await api.dns.deleteDoh(id));
+                }
+                message.success('已删除自定义 DoH 上游');
               } catch (err) {
                 message.error(String(err));
               }

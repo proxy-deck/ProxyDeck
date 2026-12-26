@@ -32,6 +32,15 @@ export function GetGeoDBStatus() {
 }
 
 /**
+ * GetSubscriptionRulePatch returns the diff patch and on-disk diff file path for a subscription.
+ * @param {string} subID
+ * @returns {$CancellablePromise<model$0.SubscriptionRulePatchInfo>}
+ */
+export function GetSubscriptionRulePatch(subID) {
+    return $Call.ByID(1870633370, subID);
+}
+
+/**
  * @returns {$CancellablePromise<model$0.RoutingRule[] | null>}
  */
 export function ListRules() {
@@ -47,11 +56,30 @@ export function ReorderRules(orderedIDs) {
 }
 
 /**
+ * ResetSubscriptionRulePatch deletes a subscription's rule diff file and restores pure upstream rules.
+ * @param {string} subID
+ * @returns {$CancellablePromise<model$0.SubscriptionRulePatchInfo>}
+ */
+export function ResetSubscriptionRulePatch(subID) {
+    return $Call.ByID(4042256995, subID);
+}
+
+/**
  * @param {model$0.RoutingRule} rule
  * @returns {$CancellablePromise<model$0.RoutingRule[] | null>}
  */
 export function SaveRule(rule) {
     return $Call.ByID(3242385702, rule);
+}
+
+/**
+ * SaveSubscriptionRulePatch validates and saves a subscription's rule diff file, then hot-reloads the router.
+ * @param {string} subID
+ * @param {model$0.SubscriptionRulePatch} patch
+ * @returns {$CancellablePromise<model$0.SubscriptionRulePatchInfo>}
+ */
+export function SaveSubscriptionRulePatch(subID, patch) {
+    return $Call.ByID(532415291, subID, patch);
 }
 
 /**

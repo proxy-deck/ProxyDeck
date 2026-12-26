@@ -236,6 +236,19 @@ export function TestLatency(id) {
 }
 
 /**
+ * TestURL probes a specific detection URL through the selected proxy (or DIRECT)
+ * with the requested timeout in seconds. It prefers the privileged helper daemon
+ * when running to avoid TUN routing loops, and falls back to the local registry.
+ * @param {string} proxyID
+ * @param {string} testURL
+ * @param {number} timeoutSec
+ * @returns {$CancellablePromise<model$0.LatencyResult>}
+ */
+export function TestURL(proxyID, testURL, timeoutSec) {
+    return $Call.ByID(3319840, proxyID, testURL, timeoutSec);
+}
+
+/**
  * @param {model$0.Subscription} sub
  * @returns {$CancellablePromise<model$0.Subscription>}
  */

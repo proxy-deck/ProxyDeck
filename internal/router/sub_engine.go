@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -111,7 +112,8 @@ func (e *Engine) SetSubscriptionPolicies(subs []model.Subscription, nodes []mode
 
 	for _, sub := range subs {
 		nextSubMeta[sub.ID] = sub
-		if len(sub.Rules) == 0 && len(sub.SubRules) == 0 && len(sub.RuleProviders) == 0 {
+		effectiveRules := sub.EffectiveRules()
+		if len(effectiveRules) == 0 && len(sub.SubRules) == 0 && len(sub.RuleProviders) == 0 {
 			continue
 		}
 		pol := &subPolicy{subID: sub.ID}
@@ -169,8 +171,8 @@ func (e *Engine) SetSubscriptionPolicies(subs []model.Subscription, nodes []mode
 			}
 		}
 
-		// 3. Compile top-level Clash rules in priority order.
-		for _, raw := range sub.Rules {
+		// 3. Compile top-level Clash rules in priority order (upstream + user diff patch).
+		for _, raw := range effectiveRules {
 			r, err := compileClashRule(sub.ID, raw, compiledSubRules)
 			if err != nil {
 				slog.Warn("compile subscription rule skipped", "sub_id", sub.ID, "rule", raw, "error", err)
@@ -224,60 +226,7 @@ func compileClashRule(subID, raw string, subRules map[string][]C.Rule) (C.Rule, 
 
 // SplitClashRule splits a Clash rule line while respecting nested parentheses in AND/OR/NOT rules.
 func SplitClashRule(raw string) (tp, payload, target string, params []string, ok bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "#") {
-		return "", "", "", nil, false
-	}
-	parts := splitRuleTokens(s)
-	if len(parts) < 2 {
-		return "", "", "", nil, false
-	}
-	tp = strings.ToUpper(strings.TrimSpace(parts[0]))
-	if tp == "MATCH" {
-		return tp, "", strings.TrimSpace(parts[1]), parts[2:], true
-	}
-	if len(parts) < 3 {
-		return "", "", "", nil, false
-	}
-	payload = strings.TrimSpace(parts[1])
-	target = strings.TrimSpace(parts[2])
-	if len(parts) > 3 {
-		for _, p := range parts[3:] {
-			if v := strings.TrimSpace(p); v != "" {
-				params = append(params, v)
-			}
-		}
-	}
-	return tp, payload, target, params, true
-}
-
-func splitRuleTokens(s string) []string {
-	var parts []string
-	var buf strings.Builder
-	depth := 0
-	for _, ch := range s {
-		switch ch {
-		case '(':
-			depth++
-			buf.WriteRune(ch)
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-			buf.WriteRune(ch)
-		case ',':
-			if depth == 0 {
-				parts = append(parts, buf.String())
-				buf.Reset()
-				continue
-			}
-			buf.WriteRune(ch)
-		default:
-			buf.WriteRune(ch)
-		}
-	}
-	parts = append(parts, buf.String())
-	return parts
+	return model.SplitClashRule(raw)
 }
 
 func buildMihomoMetadata(m MatchMeta) *C.Metadata {
@@ -358,11 +307,36 @@ func (e *Engine) MatchFull(meta MatchMeta) MatchDecision {
 	e.hits[r.ID]++
 	r.Hits = e.hits[r.ID]
 	labelFn := e.labelFn
-	subMeta := e.subMeta[r.SubscriptionID]
-	subNodes := e.subNodeIDs[r.SubscriptionID]
+	latencyFn := e.latencyFn
+	subMeta, subNodes := e.lookupSubContextLocked(r)
 	e.mu.Unlock()
 
-	return e.resolveDecision(r, idx+1, meta, subMeta, subNodes, labelFn)
+	return e.resolveDecision(r, idx+1, meta, subMeta, subNodes, labelFn, latencyFn)
+}
+
+// lookupSubContextLocked returns the subscription metadata and node map relevant to r.
+// For subscription-policy rules it uses r.SubscriptionID; for direct or override rules
+// targeting a subscription proxy-group ("sub-pg:<subId>:<group>"), it looks up that subscription.
+func (e *Engine) lookupSubContextLocked(r model.RoutingRule) (model.Subscription, map[string]string) {
+	subID := r.SubscriptionID
+	if subID == "" {
+		if sid, _, ok := parseSubProxyGroupID(r.Target); ok {
+			subID = sid
+		}
+	}
+	return e.subMeta[subID], e.subNodeIDs[subID]
+}
+
+func parseSubProxyGroupID(targetID string) (subID, groupName string, ok bool) {
+	if !strings.HasPrefix(targetID, "sub-pg:") {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(targetID, "sub-pg:")
+	parts := strings.SplitN(rest, ":", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
 }
 
 // MatchDecision is the complete outcome of evaluating Layer-1 + Layer-2 routing rules.
@@ -385,6 +359,7 @@ func (e *Engine) resolveDecision(
 	subMeta model.Subscription,
 	subNodes map[string]string,
 	labelFn func(string) string,
+	latencyFn func(string) int,
 ) MatchDecision {
 	formatLabel := func(id string) string {
 		if labelFn != nil {
@@ -394,12 +369,17 @@ func (e *Engine) resolveDecision(
 	}
 
 	if !r.IsSubscriptionPolicy() {
+		path := ""
+		if sid, groupName, ok := parseSubProxyGroupID(r.Target); ok && sid == subMeta.ID {
+			_, path = resolveSubFollowTarget(subMeta, subNodes, groupName, formatLabel, latencyFn, "DIRECT")
+		}
 		return MatchDecision{
-			Matched:     true,
-			Index:       idx1,
-			Rule:        r,
-			Target:      r.Target,
-			TargetLabel: formatLabel(r.Target),
+			Matched:        true,
+			Index:          idx1,
+			Rule:           r,
+			Target:         r.Target,
+			TargetLabel:    formatLabel(r.Target),
+			ResolutionPath: path,
 		}
 	}
 
@@ -445,6 +425,18 @@ func (e *Engine) resolveDecision(
 	if r.SubMode == "override" && strings.TrimSpace(r.OverrideTarget) != "" {
 		ov := strings.TrimSpace(r.OverrideTarget)
 		ovLabel := formatLabel(ov)
+		ovPath := subMeta.Name + " · " + subTarget + " → [覆写] " + ovLabel
+		if sid, groupName, ok := parseSubProxyGroupID(ov); ok {
+			e.mu.RLock()
+			ovSub := e.subMeta[sid]
+			ovNodes := e.subNodeIDs[sid]
+			e.mu.RUnlock()
+			if ovSub.ID == sid {
+				if trail := resolveSubTargetTrail(ovSub, ovNodes, groupName, latencyFn); len(trail) > 1 {
+					ovPath = subMeta.Name + " · " + subTarget + " → [覆写] " + formatSubTrail(ovSub, trail)
+				}
+			}
+		}
 		return MatchDecision{
 			Matched:        true,
 			Index:          idx1,
@@ -454,12 +446,12 @@ func (e *Engine) resolveDecision(
 			SubRule:        rawSubRule,
 			SubTarget:      subTarget,
 			Overridden:     true,
-			ResolutionPath: subMeta.Name + " · " + subTarget + " → [覆写] " + ovLabel,
+			ResolutionPath: ovPath,
 		}
 	}
 
 	// Follow mode: resolve subTarget inside the subscription's proxy-groups or nodes.
-	finalTarget, path := resolveSubFollowTarget(subMeta, subNodes, subTarget, formatLabel, fallback)
+	finalTarget, path := resolveSubFollowTarget(subMeta, subNodes, subTarget, formatLabel, latencyFn, fallback)
 	return MatchDecision{
 		Matched:        true,
 		Index:          idx1,
@@ -562,6 +554,7 @@ func resolveSubFollowTarget(
 	subNodes map[string]string,
 	subTarget string,
 	formatLabel func(string) string,
+	latencyFn func(string) int,
 	fallback string,
 ) (string, string) {
 	subName := sub.Name
@@ -571,16 +564,215 @@ func resolveSubFollowTarget(
 	for _, g := range sub.ProxyGroups {
 		if g.Name == subTarget {
 			id := "sub-pg:" + sub.ID + ":" + g.Name
-			if g.Type == "select" && g.Selected != "" {
-				return id, subName + " · " + g.Name + " → " + g.Selected
-			}
-			return id, subName + " · " + g.Name
+			trail := resolveSubTargetTrail(sub, subNodes, g.Name, latencyFn)
+			return id, formatSubTrail(sub, trail)
 		}
 	}
 	if nodeID, ok := subNodes[subTarget]; ok {
-		return nodeID, subName + " · " + subTarget
+		return nodeID, subName + " · " + formatSubNodeWithLatency(subTarget, nodeID, latencyFn)
 	}
 	return fallback, subName + " · 未找到目标 " + subTarget + " → 兜底 " + formatLabel(fallback)
+}
+
+func formatSubTrail(sub model.Subscription, trail []string) string {
+	subName := sub.Name
+	if subName == "" {
+		subName = sub.ID
+	}
+	if len(trail) == 0 {
+		return subName
+	}
+	return subName + " · " + strings.Join(trail, " → ")
+}
+
+func formatSubNodeWithLatency(name, nodeID string, latencyFn func(string) int) string {
+	if latencyFn != nil && nodeID != "" {
+		if ms := latencyFn(nodeID); ms > 0 {
+			return fmt.Sprintf("%s (%dms)", name, ms)
+		}
+	}
+	return name
+}
+
+func isValidSubMember(sub model.Subscription, subNodes map[string]string, member string) bool {
+	if builtinSpecialTarget(member) != "" {
+		return true
+	}
+	if _, ok := findSubProxyGroup(sub, member); ok {
+		return true
+	}
+	_, ok := subNodes[member]
+	return ok
+}
+
+func firstValidSubMember(sub model.Subscription, subNodes map[string]string, members []string) string {
+	for _, m := range members {
+		m = strings.TrimSpace(m)
+		if m != "" && isValidSubMember(sub, subNodes, m) {
+			return m
+		}
+	}
+	for _, m := range members {
+		if m = strings.TrimSpace(m); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+func resolveSubMemberLatency(
+	sub model.Subscription,
+	subNodes map[string]string,
+	target string,
+	latencyFn func(string) int,
+	seen map[string]bool,
+	depth int,
+) int {
+	if latencyFn == nil || target == "" || depth >= maxSubGroupResolveDepth {
+		return 0
+	}
+	if nodeID, ok := subNodes[target]; ok {
+		return latencyFn(nodeID)
+	}
+	if seen[target] {
+		return 0
+	}
+	g, found := findSubProxyGroup(sub, target)
+	if !found || len(g.Proxies) == 0 {
+		return 0
+	}
+	if ms := latencyFn("sub-pg:" + sub.ID + ":" + g.Name); ms > 0 {
+		return ms
+	}
+	seen[target] = true
+	defer delete(seen, target)
+
+	switch strings.ToLower(strings.TrimSpace(g.Type)) {
+	case "url-test":
+		best := 0
+		for _, m := range g.Proxies {
+			if ms := resolveSubMemberLatency(sub, subNodes, strings.TrimSpace(m), latencyFn, seen, depth+1); ms > 0 {
+				if best == 0 || ms < best {
+					best = ms
+				}
+			}
+		}
+		return best
+	case "fallback":
+		first := firstValidSubMember(sub, subNodes, g.Proxies)
+		return resolveSubMemberLatency(sub, subNodes, first, latencyFn, seen, depth+1)
+	case "select", "":
+		member := strings.TrimSpace(g.Selected)
+		if member == "" {
+			member = firstValidSubMember(sub, subNodes, g.Proxies)
+		}
+		return resolveSubMemberLatency(sub, subNodes, member, latencyFn, seen, depth+1)
+	default:
+		return 0
+	}
+}
+
+// resolveSubTargetTrail recursively resolves a subscription proxy-group chain down to
+// the concrete proxy node (or built-in DIRECT/REJECT policy) that will be dialed,
+// mirroring the runtime semantics of SelectorDialer, FallbackDialer, LoadBalanceDialer,
+// and ChainDialer in internal/proxy.
+func resolveSubTargetTrail(
+	sub model.Subscription,
+	subNodes map[string]string,
+	target string,
+	latencyFn func(string) int,
+) []string {
+	var trail []string
+	seen := make(map[string]bool)
+	cur := strings.TrimSpace(target)
+
+	for depth := 0; depth < maxSubGroupResolveDepth && cur != ""; depth++ {
+		if s := builtinSpecialTarget(cur); s != "" {
+			trail = append(trail, s)
+			break
+		}
+		g, found := findSubProxyGroup(sub, cur)
+		if !found {
+			if nodeID, ok := subNodes[cur]; ok {
+				trail = append(trail, formatSubNodeWithLatency(cur, nodeID, latencyFn))
+			} else {
+				trail = append(trail, cur)
+			}
+			break
+		}
+		if seen[g.Name] {
+			trail = append(trail, g.Name)
+			break
+		}
+		seen[g.Name] = true
+		trail = append(trail, g.Name)
+		if len(g.Proxies) == 0 {
+			break
+		}
+
+		switch strings.ToLower(strings.TrimSpace(g.Type)) {
+		case "url-test":
+			bestMember := ""
+			bestMS := 0
+			for _, raw := range g.Proxies {
+				m := strings.TrimSpace(raw)
+				if m == "" || !isValidSubMember(sub, subNodes, m) {
+					continue
+				}
+				if bestMember == "" {
+					bestMember = m
+				}
+				if latencyFn != nil {
+					if ms := resolveSubMemberLatency(sub, subNodes, m, latencyFn, map[string]bool{g.Name: true}, depth+1); ms > 0 {
+						if bestMS == 0 || ms < bestMS {
+							bestMS = ms
+							bestMember = m
+						}
+					}
+				}
+			}
+			if bestMember == "" {
+				bestMember = firstValidSubMember(sub, subNodes, g.Proxies)
+			}
+			cur = bestMember
+		case "fallback":
+			cur = firstValidSubMember(sub, subNodes, g.Proxies)
+		case "load-balance":
+			valid := make([]string, 0, len(g.Proxies))
+			for _, raw := range g.Proxies {
+				m := strings.TrimSpace(raw)
+				if m != "" && isValidSubMember(sub, subNodes, m) {
+					valid = append(valid, m)
+				}
+			}
+			if len(valid) == 1 {
+				cur = valid[0]
+				continue
+			}
+			if len(valid) > 1 {
+				trail = append(trail, fmt.Sprintf("负载均衡(%d 个节点，如 %s)", len(valid), valid[0]))
+			}
+			return trail
+		case "relay":
+			hops := make([]string, 0, len(g.Proxies))
+			for _, raw := range g.Proxies {
+				if m := strings.TrimSpace(raw); m != "" {
+					hops = append(hops, m)
+				}
+			}
+			if len(hops) > 0 {
+				trail = append(trail, "链式("+strings.Join(hops, " → ")+")")
+			}
+			return trail
+		default: // "select" and unknown types default to SelectorDialer
+			member := strings.TrimSpace(g.Selected)
+			if member == "" {
+				member = firstValidSubMember(sub, subNodes, g.Proxies)
+			}
+			cur = member
+		}
+	}
+	return trail
 }
 
 // Unused helper guard for context import when extending live rule-provider updates.

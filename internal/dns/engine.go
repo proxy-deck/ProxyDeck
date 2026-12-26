@@ -287,6 +287,108 @@ func (e *Engine) querySystemDirect(ctx context.Context, serverAddr string, rawQu
 	return &msg, nil
 }
 
+// TestDoH performs an uncached DoH resolution test using the supplied DNSConfig
+// (allowing users to test unsaved DoH upstream/proxy changes) and reports answers and latency.
+func (e *Engine) TestDoH(ctx context.Context, domain, qtype string, cfg model.DNSConfig) model.DNSTestResult {
+	domain = strings.TrimSpace(strings.ToLower(domain))
+	if u, err := url.Parse(domain); err == nil && u.Host != "" {
+		domain = u.Hostname()
+	}
+	domain = strings.TrimSuffix(domain, ".")
+
+	qtype = strings.ToUpper(strings.TrimSpace(qtype))
+	if qtype == "" {
+		qtype = "A"
+	}
+	qtypeCode, ok := mdns.StringToType[qtype]
+	if !ok {
+		qtype = "A"
+		qtypeCode = mdns.TypeA
+	}
+
+	dohServer := pickDohServer(cfg)
+	dialer, _ := e.registry.Get(cfg.DohProxyID)
+	proxyLabel := "DIRECT"
+	if dialer == nil {
+		dialer, _ = e.registry.Get("DIRECT")
+	}
+	if dialer != nil {
+		proxyLabel = dialer.Name()
+	}
+
+	res := model.DNSTestResult{
+		Domain: domain,
+		QType:  qtype,
+		DohURL: dohServer.URL,
+		Proxy:  proxyLabel,
+		Status: "error",
+	}
+	if domain == "" {
+		res.Error = "请输入有效的域名"
+		return res
+	}
+
+	req := new(mdns.Msg)
+	req.SetQuestion(mdns.Fqdn(domain), qtypeCode)
+	req.RecursionDesired = true
+	rawQuery, err := req.Pack()
+	if err != nil {
+		res.Error = fmt.Sprintf("构造 DNS 查询失败: %v", err)
+		return res
+	}
+
+	start := time.Now()
+	resp, err := e.doh.Query(ctx, dohServer.URL, rawQuery, dialer)
+	res.LatencyMs = int(time.Since(start).Milliseconds())
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+
+	res.RCode = mdns.RcodeToString[resp.Rcode]
+	if res.RCode == "" {
+		res.RCode = fmt.Sprintf("RCODE%d", resp.Rcode)
+	}
+	if resp.Rcode != mdns.RcodeSuccess {
+		res.Error = fmt.Sprintf("DNS 返回状态: %s", res.RCode)
+		return res
+	}
+
+	res.Status = "ok"
+	for _, ans := range resp.Answer {
+		hdr := ans.Header()
+		if hdr == nil {
+			continue
+		}
+		typ := mdns.TypeToString[hdr.Rrtype]
+		if typ == "" {
+			typ = fmt.Sprintf("TYPE%d", hdr.Rrtype)
+		}
+		var val string
+		switch rr := ans.(type) {
+		case *mdns.A:
+			val = rr.A.String()
+		case *mdns.AAAA:
+			val = rr.AAAA.String()
+		case *mdns.CNAME:
+			val = strings.TrimSuffix(rr.Target, ".")
+		case *mdns.TXT:
+			val = strings.Join(rr.Txt, " ")
+		case *mdns.MX:
+			val = fmt.Sprintf("%d %s", rr.Preference, strings.TrimSuffix(rr.Mx, "."))
+		default:
+			val = strings.TrimSpace(strings.TrimPrefix(ans.String(), hdr.String()))
+		}
+		res.Answers = append(res.Answers, model.DNSTestAnswer{
+			Name:  strings.TrimSuffix(hdr.Name, "."),
+			Type:  typ,
+			Value: val,
+			TTL:   int(hdr.Ttl),
+		})
+	}
+	return res
+}
+
 // ListCache returns local DoH cache entries. Fake-IP mode does not use or expose the cache table.
 func (e *Engine) ListCache() []model.DNSCacheEntry {
 	e.mu.RLock()
