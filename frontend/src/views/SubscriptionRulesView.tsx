@@ -870,6 +870,8 @@ export const SubscriptionRulesView: React.FC<SubscriptionRulesViewProps> = ({
         open={editorOpen}
         title={editingRow ? '编辑订阅规则' : '新增订阅规则'}
         width={560}
+        confirmLoading={saving}
+        onOk={() => void handleSaveEditor()}
         onCancel={() => setEditorOpen(false)}
         footer={
           <div className="flex items-center justify-between gap-2 w-full">

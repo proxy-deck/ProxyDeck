@@ -88,9 +88,11 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
   ) => {
     const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
+    const contentRef = React.useRef<HTMLDivElement>(null);
     const hasTriggerForwardProps = Boolean(ref) || Object.keys(triggerProps).length > 0;
 
     const handleConfirm = async () => {
+      if (loading) return;
       try {
         const res = onConfirm?.();
         if (res && typeof (res as Promise<unknown>).then === 'function') {
@@ -103,6 +105,17 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
       } finally {
         setLoading(false);
       }
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'Enter') return;
+      if (e.defaultPrevented) return;
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (e.altKey || e.shiftKey || loading) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
+      e.preventDefault();
+      void handleConfirm();
     };
 
     if (disabled) {
@@ -131,12 +144,19 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
         </PopoverPrimitive.Trigger>
         <PopoverPrimitive.Portal>
           <PopoverPrimitive.Content
+            ref={contentRef}
+            tabIndex={-1}
             side="top"
             align="center"
             sideOffset={6}
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              contentRef.current?.focus();
+            }}
+            onKeyDown={handleKeyDown}
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              'z-[1150] w-max max-w-[300px] rounded-[8px] border border-[var(--border-secondary)] bg-[var(--popover)] p-3 text-[var(--foreground)] shadow-lg',
+              'z-[1150] w-max max-w-[300px] rounded-[8px] border border-[var(--border-secondary)] bg-[var(--popover)] p-3 text-[var(--foreground)] shadow-lg focus:outline-none',
               className
             )}
           >

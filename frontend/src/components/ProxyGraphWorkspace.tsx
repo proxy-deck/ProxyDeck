@@ -4294,7 +4294,6 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               autoFocus
               value={subCreateName}
               onChange={(e) => setSubCreateName(e.target.value)}
-              onPressEnter={handleCreateSubGraph}
               placeholder={subCreateKind === 'chain' ? '例如：中转链 chain1' : '例如：香港入口池 lb1'}
             />
           </div>

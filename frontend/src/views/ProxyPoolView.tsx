@@ -2725,7 +2725,6 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 autoFocus
                 value={newGraphName}
                 onChange={(e) => setNewGraphName(e.target.value)}
-                onPressEnter={handleCreateNewGraph}
                 placeholder="例如：全球出口链 / 香港集群"
               />
             </div>

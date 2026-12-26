@@ -41,14 +41,61 @@ export const Modal: React.FC<ModalProps> = ({
   className,
   styles,
 }) => {
+  const contentRef = React.useRef<HTMLDivElement>(null);
+
   if (destroyOnHidden && !open) return null;
+
+  const handleOpenAutoFocus = (e: Event) => {
+    const content = contentRef.current;
+    const active = document.activeElement;
+    // Respect autoFocus already applied to an inner control (e.g. <Input autoFocus />)
+    if (content && active && active !== content && content.contains(active)) {
+      e.preventDefault();
+      return;
+    }
+    // Avoid Radix focusing the top-right close button by default when the modal has a confirm action
+    if (onOk && content) {
+      e.preventDefault();
+      content.focus();
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter') return;
+    if (e.defaultPrevented) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.altKey || e.shiftKey) return;
+    if (!onOk || confirmLoading || okButtonProps?.disabled) return;
+
+    const target = e.target as HTMLElement | null;
+    if (target) {
+      if (target.isContentEditable) return;
+      const tag = target.tagName;
+      if (tag === 'TEXTAREA') {
+        if (!e.metaKey && !e.ctrlKey) return;
+      } else if (tag === 'BUTTON' || tag === 'A') {
+        return;
+      } else if (
+        target.closest('[role="combobox"], [role="listbox"], [role="menu"], [aria-expanded="true"]')
+      ) {
+        return;
+      }
+    }
+
+    e.preventDefault();
+    onOk();
+  };
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!next) onCancel?.(); }}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-[1000] bg-black/45 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
+          ref={contentRef}
+          tabIndex={-1}
           aria-describedby={undefined}
+          onOpenAutoFocus={handleOpenAutoFocus}
+          onKeyDown={handleKeyDown}
           style={{
             width: typeof width === 'number' ? `min(${width}px, calc(100vw - 32px))` : width,
             ...styles?.container,
