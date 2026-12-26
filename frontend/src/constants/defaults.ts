@@ -1,8 +1,22 @@
 import type { AppSettings, DNSConfig, RuntimeInfo } from '../types';
 import { DEFAULT_FLAG_FONT_ID } from './flagFonts';
 
+export const THEME_MODE_STORAGE_KEY = 'proxydeck:themeMode';
+
+function readCachedThemeMode(): AppSettings['themeMode'] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_MODE_STORAGE_KEY) : null;
+    if (raw === 'light' || raw === 'dark' || raw === 'system') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return 'light';
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
-  themeMode: 'light',
+  themeMode: readCachedThemeMode(),
   primaryColor: '#1677ff',
   windowPlatform: 'auto',
   flagFont: DEFAULT_FLAG_FONT_ID,

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { isWailsRuntime } from '../api/client';
-import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS } from '../constants/defaults';
+import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS, THEME_MODE_STORAGE_KEY } from '../constants/defaults';
 import type {
   AppSettings,
   DNSConfig,
@@ -64,7 +64,17 @@ export const useConfigStore = create<ConfigState>((set) => ({
         : { runtimeInfo: { ...s.runtimeInfo, tunRunning: running } }
     ),
   setSettings: (next) =>
-    set((s) => ({ settings: resolveUpdater(next, s.settings) })),
+    set((s) => {
+      const resolved = resolveUpdater(next, s.settings);
+      try {
+        if (resolved.themeMode === 'light' || resolved.themeMode === 'dark' || resolved.themeMode === 'system') {
+          localStorage.setItem(THEME_MODE_STORAGE_KEY, resolved.themeMode);
+        }
+      } catch {
+        // Ignore storage access errors.
+      }
+      return { settings: resolved };
+    }),
   setProxies: (next) =>
     set((s) => ({ proxies: resolveUpdater(next, s.proxies) })),
   setSubscriptions: (next) =>

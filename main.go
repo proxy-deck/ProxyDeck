@@ -217,22 +217,35 @@ func main() {
 		}
 	}
 
+	startDark := cfg.Settings.ThemeMode == "dark" || (cfg.Settings.ThemeMode == "system" && app.Env.IsDarkMode())
+	winBg := application.NewRGB(250, 250, 250) // #fafafa (--bg-layout light)
+	macAppearance := application.NSAppearanceNameAqua
+	if startDark {
+		winBg = application.NewRGB(9, 9, 11) // #09090b (--bg-layout dark)
+		macAppearance = application.NSAppearanceNameDarkAqua
+	}
+	if cfg.Settings.ThemeMode == "system" {
+		macAppearance = application.DefaultAppearance
+	}
+
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:           "ProxyDeck",
-		Width:           1280,
-		Height:          860,
-		MinWidth:        960,
-		MinHeight:       680,
-		Frameless:       runtime.GOOS != "darwin",
-		Hidden:          cfg.Settings.StartMinimized,
-		DevToolsEnabled: true,
-		URL:             "/",
+		Title:            "ProxyDeck",
+		Width:            1280,
+		Height:           860,
+		MinWidth:         960,
+		MinHeight:        680,
+		Frameless:        runtime.GOOS != "darwin",
+		Hidden:           cfg.Settings.StartMinimized,
+		BackgroundColour: winBg,
+		DevToolsEnabled:  true,
+		URL:              "/",
 		KeyBindings: map[string]func(window application.Window){
 			"F12": func(window application.Window) {
 				window.OpenDevTools()
 			},
 		},
 		Mac: application.MacWindow{
+			Appearance: macAppearance,
 			TitleBar: application.MacTitleBar{
 				AppearsTransparent:   true,
 				Hide:                 false,
