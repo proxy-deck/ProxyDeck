@@ -49,6 +49,14 @@ jobs:
         shell: bash
         run: echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
 
+      - name: Install Wails v3 CLI
+        shell: bash
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - name: Generate Wails bindings
+        shell: bash
+        run: wails3 generate bindings -f "-tags with_gvisor" -d frontend/src/bindings -i
+
       - name: Build frontend
         working-directory: frontend
         run: |
@@ -59,7 +67,6 @@ jobs:
         if: matrix.goos == 'windows'
         shell: bash
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
           wails3 generate syso -arch "${{ matrix.goarch }}" -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out "rsrc_windows_${{ matrix.goarch }}.syso"
 
       - name: Build binaries
