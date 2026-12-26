@@ -128,14 +128,17 @@ export const latencyErrorLabel = (errorText?: string): string => {
   return '失败';
 };
 
+export const DEFAULT_RULE_ID = 'rule-catchall';
+
 export const isCatchAllRule = (rule?: RoutingRule): boolean =>
   Boolean(
     rule &&
-      !((rule.subMode === 'follow' || rule.subMode === 'override') && Boolean(rule.subscriptionId)) &&
-      (!rule.processes || rule.processes.length === 0) &&
-      Array.isArray(rule.dests) &&
-      rule.dests.length === 1 &&
-      rule.dests[0] === '*'
+      (rule.id === DEFAULT_RULE_ID ||
+        (!((rule.subMode === 'follow' || rule.subMode === 'override') && Boolean(rule.subscriptionId)) &&
+          (!rule.processes || rule.processes.length === 0) &&
+          Array.isArray(rule.dests) &&
+          rule.dests.length === 1 &&
+          rule.dests[0] === '*'))
   );
 
 export const LB_STRATEGY_LABELS: Record<string, string> = {

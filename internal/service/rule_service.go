@@ -103,9 +103,10 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 	if len(rule.Dests) == 0 {
 		rule.Dests = []string{"*"}
 	}
-	if rule.SubMode == "follow" || rule.SubMode == "override" {
-		if rule.SubscriptionID != "" {
-			rule.Target = "sub-policy:" + rule.SubscriptionID
+	if (rule.SubMode == "follow" || rule.SubMode == "override") && rule.SubscriptionID != "" {
+		rule.Target = "sub-policy:" + rule.SubscriptionID
+		if rule.SubMode != "override" {
+			rule.OverrideTarget = ""
 		}
 		if rule.FallbackTarget == "" {
 			rule.FallbackTarget = "DIRECT"
@@ -115,7 +116,7 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 		rule.SubMode = ""
 		rule.OverrideTarget = ""
 		rule.FallbackTarget = ""
-		if rule.Target == "" {
+		if rule.Target == "" || strings.HasPrefix(rule.Target, "sub-policy:") {
 			rule.Target = "DIRECT"
 		}
 	}
@@ -141,6 +142,14 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 			}
 			return false
 		}
+		hasRuleID := func(id string) bool {
+			for _, existing := range cfg.Rules {
+				if existing.ID == id {
+					return true
+				}
+			}
+			return false
+		}
 		if isNew {
 			if model.IsCatchAllRule(rule) && hasCatchAllExcluding("") {
 				return errors.New("已存在默认兜底规则，请至少填写适用进程或访问目标")
@@ -160,17 +169,30 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 		}
 		for i := range cfg.Rules {
 			if cfg.Rules[i].ID == rule.ID {
-				if model.IsCatchAllRule(cfg.Rules[i]) && !cfg.Rules[i].IsSubscriptionPolicy() {
+				if model.IsCatchAllRule(cfg.Rules[i]) {
 					rule.Processes = []string{}
 					rule.Dests = []string{"*"}
-					rule.SubscriptionID = ""
-					rule.SubMode = ""
-					rule.OverrideTarget = ""
-					rule.FallbackTarget = ""
-					if rule.Target == "" || strings.HasPrefix(rule.Target, "sub-policy:") {
-						rule.Target = cfg.Rules[i].Target
-						if rule.Target == "" {
-							rule.Target = "DIRECT"
+					if rule.IsSubscriptionPolicy() {
+						rule.Target = "sub-policy:" + rule.SubscriptionID
+						if rule.SubMode != "override" {
+							rule.OverrideTarget = ""
+						}
+						if rule.FallbackTarget == "" {
+							rule.FallbackTarget = "DIRECT"
+						}
+						if cfg.Rules[i].ID != model.DefaultRuleID && !hasRuleID(model.DefaultRuleID) {
+							rule.ID = model.DefaultRuleID
+						}
+					} else {
+						rule.SubscriptionID = ""
+						rule.SubMode = ""
+						rule.OverrideTarget = ""
+						rule.FallbackTarget = ""
+						if rule.Target == "" || strings.HasPrefix(rule.Target, "sub-policy:") {
+							rule.Target = cfg.Rules[i].Target
+							if rule.Target == "" || strings.HasPrefix(rule.Target, "sub-policy:") {
+								rule.Target = "DIRECT"
+							}
 						}
 					}
 					if rule.Name == "" {

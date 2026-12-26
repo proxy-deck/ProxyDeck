@@ -649,6 +649,9 @@ type Config struct {
 	Settings        AppSettings     `json:"settings"`
 }
 
+// DefaultRuleID is the stable identifier of the built-in catch-all rule.
+const DefaultRuleID = "rule-catchall"
+
 // DefaultRuleName is the display name of the built-in catch-all rule.
 const DefaultRuleName = "默认规则"
 
@@ -674,8 +677,13 @@ func RuleDisplayName(r RoutingRule) string {
 	return "未命名规则"
 }
 
-// IsCatchAllRule returns true when a non-subscription-policy rule matches all processes and "*".
+// IsCatchAllRule returns true when a rule is the built-in catch-all rule
+// (including when configured to use a Clash subscription policy) or a
+// non-subscription-policy rule matching all processes and "*".
 func IsCatchAllRule(r RoutingRule) bool {
+	if strings.TrimSpace(r.ID) == DefaultRuleID {
+		return true
+	}
 	return !r.IsSubscriptionPolicy() && len(r.Processes) == 0 && len(r.Dests) == 1 && r.Dests[0] == "*"
 }
 

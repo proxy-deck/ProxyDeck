@@ -149,3 +149,103 @@ func TestDeleteRuleAllowsRemovingDuplicateCatchAll(t *testing.T) {
 		t.Fatal("expected error when deleting the sole catch-all rule")
 	}
 }
+
+func TestSaveRuleAllowsCatchAllSubscriptionPolicy(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	store, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	engine := router.NewEngine(store.Get().Rules, nil)
+	svc := NewRuleService(store, engine)
+
+	// Add a normal rule above the default catch-all.
+	if _, err := svc.SaveRule(model.RoutingRule{
+		Name:      "Claude",
+		Processes: []string{"claude"},
+		Dests:     []string{"*"},
+		Target:    "DIRECT",
+	}); err != nil {
+		t.Fatalf("save normal rule: %v", err)
+	}
+
+	// Switch the default catch-all rule to follow a Clash subscription's policy.
+	rules, err := svc.SaveRule(model.RoutingRule{
+		ID:             model.DefaultRuleID,
+		Name:           model.DefaultRuleName,
+		Processes:      []string{"should-be-ignored"},
+		Dests:          []string{"example.com"},
+		SubscriptionID: "sub-clash",
+		SubMode:        "follow",
+		Note:           "走订阅分流",
+	})
+	if err != nil {
+		t.Fatalf("save catch-all with subscription policy: %v", err)
+	}
+	if len(rules) != 2 {
+		t.Fatalf("expected 2 rules, got %d", len(rules))
+	}
+	last := rules[len(rules)-1]
+	if last.ID != model.DefaultRuleID {
+		t.Fatalf("expected catch-all at bottom with ID %q, got %q", model.DefaultRuleID, last.ID)
+	}
+	if !model.IsCatchAllRule(last) {
+		t.Fatalf("expected catch-all with subscription policy to remain IsCatchAllRule: %+v", last)
+	}
+	if !last.IsSubscriptionPolicy() || last.SubscriptionID != "sub-clash" || last.SubMode != "follow" {
+		t.Fatalf("unexpected subscription policy fields: %+v", last)
+	}
+	if last.Target != "sub-policy:sub-clash" {
+		t.Fatalf("expected target sub-policy:sub-clash, got %q", last.Target)
+	}
+	if len(last.Processes) != 0 || len(last.Dests) != 1 || last.Dests[0] != "*" {
+		t.Fatalf("expected catch-all matchers to remain wildcard, got processes=%v dests=%v", last.Processes, last.Dests)
+	}
+
+	// Catch-all with subscription policy must still be undeletable.
+	if _, err := svc.DeleteRule(model.DefaultRuleID); err == nil {
+		t.Fatal("expected deleting catch-all subscription policy rule to fail")
+	}
+
+	// Reloading store from disk must keep the single catch-all rule at the bottom without duplicating it.
+	reloadedStore, err := config.NewStore(cfgPath)
+	if err != nil {
+		t.Fatalf("reload store: %v", err)
+	}
+	reloadedRules := reloadedStore.Get().Rules
+	if len(reloadedRules) != 2 {
+		t.Fatalf("expected 2 rules after reload, got %d: %+v", len(reloadedRules), reloadedRules)
+	}
+	if reloadedRules[1].ID != model.DefaultRuleID || !reloadedRules[1].IsSubscriptionPolicy() {
+		t.Fatalf("expected subscription-policy catch-all preserved at bottom after reload, got %+v", reloadedRules[1])
+	}
+
+	// Switching catch-all to override mode and then back to a fixed target must work cleanly.
+	rules, err = svc.SaveRule(model.RoutingRule{
+		ID:             model.DefaultRuleID,
+		Name:           model.DefaultRuleName,
+		SubscriptionID: "sub-clash",
+		SubMode:        "override",
+		OverrideTarget: "grp-jp",
+	})
+	if err != nil {
+		t.Fatalf("save catch-all override mode: %v", err)
+	}
+	last = rules[len(rules)-1]
+	if last.SubMode != "override" || last.OverrideTarget != "grp-jp" {
+		t.Fatalf("unexpected override catch-all: %+v", last)
+	}
+
+	rules, err = svc.SaveRule(model.RoutingRule{
+		ID:     model.DefaultRuleID,
+		Name:   model.DefaultRuleName,
+		Target: "DIRECT",
+	})
+	if err != nil {
+		t.Fatalf("switch catch-all back to DIRECT: %v", err)
+	}
+	last = rules[len(rules)-1]
+	if last.IsSubscriptionPolicy() || last.Target != "DIRECT" || last.SubscriptionID != "" || last.SubMode != "" {
+		t.Fatalf("expected catch-all reset to DIRECT, got %+v", last)
+	}
+}

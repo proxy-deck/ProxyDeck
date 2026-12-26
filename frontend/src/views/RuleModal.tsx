@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Modal, Segmented, Select, useThemeToken } from '../components/ui';
 import { ArrowRight, Ban, Globe, Layers, Lock, Sparkles, Zap } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, RoutingRule, Subscription } from '../types';
@@ -123,40 +123,44 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   const [targetPickerOpen, setTargetPickerOpen] = useState(false);
   const [pickerFor, setPickerFor] = useState<'target' | 'override'>('target');
 
-  const isCatchAll = Boolean(
-    editing &&
-      isCatchAllRule(editing) &&
-      !((editing.subMode === 'follow' || editing.subMode === 'override') && Boolean(editing.subscriptionId))
-  );
+  const isCatchAll = Boolean(editing && isCatchAllRule(editing));
+
+  const latestRef = useRef({ proxies, proxyGraphs, subscriptions });
+  latestRef.current = { proxies, proxyGraphs, subscriptions };
 
   useEffect(() => {
     if (!open) return;
-    const defaultSub = subscriptions.find((s) => (s.rules?.length || 0) > 0) || subscriptions[0];
+    const { proxies: curProxies, proxyGraphs: curGraphs, subscriptions: curSubs } = latestRef.current;
+    const defaultSub = curSubs.find((s) => (s.rules?.length || 0) > 0) || curSubs[0];
     if (editing) {
       setFormName(editing.name || '');
       setFormProcessesText(isCatchAll ? '' : (editing.processes || []).join('\n'));
       setFormDestsText(isCatchAll ? '*' : formatInitialDests(editing.dests));
-      setFormTarget(editing.target);
+      const initialFixedTarget =
+        editing.target && !editing.target.startsWith('sub-policy:')
+          ? editing.target
+          : resolveDefaultRuleTarget(curProxies, curGraphs, curSubs);
+      setFormTarget(initialFixedTarget);
       setFormNote(editing.note || '');
-      if (!isCatchAll && (editing.subMode === 'follow' || editing.subMode === 'override') && editing.subscriptionId) {
+      if ((editing.subMode === 'follow' || editing.subMode === 'override') && editing.subscriptionId) {
         setDestMode('subscription');
         setFormSubId(editing.subscriptionId);
         setFormSubMode(editing.subMode);
-        setFormOverrideTarget(editing.overrideTarget || resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions));
+        setFormOverrideTarget(editing.overrideTarget || resolveDefaultRuleTarget(curProxies, curGraphs, curSubs));
       } else {
         setDestMode('custom');
         setFormSubId(defaultSub?.id || '');
         setFormSubMode('follow');
-        setFormOverrideTarget(resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions));
+        setFormOverrideTarget(resolveDefaultRuleTarget(curProxies, curGraphs, curSubs));
       }
     } else if (initialDraft) {
       setFormName(initialDraft.name || '');
       setFormProcessesText((initialDraft.processes || []).join('\n'));
       setFormDestsText((initialDraft.dests || []).join('\n'));
       const defTarget =
-        initialDraft.target && isTargetAvailable(initialDraft.target, proxies, proxyGraphs, subscriptions)
+        initialDraft.target && isTargetAvailable(initialDraft.target, curProxies, curGraphs, curSubs)
           ? initialDraft.target
-          : resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions);
+          : resolveDefaultRuleTarget(curProxies, curGraphs, curSubs);
       setFormTarget(defTarget);
       setFormNote(initialDraft.note || '');
       setDestMode('custom');
@@ -164,7 +168,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       setFormSubMode('follow');
       setFormOverrideTarget(defTarget);
     } else {
-      const defTarget = resolveDefaultRuleTarget(proxies, proxyGraphs, subscriptions);
+      const defTarget = resolveDefaultRuleTarget(curProxies, curGraphs, curSubs);
       setFormName('');
       setFormProcessesText('');
       setFormDestsText('');
@@ -176,7 +180,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       setFormOverrideTarget(defTarget);
     }
     setTargetPickerOpen(false);
-  }, [open, editing, initialDraft, proxies, proxyGraphs, subscriptions]);
+  }, [open, editing, initialDraft, isCatchAll]);
 
   const parsedProcesses = useMemo(() => parseRuleList(formProcessesText), [formProcessesText]);
   const parsedDests = useMemo(() => parseRuleList(formDestsText), [formDestsText]);
@@ -186,12 +190,12 @@ export const RuleModal: React.FC<RuleModalProps> = ({
     try {
       const processes = isCatchAll ? [] : parsedProcesses;
       const dests = isCatchAll ? ['*'] : parsedDests;
-      const isSubPolicy = !isCatchAll && destMode === 'subscription' && Boolean(formSubId);
+      const isSubPolicy = destMode === 'subscription' && Boolean(formSubId);
       const payload: RoutingRule = {
         id: editing?.id || '',
         name: formName.trim(),
         processes,
-        dests: isSubPolicy ? ['*'] : dests.length ? dests : ['*'],
+        dests: isCatchAll || isSubPolicy ? ['*'] : dests.length ? dests : ['*'],
         target: isSubPolicy ? `sub-policy:${formSubId}` : formTarget,
         enabled: editing ? editing.enabled : true,
         hits: editing?.hits || 0,
@@ -216,9 +220,9 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   const hasSpecificProcess = parsedProcesses.some((p) => p !== '*');
   const hasSpecificDest = parsedDests.some((d) => d !== '*');
   const isEmptyCustomMatcher = !isCatchAll && destMode === 'custom' && !hasSpecificProcess && !hasSpecificDest;
-  const saveDisabled = isEmptyCustomMatcher || (!isCatchAll && destMode === 'subscription' && !formSubId);
+  const saveDisabled = isEmptyCustomMatcher || (destMode === 'subscription' && !formSubId);
   const activeTargetId =
-    !isCatchAll && destMode === 'subscription' && formSubMode === 'override' ? formOverrideTarget : formTarget;
+    destMode === 'subscription' && formSubMode === 'override' ? formOverrideTarget : formTarget;
   const activeTargetDot = TARGET_DOT_COLORS[resolveTargetColor(activeTargetId)] || TARGET_DOT_COLORS.blue;
 
   const statusBadgeClass = (active: boolean) =>
@@ -248,7 +252,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
             >
               <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-60" />
               <div className="text-[11.5px] leading-relaxed opacity-80">
-                默认兜底规则会匹配所有未被上方规则命中的流量。匹配条件固定为「全部进程 + 全部目标」，仅可修改出站策略与名称/备注。
+                默认兜底规则会匹配所有未被上方规则命中的流量。匹配条件固定为「全部进程 + 全部目标」，可指定固定出站或使用 Clash 订阅规则集兜底。
               </div>
             </div>
           )}
@@ -292,19 +296,33 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                 </span>
               </div>
 
-              {isCatchAll ? (
-                <button
-                  type="button"
-                  onClick={() => setFormTarget('DIRECT')}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border-0 transition-colors cursor-pointer ${
-                    formTarget === 'DIRECT'
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium'
-                      : 'bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--fill-secondary)] hover:text-emerald-600 dark:hover:text-emerald-400'
-                  }`}
-                >
-                  <Zap className="w-3 h-3" />
-                  直连
-                </button>
+              {isCatchAll && destMode === 'custom' ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setFormTarget('DIRECT')}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border-0 transition-colors cursor-pointer ${
+                      formTarget === 'DIRECT'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium'
+                        : 'bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--fill-secondary)] hover:text-emerald-600 dark:hover:text-emerald-400'
+                    }`}
+                  >
+                    <Zap className="w-3 h-3" />
+                    直连
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormTarget('REJECT')}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border-0 transition-colors cursor-pointer ${
+                      formTarget === 'REJECT'
+                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 font-medium'
+                        : 'bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--fill-secondary)] hover:text-rose-600 dark:hover:text-rose-400'
+                    }`}
+                  >
+                    <Ban className="w-3 h-3" />
+                    阻断
+                  </button>
+                </div>
               ) : (
                 <span className="text-[11px] opacity-55">
                   {destMode === 'custom' ? '留空匹配全部目标' : '按订阅规则自动分流'}
@@ -312,23 +330,21 @@ export const RuleModal: React.FC<RuleModalProps> = ({
               )}
             </div>
 
-            {!isCatchAll && (
-              <Segmented
-                block
-                value={destMode}
-                onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
-                options={[
-                  { label: '自定义目标', value: 'custom' },
-                  {
-                    label: subscriptions.length === 0 ? '订阅规则集（暂无订阅）' : '订阅规则集',
-                    value: 'subscription',
-                    disabled: subscriptions.length === 0,
-                  },
-                ]}
-              />
-            )}
+            <Segmented
+              block
+              value={destMode}
+              onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
+              options={[
+                { label: isCatchAll ? '固定出站' : '自定义目标', value: 'custom' },
+                {
+                  label: subscriptions.length === 0 ? '订阅规则集（暂无订阅）' : '订阅规则集',
+                  value: 'subscription',
+                  disabled: subscriptions.length === 0,
+                },
+              ]}
+            />
 
-            {isCatchAll ? (
+            {isCatchAll && destMode === 'custom' ? (
               <TargetPickerTrigger
                 label={resolveTargetLabel(formTarget)}
                 color={resolveTargetColor(formTarget)}
@@ -510,14 +526,36 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                 效果预览
               </span>
               {isCatchAll ? (
-                <>
-                  <span className="font-medium">未命中上方规则的流量</span>
-                  <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
-                    {resolveTargetLabel(formTarget)}
-                  </span>
-                </>
+                destMode === 'custom' ? (
+                  <>
+                    <span className="font-medium">未命中上方规则的流量</span>
+                    <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
+                      {resolveTargetLabel(formTarget)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-medium">未命中上方规则的流量</span>
+                    <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
+                    <span className="opacity-65">命中</span>
+                    <span className="font-medium max-w-[160px] truncate">
+                      「{selectedSub?.name || '未选择订阅'}」
+                    </span>
+                    <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
+                    {formSubMode === 'follow' ? (
+                      <span className="font-medium">按订阅策略分流</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <span>统一走</span>
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
+                        <span className="max-w-[120px] truncate">{resolveTargetLabel(formOverrideTarget)}</span>
+                        <span className="opacity-60 font-normal">（保留直连/阻断）</span>
+                      </span>
+                    )}
+                  </>
+                )
               ) : destMode === 'custom' ? (
                 <>
                   <span className="opacity-65">当</span>
