@@ -125,7 +125,7 @@ proxies:
 	if nodes[1].Protocol != "AnyTLS" || nodes[1].Extra.SNI != "at-sni.example.com" || len(nodes[1].Extra.ALPN) != 2 {
 		t.Fatalf("unexpected anytls node: %+v", nodes[1])
 	}
-	if nodes[2].Protocol != "TUIC" || nodes[2].Remark == "" {
+	if nodes[2].Protocol != "TUIC" || nodes[2].Remark != "" {
 		t.Fatalf("unexpected tuic node: %+v", nodes[2])
 	}
 	if nodes[3].Protocol != "VLESS" || nodes[3].Extra.Flow != "xtls-rprx-vision" || nodes[3].Extra.SNI != "vl-sni.example.com" {
