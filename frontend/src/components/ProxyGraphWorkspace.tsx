@@ -9,6 +9,7 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -21,6 +22,7 @@ import {
   type OnEdgesDelete,
   type OnNodeDrag,
   type OnNodesDelete,
+  type OnSelectionChangeFunc,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
@@ -28,6 +30,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Ban,
+  BoxSelect,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -1166,7 +1169,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
   const [assetSearch, setAssetSearch] = useState('');
   const [proxySourceFilter, setProxySourceFilter] = useState('ALL');
   const [checkedProxyIds, setCheckedProxyIds] = useState<string[]>([]);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [selectMode, setSelectMode] = useState(false);
+  const selectedNodeId = selectedNodeIds.length === 1 ? selectedNodeIds[0] : null;
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
 
   // Quick-create sub-canvas modal
@@ -1237,7 +1242,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     setEntryPos(ports.entryPos);
     setExitPos(ports.exitPos);
     setDirty(false);
-    setSelectedNodeId(null);
+    setSelectedNodeIds([]);
     setExpandedKeys(new Set());
     setLastTest(null);
     setTestProgress(null);
@@ -1977,6 +1982,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         type: 'entryPort',
         position: projEntryPos,
         draggable: !useExpandedLayout,
+        selectable: false,
         deletable: false,
         data: {
           label: '本机',
@@ -1988,6 +1994,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         type: 'exitPort',
         position: projExitPos,
         draggable: !useExpandedLayout,
+        selectable: false,
         deletable: false,
         data: {
           label: '检测节点',
@@ -2237,7 +2244,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       };
     });
 
-    setRfNodes(nodes);
+    setRfNodes((prev) => {
+      const prevSelectedIds = new Set(prev.filter((n) => n.selected).map((n) => n.id));
+      return nodes.map((n) => {
+        const keepSelected = prevSelectedIds.has(n.id) && n.selectable !== false;
+        return keepSelected ? { ...n, selected: true } : n;
+      });
+    });
     setRfEdges([...edges, ...extraEdges]);
 
     if (topHandles) {
@@ -2269,7 +2282,6 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     testing,
     isLB,
     isDark,
-    selectedNodeId,
     expandedKeys,
     buildExpandedSubFlow,
     handleToggleExpand,
@@ -2281,25 +2293,64 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
   // Persist dragged positions back into draft state (ignored while sub-graphs are expanded or read-only)
   const handleNodeDragStop: OnNodeDrag<Node> = useCallback(
-    (_evt, node) => {
+    (_evt, node, draggedNodes) => {
       if (expandedKeys.size > 0 || isReadOnly) return;
-      if (node.id === GRAPH_ENTRY_NODE_ID) {
-        setEntryPos(node.position);
-        return;
+      const moved = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const posUpdates = new Map<string, { x: number; y: number }>();
+      for (const m of moved) {
+        if (m.id === GRAPH_ENTRY_NODE_ID) {
+          setEntryPos(m.position);
+        } else if (m.id === GRAPH_EXIT_NODE_ID) {
+          setExitPos(m.position);
+        } else if (!m.id.startsWith('sub__') && !m.id.startsWith('sube__')) {
+          posUpdates.set(m.id, {
+            x: Math.round(m.position.x),
+            y: Math.round(m.position.y),
+          });
+        }
       }
-      if (node.id === GRAPH_EXIT_NODE_ID) {
-        setExitPos(node.position);
-        return;
-      }
+      if (posUpdates.size === 0) return;
       setDraft((prev) => ({
         ...prev,
-        nodes: prev.nodes.map((n) =>
-          n.id === node.id ? { ...n, x: Math.round(node.position.x), y: Math.round(node.position.y) } : n
-        ),
+        nodes: prev.nodes.map((n) => {
+          const nextPos = posUpdates.get(n.id);
+          return nextPos ? { ...n, x: nextPos.x, y: nextPos.y } : n;
+        }),
       }));
       setDirty(true);
     },
     [expandedKeys.size, isReadOnly]
+  );
+
+  const handleSelectionChange: OnSelectionChangeFunc = useCallback(({ nodes }) => {
+    const nextIds = nodes
+      .map((n) => n.id)
+      .filter(
+        (id) =>
+          id !== GRAPH_ENTRY_NODE_ID &&
+          id !== GRAPH_EXIT_NODE_ID &&
+          !id.startsWith('sub__') &&
+          !id.startsWith('sube__')
+      );
+    setSelectedNodeIds((prev) => {
+      if (prev.length === nextIds.length && prev.every((id, idx) => id === nextIds[idx])) {
+        return prev;
+      }
+      return nextIds;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedNodeIds([]);
+    setRfNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
+  }, [setRfNodes]);
+
+  const selectOnlyNode = useCallback(
+    (nodeId: string) => {
+      setSelectedNodeIds([nodeId]);
+      setRfNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === nodeId })));
+    },
+    [setRfNodes]
   );
 
   const handleConnect: OnConnect = useCallback(
@@ -2364,9 +2415,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       nodes: prev.nodes.filter((n) => !delIds.has(n.id)),
       edges: prev.edges.filter((e) => !delIds.has(e.source) && !delIds.has(e.target)),
     }));
-    setSelectedNodeId((cur) => (cur && delIds.has(cur) ? null : cur));
+    setSelectedNodeIds((cur) => cur.filter((id) => !delIds.has(id)));
     setDirty(true);
-  }, []);
+  }, [isReadOnly]);
 
   const addCanvasNodes = useCallback(
     (
@@ -2710,9 +2761,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         zoom: 1,
         duration: 320,
       });
-      setSelectedNodeId(nodeId);
+      selectOnlyNode(nodeId);
     },
-    [rfNodes, reactFlow]
+    [rfNodes, reactFlow, selectOnlyNode]
   );
 
   const handleCreateSubGraph = async () => {
@@ -2844,9 +2895,15 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     }
   }, [addableVisibleProxies, allVisibleProxiesChecked, canvasTargetSet]);
 
+  const selectedNodes = useMemo(() => {
+    if (selectedNodeIds.length === 0) return [];
+    const idSet = new Set(selectedNodeIds);
+    return draft.nodes.filter((n) => idSet.has(n.id));
+  }, [draft.nodes, selectedNodeIds]);
+
   const selectedNode = useMemo(
-    () => draft.nodes.find((n) => n.id === selectedNodeId) || null,
-    [draft.nodes, selectedNodeId]
+    () => (selectedNodes.length === 1 ? selectedNodes[0] : null),
+    [selectedNodes]
   );
 
   const updateSelectedNode = useCallback(
@@ -2868,9 +2925,72 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       nodes: prev.nodes.filter((n) => n.id !== selectedNodeId),
       edges: prev.edges.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId),
     }));
-    setSelectedNodeId(null);
+    clearSelection();
     setDirty(true);
-  }, [selectedNodeId]);
+  }, [selectedNodeId, clearSelection]);
+
+  const deleteSelectedNodes = useCallback(() => {
+    if (isReadOnly || selectedNodeIds.length === 0) return;
+    const delIds = new Set(selectedNodeIds);
+    const count = delIds.size;
+    setDraft((prev) => ({
+      ...prev,
+      nodes: prev.nodes.filter((n) => !delIds.has(n.id)),
+      edges: prev.edges.filter((e) => !delIds.has(e.source) && !delIds.has(e.target)),
+    }));
+    clearSelection();
+    setDirty(true);
+    if (count > 1) {
+      message.success(`已从画布移除 ${count} 个节点`);
+    }
+  }, [isReadOnly, selectedNodeIds, clearSelection, message]);
+
+  const setSelectedNodesDisabled = useCallback(
+    (disabled: boolean) => {
+      if (isReadOnly || selectedNodeIds.length === 0) return;
+      const idSet = new Set(selectedNodeIds);
+      setDraft((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => (idSet.has(n.id) ? { ...n, disabled } : n)),
+      }));
+      setDirty(true);
+    },
+    [isReadOnly, selectedNodeIds]
+  );
+
+  const invalidNodeIds = useMemo(() => {
+    const graphIdSet = new Set(allGraphs.map((g) => g.id));
+    return draft.nodes
+      .filter((cn) => {
+        if (cn.kind === 'graph') {
+          return !graphIdSet.has(cn.targetId);
+        }
+        return (
+          !proxyMap.has(cn.targetId) &&
+          !subGroupLookup.has(cn.targetId) &&
+          cn.targetId !== 'DIRECT' &&
+          cn.targetId !== 'REJECT'
+        );
+      })
+      .map((cn) => cn.id);
+  }, [draft.nodes, allGraphs, proxyMap, subGroupLookup]);
+
+  const handleCleanInvalidNodes = useCallback(() => {
+    if (isReadOnly || invalidNodeIds.length === 0) return;
+    const delIds = new Set(invalidNodeIds);
+    const count = delIds.size;
+    setDraft((prev) => ({
+      ...prev,
+      nodes: prev.nodes.filter((n) => !delIds.has(n.id)),
+      edges: prev.edges.filter((e) => !delIds.has(e.source) && !delIds.has(e.target)),
+    }));
+    setSelectedNodeIds((cur) => cur.filter((id) => !delIds.has(id)));
+    setRfNodes((prev) =>
+      prev.map((n) => (n.selected && delIds.has(n.id) ? { ...n, selected: false } : n))
+    );
+    setDirty(true);
+    message.success(`已清理 ${count} 个无效节点`);
+  }, [isReadOnly, invalidNodeIds, setRfNodes, message]);
 
   const urlOptions = useMemo(() => {
     const list = Array.from(
@@ -2899,7 +3019,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       >
         <div
           className={`shrink-0 py-2 flex items-center ${
-            leftOpen && !isReadOnly ? 'w-[276px] px-3 border-r' : 'pl-3'
+            leftOpen && !isReadOnly ? 'w-[276px] px-3 border-r justify-between' : 'pl-3 gap-1.5'
           }`}
           style={leftOpen && !isReadOnly ? { borderColor: token.colorBorderSecondary } : undefined}
         >
@@ -2910,6 +3030,16 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           >
             {breadcrumbs.length > 1 ? '返回上一级' : '返回列表'}
           </Button>
+          {!isReadOnly && (
+            <Tooltip title={leftOpen ? '收起资产池' : '展开资产池'}>
+              <Button
+                type="text"
+                size="small"
+                icon={leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+                onClick={() => setLeftOpen((v) => !v)}
+              />
+            </Tooltip>
+          )}
         </div>
 
         <div className="flex-1 min-w-0 flex items-center justify-between gap-3 px-3 py-2 flex-wrap">
@@ -2966,16 +3096,6 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {!isReadOnly && (
-            <Tooltip title={leftOpen ? '收起资产池' : '展开资产池'}>
-              <Button
-                type="text"
-                size="small"
-                icon={leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
-                onClick={() => setLeftOpen((v) => !v)}
-              />
-            </Tooltip>
-          )}
           {hasSubGraphsOnCanvas && (
             <Tooltip title={anyExpanded ? '收起所有已展开的子图内部细节' : '在当前画布展开所有子图的内部节点与连线'}>
               <Button
@@ -2998,6 +3118,34 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               一键顺连
             </Button>
           )}
+          {!isReadOnly && invalidNodeIds.length > 0 && (
+            <Tooltip title={`一键移除画布中 ${invalidNodeIds.length} 个已失效的节点及其连线`}>
+              <Button
+                size="small"
+                danger
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                onClick={handleCleanInvalidNodes}
+              >
+                清理无效 ({invalidNodeIds.length})
+              </Button>
+            </Tooltip>
+          )}
+          <Tooltip
+            title={
+              selectMode
+                ? '框选模式：左键拖拽框选节点，中键/右键拖动画布，按 Delete 批量删除（再次点击切回拖拽）'
+                : '切换为框选模式（也可随时按住 Shift + 左键拖拽框选）'
+            }
+          >
+            <Button
+              size="small"
+              type={selectMode ? 'primary' : 'default'}
+              icon={<BoxSelect className="w-3.5 h-3.5" />}
+              onClick={() => setSelectMode((v) => !v)}
+            >
+              框选
+            </Button>
+          </Tooltip>
           <Button
             size="small"
             icon={<LayoutGrid className="w-3.5 h-3.5" />}
@@ -3750,18 +3898,12 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             onConnect={handleConnect}
             onEdgesDelete={handleEdgesDelete}
             onNodesDelete={handleNodesDelete}
-            onNodeClick={(_evt, node) => {
-              if (
-                node.id === GRAPH_ENTRY_NODE_ID ||
-                node.id === GRAPH_EXIT_NODE_ID ||
-                node.id.startsWith('sub__') ||
-                node.id.startsWith('sube__')
-              ) {
-                setSelectedNodeId(null);
-              } else {
-                setSelectedNodeId(node.id);
-              }
-            }}
+            onSelectionChange={handleSelectionChange}
+            selectionOnDrag={selectMode}
+            selectionMode={SelectionMode.Partial}
+            selectionKeyCode="Shift"
+            multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
+            panOnDrag={selectMode ? [1, 2] : true}
             onNodeDoubleClick={(_evt, node) => {
               if (node.id.startsWith('sub__')) return;
               const cn = draft.nodes.find((n) => n.id === node.id);
@@ -3769,7 +3911,6 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 void handleDrillIn(cn.targetId);
               }
             }}
-            onPaneClick={() => setSelectedNodeId(null)}
             deleteKeyCode={isReadOnly ? null : ['Backspace', 'Delete']}
             fitView
             fitViewOptions={{ padding: 0.22 }}
@@ -3801,6 +3942,33 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             />
           </ReactFlow>
 
+          {selectedNodes.length > 1 && (
+            <div
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-lg text-xs"
+              style={{
+                backgroundColor: token.colorBgContainer,
+                borderColor: token.colorBorderSecondary,
+              }}
+            >
+              <span className="font-medium whitespace-nowrap">
+                已选中 {selectedNodes.length} 个节点
+              </span>
+              {!isReadOnly && (
+                <Button
+                  danger
+                  size="small"
+                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                  onClick={deleteSelectedNodes}
+                >
+                  批量删除
+                </Button>
+              )}
+              <Button size="small" type="text" onClick={clearSelection}>
+                取消
+              </Button>
+            </div>
+          )}
+
           {draft.nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div
@@ -3829,7 +3997,83 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             className="w-[272px] shrink-0 border-l p-3 overflow-y-auto space-y-4 text-xs"
             style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
           >
-            {!selectedNode ? (
+            {selectedNodes.length > 1 ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[13px] flex items-center gap-1.5">
+                    <BoxSelect className="w-4 h-4" style={{ color: token.colorPrimary }} />
+                    批量操作
+                  </span>
+                  <button
+                    type="button"
+                    className="text-[11px] opacity-65 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0"
+                    style={{ color: token.colorText }}
+                    onClick={clearSelection}
+                  >
+                    取消选择
+                  </button>
+                </div>
+
+                <div
+                  className="p-2.5 rounded-[8px] border space-y-1 text-[11px]"
+                  style={{
+                    backgroundColor: token.colorFillQuaternary,
+                    borderColor: token.colorBorderSecondary,
+                  }}
+                >
+                  <div className="font-medium text-xs">
+                    已选中 {selectedNodes.length} 个节点
+                  </div>
+                  <div className="opacity-65">
+                    代理节点：{selectedNodes.filter((n) => n.kind !== 'graph').length} · 子画布：
+                    {selectedNodes.filter((n) => n.kind === 'graph').length}
+                  </div>
+                  <div className="opacity-65">
+                    已启用：{selectedNodes.filter((n) => !n.disabled).length} · 已禁用：
+                    {selectedNodes.filter((n) => n.disabled).length}
+                  </div>
+                </div>
+
+                {!isReadOnly && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        size="small"
+                        onClick={() => setSelectedNodesDisabled(false)}
+                      >
+                        全部启用
+                      </Button>
+                      <Button
+                        size="small"
+                        onClick={() => setSelectedNodesDisabled(true)}
+                      >
+                        全部禁用
+                      </Button>
+                    </div>
+                    <Button
+                      danger
+                      size="small"
+                      className="w-full"
+                      icon={<Trash2 className="w-3.5 h-3.5" />}
+                      onClick={deleteSelectedNodes}
+                    >
+                      批量从画布移除 ({selectedNodes.length})
+                    </Button>
+                  </div>
+                )}
+
+                <div
+                  className="p-2.5 rounded-[8px] border text-[11px] opacity-70 space-y-1"
+                  style={{
+                    backgroundColor: token.colorFillQuaternary,
+                    borderColor: token.colorBorderSecondary,
+                  }}
+                >
+                  <div>• 按 Delete / Backspace 可直接移除</div>
+                  <div>• 按住 Shift/Cmd/Ctrl 点击可增减选区</div>
+                </div>
+              </>
+            ) : !selectedNode ? (
               <>
                 <div className="flex items-center gap-2 font-semibold text-[13px]">
                   {isReadOnly ? (
@@ -4027,6 +4271,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 >
                   <div>• 节点数：{draft.nodes.length} · 连线数：{draft.edges.length}</div>
                   <div>• 双击子画布节点可进入下级画布编辑</div>
+                  <div>• 按住 Shift + 拖拽或开启「框选」批量选中</div>
                   <div>• 选中节点或连线按 Delete / Backspace 移除</div>
                 </div>
               </>
@@ -4045,7 +4290,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     type="button"
                     className="text-[11px] opacity-65 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0"
                     style={{ color: token.colorText }}
-                    onClick={() => setSelectedNodeId(null)}
+                    onClick={clearSelection}
                   >
                     返回画布
                   </button>
