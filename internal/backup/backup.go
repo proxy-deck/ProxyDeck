@@ -83,7 +83,24 @@ func SnapshotFileName(t time.Time) string {
 	return FilePrefix + t.UTC().Format("20060102-150405") + FileSuffix
 }
 
+// stripLatencyData returns a copy of cfg without ephemeral proxy latency test results.
+func stripLatencyData(cfg model.Config) model.Config {
+	if len(cfg.Proxies) > 0 {
+		proxies := make([]model.ProxyNode, len(cfg.Proxies))
+		copy(proxies, cfg.Proxies)
+		for i := range proxies {
+			proxies[i].Latency = 0
+			proxies[i].LastTestedAt = 0
+			proxies[i].LastError = ""
+			proxies[i].Status = "unknown"
+		}
+		cfg.Proxies = proxies
+	}
+	return cfg
+}
+
 // EncodeEnvelope wraps a Config document into a JSON backup payload.
+// Ephemeral latency test fields are stripped before encoding.
 func EncodeEnvelope(cfg model.Config, now time.Time) ([]byte, error) {
 	host, _ := os.Hostname()
 	env := model.BackupEnvelope{
@@ -91,7 +108,7 @@ func EncodeEnvelope(cfg model.Config, now time.Time) ([]byte, error) {
 		App:       "ProxyDeck",
 		CreatedAt: now.UTC().Format(time.RFC3339),
 		Device:    host,
-		Config:    cfg,
+		Config:    stripLatencyData(cfg),
 	}
 	return json.MarshalIndent(env, "", "  ")
 }

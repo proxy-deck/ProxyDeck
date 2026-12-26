@@ -16,11 +16,25 @@ import (
 
 func TestEnvelopeRoundTrip(t *testing.T) {
 	cfg := model.Config{
-		Proxies: []model.ProxyNode{{ID: "p1", Name: "HK", Protocol: "SOCKS5", Host: "127.0.0.1", Port: 1080}},
+		Proxies: []model.ProxyNode{{
+			ID:           "p1",
+			Name:         "HK",
+			Protocol:     "SOCKS5",
+			Host:         "127.0.0.1",
+			Port:         1080,
+			Latency:      42,
+			LastTestedAt: 1700000000,
+			LastError:    "timeout",
+			Status:       "online",
+		}},
 	}
 	data, err := EncodeEnvelope(cfg, time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("EncodeEnvelope failed: %v", err)
+	}
+	// Original config must not be mutated.
+	if cfg.Proxies[0].Latency != 42 || cfg.Proxies[0].Status != "online" || cfg.Proxies[0].LastTestedAt != 1700000000 || cfg.Proxies[0].LastError != "timeout" {
+		t.Fatalf("EncodeEnvelope mutated input proxy: %+v", cfg.Proxies[0])
 	}
 	env, err := DecodeEnvelope(data)
 	if err != nil {
@@ -31,6 +45,10 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 	}
 	if len(env.Config.Proxies) != 1 || env.Config.Proxies[0].ID != "p1" {
 		t.Fatalf("unexpected proxies: %+v", env.Config.Proxies)
+	}
+	got := env.Config.Proxies[0]
+	if got.Latency != 0 || got.LastTestedAt != 0 || got.LastError != "" || got.Status != "unknown" {
+		t.Fatalf("expected latency fields stripped in backup, got: %+v", got)
 	}
 }
 
