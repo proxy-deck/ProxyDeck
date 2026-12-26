@@ -84,6 +84,8 @@ export interface TelemetryState {
   activeConnCountByRule: Record<string, number>;
   ruleHits: Record<string, number>;
   proxyLatencies: Record<string, ProxyLatencyEntry>;
+  completedTestIds: Record<string, boolean>;
+  trackingTestJob: boolean;
   graphRuntimeStates: Record<string, GraphRuntimeState>;
   connLogs: ConnectionLog[];
   connLogMeta: ConnLogMeta;
@@ -95,6 +97,9 @@ export interface TelemetryState {
 
   applyTelemetry: (snap: TelemetrySnapshot) => void;
   setProxyLatency: (res: LatencyResultItem) => void;
+  batchSetProxyLatencies: (items: LatencyResultItem[]) => void;
+  beginTestJobTracking: () => void;
+  endTestJobTracking: () => void;
   seedProxyLatencies: (proxies: ProxyNode[]) => void;
   setGraphLatency: (res: GraphTestResult) => void;
   setGraphRuntimeStates: (
@@ -138,6 +143,8 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
   activeConnCountByRule: {},
   ruleHits: {},
   proxyLatencies: {},
+  completedTestIds: {},
+  trackingTestJob: false,
   graphRuntimeStates: {},
   connLogs: [],
   connLogMeta: EMPTY_CONN_LOG_META,
@@ -150,7 +157,9 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
   applyTelemetry: (snap) =>
     set((s) => {
       if (s.livePaused) return s;
-      const conns = snap.connections || [];
+      const rawConns = snap.connections || [];
+      const conns =
+        rawConns.length === 0 && s.connections.length === 0 ? s.connections : rawConns;
       const nextActiveByRule = countConnsByRule(conns);
       const activeConnCountByRule = shallowEqualNumberMap(
         s.activeConnCountByRule,
@@ -203,22 +212,81 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
         lastError: res.latency > 0 ? '' : res.error || '',
       };
       const prev = s.proxyLatencies[res.id];
-      if (
+      const latencyUnchanged =
         prev &&
         prev.latency === entry.latency &&
         prev.status === entry.status &&
         prev.lastTestedAt === entry.lastTestedAt &&
-        prev.lastError === entry.lastError
-      ) {
+        prev.lastError === entry.lastError;
+      const shouldMarkCompleted = s.trackingTestJob && !s.completedTestIds[res.id];
+      if (latencyUnchanged && !shouldMarkCompleted) {
         return s;
       }
       return {
-        proxyLatencies: {
-          ...s.proxyLatencies,
-          [res.id]: entry,
-        },
+        proxyLatencies: latencyUnchanged
+          ? s.proxyLatencies
+          : {
+              ...s.proxyLatencies,
+              [res.id]: entry,
+            },
+        completedTestIds: shouldMarkCompleted
+          ? {
+              ...s.completedTestIds,
+              [res.id]: true,
+            }
+          : s.completedTestIds,
       };
     }),
+
+  batchSetProxyLatencies: (items) =>
+    set((s) => {
+      if (items.length === 0) return s;
+      const nowSec = Math.floor(Date.now() / 1000);
+      let nextLatencies = s.proxyLatencies;
+      let nextCompleted = s.completedTestIds;
+      for (const res of items) {
+        const testedAt =
+          res.lastTestedAt && res.lastTestedAt > 0 ? res.lastTestedAt : nowSec;
+        const entry: ProxyLatencyEntry = {
+          latency: res.latency,
+          status: res.status,
+          lastTestedAt: testedAt,
+          lastError: res.latency > 0 ? '' : res.error || '',
+        };
+        const prev = nextLatencies[res.id];
+        const latencyUnchanged =
+          prev &&
+          prev.latency === entry.latency &&
+          prev.status === entry.status &&
+          prev.lastTestedAt === entry.lastTestedAt &&
+          prev.lastError === entry.lastError;
+        if (!latencyUnchanged) {
+          if (nextLatencies === s.proxyLatencies) {
+            nextLatencies = { ...s.proxyLatencies };
+          }
+          nextLatencies[res.id] = entry;
+        }
+        if (s.trackingTestJob && !nextCompleted[res.id]) {
+          if (nextCompleted === s.completedTestIds) {
+            nextCompleted = { ...s.completedTestIds };
+          }
+          nextCompleted[res.id] = true;
+        }
+      }
+      if (nextLatencies === s.proxyLatencies && nextCompleted === s.completedTestIds) {
+        return s;
+      }
+      return {
+        proxyLatencies: nextLatencies,
+        completedTestIds: nextCompleted,
+      };
+    }),
+
+  beginTestJobTracking: () =>
+    set({ trackingTestJob: true, completedTestIds: {} }),
+
+  endTestJobTracking: () =>
+    set({ trackingTestJob: false, completedTestIds: {} }),
 
   seedProxyLatencies: (proxies) =>
     set(() => {
@@ -300,9 +368,10 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
  * Only components that actually display or sort by node latency should call this hook,
  * so background latency tests never re-render unrelated pages or open modals.
  */
-export function useProxiesWithLatency(proxies: ProxyNode[]): ProxyNode[] {
-  const proxyLatencies = useTelemetryStore((s) => s.proxyLatencies);
+export function useProxiesWithLatency(proxies: ProxyNode[], enabled = true): ProxyNode[] {
+  const proxyLatencies = useTelemetryStore((s) => (enabled ? s.proxyLatencies : null));
   return useMemo(() => {
+    if (!enabled || !proxyLatencies) return proxies;
     let changed = false;
     const merged = proxies.map((p) => {
       const live = proxyLatencies[p.id];
@@ -325,5 +394,5 @@ export function useProxiesWithLatency(proxies: ProxyNode[]): ProxyNode[] {
       };
     });
     return changed ? merged : proxies;
-  }, [proxies, proxyLatencies]);
+  }, [enabled, proxies, proxyLatencies]);
 }

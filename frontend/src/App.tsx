@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { System, Window } from '@wailsio/runtime';
 import { AppProvider, useApp, useThemeToken } from './components/ui';
 import { api, isWailsRuntime } from './api/client';
@@ -6,14 +6,29 @@ import { TitleBar } from './components/TitleBar';
 import { SubNavBar, type SubNavItem } from './components/SubNavBar';
 import { TunStoppedBanner } from './components/TunStoppedBanner';
 import { ProxyPoolView } from './views/ProxyPoolView';
-import { RulesView } from './views/RulesView';
 import { RuleModal } from './views/RuleModal';
-import { ConnectionsView } from './views/ConnectionsView';
-import { DnsView } from './views/DnsView';
-import { SettingsView } from './views/SettingsView';
 import { buildDevMockData } from './constants/devMockData';
 import { flagFontFamily, flagFontStack } from './constants/flagFonts';
 import { useConfigStore, useProxiesWithLatency, useTelemetryStore, useUIStore } from './stores';
+
+const RulesView = lazy(() =>
+  import('./views/RulesView').then((m) => ({ default: m.RulesView }))
+);
+const ConnectionsView = lazy(() =>
+  import('./views/ConnectionsView').then((m) => ({ default: m.ConnectionsView }))
+);
+const DnsView = lazy(() =>
+  import('./views/DnsView').then((m) => ({ default: m.DnsView }))
+);
+const SettingsView = lazy(() =>
+  import('./views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
+    正在加载页面...
+  </div>
+);
 import type {
   ConnectionsSubTab,
   DnsSubTab,
@@ -27,19 +42,25 @@ import type {
 
 const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Polls SQLite connection/DNS logs only while those pages are active, isolated from ProxyDeckShell. */
+/** Polls SQLite connection/DNS logs only while the relevant sub-tab is active, isolated from ProxyDeckShell. */
 const TelemetryLogPoller: React.FC = () => {
   const activeNav = useUIStore((s) => s.activeNav);
+  const connSubTab = useUIStore((s) => s.connSubTab);
+  const dnsSubTab = useUIStore((s) => s.dnsSubTab);
   const connLogQuery = useTelemetryStore((s) => s.connLogQuery);
   const dnsLogQuery = useTelemetryStore((s) => s.dnsLogQuery);
 
+  const shouldPollConnLogs = activeNav === 'connections' && connSubTab === 'logs';
+  const shouldPollDnsLogs = activeNav === 'dns' && dnsSubTab === 'logs';
+  const shouldPollDnsCache = activeNav === 'dns' && dnsSubTab === 'cache';
+
   useEffect(() => {
     if (!isWailsRuntime()) return;
-    if (activeNav !== 'connections' && activeNav !== 'dns') return;
+    if (!shouldPollConnLogs && !shouldPollDnsLogs && !shouldPollDnsCache) return;
     let cancelled = false;
     const refresh = () => {
       const tel = useTelemetryStore.getState();
-      if (activeNav === 'connections') {
+      if (shouldPollConnLogs) {
         api.conn
           .queryLogs(connLogQuery)
           .then((page) => {
@@ -55,7 +76,8 @@ const TelemetryLogPoller: React.FC = () => {
             }
           })
           .catch(() => {});
-      } else {
+      }
+      if (shouldPollDnsLogs) {
         api.dns
           .queryLogs(dnsLogQuery)
           .then((page) => {
@@ -64,6 +86,8 @@ const TelemetryLogPoller: React.FC = () => {
             }
           })
           .catch(() => {});
+      }
+      if (shouldPollDnsCache) {
         api.dns
           .listCache()
           .then((items) => {
@@ -78,7 +102,7 @@ const TelemetryLogPoller: React.FC = () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeNav, connLogQuery, dnsLogQuery]);
+  }, [shouldPollConnLogs, shouldPollDnsLogs, shouldPollDnsCache, connLogQuery, dnsLogQuery]);
 
   return null;
 };
@@ -206,7 +230,8 @@ const ConnectedProxyPoolView: React.FC<
   Omit<React.ComponentProps<typeof ProxyPoolView>, 'proxies' | 'graphRuntimeStates'>
 > = (props) => {
   const baseProxies = useConfigStore((s) => s.proxies);
-  const proxies = useProxiesWithLatency(baseProxies);
+  const needsLiveLatency = props.activeTab !== 'subs';
+  const proxies = useProxiesWithLatency(baseProxies, needsLiveLatency);
   const graphRuntimeStates = useTelemetryStore((s) => s.graphRuntimeStates);
   return <ProxyPoolView {...props} proxies={proxies} graphRuntimeStates={graphRuntimeStates} />;
 };
@@ -238,6 +263,29 @@ const ConnectedConnectionsView: React.FC<{
   const setConnections = useTelemetryStore((s) => s.setConnections);
   const setConnLogQuery = useTelemetryStore((s) => s.setConnLogQuery);
   const clearConnLogs = useTelemetryStore((s) => s.clearConnLogs);
+
+  // Lazy-load traffic history & active connections when entering the Connections view.
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    let cancelled = false;
+    api.conn
+      .getHistory(trafficRange)
+      .then((hist) => {
+        if (!cancelled) setTrafficHistory(hist);
+      })
+      .catch(() => {});
+    api.conn
+      .listActive()
+      .then((conns) => {
+        if (!cancelled) setConnections(conns);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Only fetch on mount or explicit tab entry; subsequent range changes are fetched in onChangeRange.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <ConnectionsView
@@ -570,7 +618,7 @@ const ProxyDeckShell: React.FC = () => {
         setSettings(st);
         return st;
       });
-      const [rt, , prx, subs, grps, gStates, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
+      const [rt, , prx, subs, grps, gStates, rls, dnsCfg, stDns, excl] =
         await Promise.all([
           api.app.getRuntimeInfo(),
           settingsPromise,
@@ -582,11 +630,6 @@ const ProxyDeckShell: React.FC = () => {
           api.dns.getConfig(),
           api.dns.listStatic(),
           api.dns.listExcluded(),
-          api.conn.getHistory('1m'),
-          api.conn.listActive(),
-          api.conn.queryLogs({ limit: 100 }),
-          api.dns.queryLogs({ limit: 100 }),
-          api.dns.listCache(),
         ]);
       setRuntimeInfo(rt);
       setProxies(prx);
@@ -599,18 +642,6 @@ const ProxyDeckShell: React.FC = () => {
       setDnsConfig(dnsCfg);
       setStaticDns(stDns);
       setExcludedDomains(excl);
-      tel.setTrafficHistory(hist);
-      tel.setConnections(conns);
-      tel.setConnLogs(cLogs.items, {
-        total: cLogs.total,
-        groupTotal: cLogs.groupTotal ?? 0,
-        allTotal: cLogs.allTotal,
-        blockedCount: cLogs.blockedCount,
-        proxyCount: cLogs.proxyCount,
-        directCount: cLogs.directCount,
-      });
-      tel.setDnsLogs(dLogs.items, { total: dLogs.total, allTotal: dLogs.allTotal });
-      tel.setDnsCache(dCache);
     } catch (err) {
       message.error(`初始化数据失败：${String(err)}`);
     } finally {
@@ -645,16 +676,35 @@ const ProxyDeckShell: React.FC = () => {
     });
   }, []);
 
-  // Update each proxy/graph latency directly in useTelemetryStore without mutating useConfigStore.proxies.
+  // Batch live latency results (~100ms window) so 16 concurrent workers don't trigger 16 store updates/renders.
   useEffect(() => {
     if (!isWailsRuntime()) return;
+    let pending: Parameters<typeof api.subscribeProxyLatency>[0] extends (res: infer T) => void
+      ? T[]
+      : never = [];
+    let flushTimer: number | null = null;
+    const flush = () => {
+      flushTimer = null;
+      if (pending.length === 0) return;
+      const batch = pending;
+      pending = [];
+      useTelemetryStore.getState().batchSetProxyLatencies(batch);
+    };
     const unsub = api.subscribeProxyLatency((res) => {
-      useTelemetryStore.getState().setProxyLatency(res);
+      pending.push(res);
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flush, 100);
+      }
     });
     const unsubGraph = api.subscribeGraphLatency((res) => {
       useTelemetryStore.getState().setGraphLatency(res);
     });
     return () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      pending = [];
       unsub();
       unsubGraph();
     };
@@ -1226,7 +1276,8 @@ const ProxyDeckShell: React.FC = () => {
         )}
 
         {activeNav === 'rules' && (
-          <RulesView
+          <Suspense fallback={<ViewLoadingFallback />}>
+            <RulesView
             rules={rules}
             proxies={proxies}
             proxyGraphs={proxyGraphs}
@@ -1317,19 +1368,27 @@ const ProxyDeckShell: React.FC = () => {
               setActiveNav('connections');
             }}
           />
+          </Suspense>
         )}
 
         {activeNav === 'connections' && (
-          <ConnectedConnectionsView
-            resolveTargetLabel={resolveTargetLabel}
-            resolveTargetColor={resolveTargetColor}
-          />
+          <Suspense fallback={<ViewLoadingFallback />}>
+            <ConnectedConnectionsView
+              resolveTargetLabel={resolveTargetLabel}
+              resolveTargetColor={resolveTargetColor}
+            />
+          </Suspense>
         )}
 
-        {activeNav === 'dns' && <ConnectedDnsView />}
+        {activeNav === 'dns' && (
+          <Suspense fallback={<ViewLoadingFallback />}>
+            <ConnectedDnsView />
+          </Suspense>
+        )}
 
         {activeNav === 'settings' && (
-          <SettingsView
+          <Suspense fallback={<ViewLoadingFallback />}>
+            <SettingsView
             settings={settings}
             dnsConfig={dnsConfig}
             runtimeInfo={runtimeInfo}
@@ -1388,6 +1447,7 @@ const ProxyDeckShell: React.FC = () => {
             }}
             onConfigRestored={loadAll}
           />
+          </Suspense>
         )}
         </div>
       </main>

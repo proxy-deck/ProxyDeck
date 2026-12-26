@@ -229,6 +229,12 @@ export const RulesView: React.FC<RulesViewProps> = ({
     setModalOpen(false);
   };
 
+  const ruleIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    rules.forEach((r, idx) => map.set(r.id, idx));
+    return map;
+  }, [rules]);
+
   const tableColumns = useMemo<ColumnDef<RoutingRule, unknown>[]>(
     () => [
       {
@@ -239,7 +245,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
         enableSorting: false,
         cell: ({ row }) => {
           const rule = row.original;
-          const realIdx = rules.findIndex((r) => r.id === rule.id);
+          const realIdx = ruleIndexById.get(rule.id) ?? -1;
           const isCatchAll = isCatchAllRule(rule);
           const isNextCatchAll = realIdx >= 0 && realIdx + 1 < rules.length && isCatchAllRule(rules[realIdx + 1]);
           return (
@@ -248,57 +254,55 @@ export const RulesView: React.FC<RulesViewProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               {isCatchAll ? (
-                <Tooltip title="默认兜底规则固定在最底部">
-                  <span className="w-4 h-4 inline-flex items-center justify-center opacity-40">
-                    <Lock className="w-3 h-3" />
-                  </span>
-                </Tooltip>
+                <span
+                  className="w-4 h-4 inline-flex items-center justify-center opacity-40"
+                  title="默认兜底规则固定在最底部"
+                >
+                  <Lock className="w-3 h-3" />
+                </span>
               ) : (
-                <Tooltip title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选后可拖拽'}>
-                  <span
-                    draggable={canDrag}
-                    onDragStart={(e) => {
-                      if (!canDrag) {
-                        e.preventDefault();
-                        return;
-                      }
-                      setDragId(rule.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', rule.id);
-                    }}
-                    onDragEnd={() => {
-                      setDragId(null);
-                      setDragOverId(null);
-                    }}
-                    className={`w-4 h-4 inline-flex items-center justify-center ${
-                      canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
-                    }`}
-                  >
-                    <GripVertical className="w-3.5 h-3.5" />
-                  </span>
-                </Tooltip>
+                <span
+                  title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选后可拖拽'}
+                  draggable={canDrag}
+                  onDragStart={(e) => {
+                    if (!canDrag) {
+                      e.preventDefault();
+                      return;
+                    }
+                    setDragId(rule.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', rule.id);
+                  }}
+                  onDragEnd={() => {
+                    setDragId(null);
+                    setDragOverId(null);
+                  }}
+                  className={`w-4 h-4 inline-flex items-center justify-center ${
+                    canDrag ? 'opacity-50 cursor-grab active:cursor-grabbing' : 'opacity-20 cursor-not-allowed'
+                  }`}
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </span>
               )}
               <span className="w-6 text-xs font-mono opacity-60 tabular-nums">#{realIdx + 1}</span>
-              <Tooltip title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}>
-                <button
-                  type="button"
-                  disabled={isCatchAll || realIdx === 0}
-                  onClick={() => moveRule(realIdx, -1)}
-                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ArrowUp className="w-3.5 h-3.5" />
-                </button>
-              </Tooltip>
-              <Tooltip title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}>
-                <button
-                  type="button"
-                  disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
-                  onClick={() => moveRule(realIdx, 1)}
-                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ArrowDown className="w-3.5 h-3.5" />
-                </button>
-              </Tooltip>
+              <button
+                type="button"
+                title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}
+                disabled={isCatchAll || realIdx === 0}
+                onClick={() => moveRule(realIdx, -1)}
+                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}
+                disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
+                onClick={() => moveRule(realIdx, 1)}
+                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
             </div>
           );
         },
@@ -311,12 +315,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
         enableSorting: false,
         cell: ({ row }) => {
           const rule = row.original;
+          const label = getRuleName(rule);
           return (
-            <Tooltip title={getRuleName(rule)}>
-              <div className="text-xs font-medium truncate w-full">
-                {getRuleName(rule)}
-              </div>
-            </Tooltip>
+            <div className="text-xs font-medium truncate w-full" title={label}>
+              {label}
+            </div>
           );
         },
       },
@@ -329,11 +332,12 @@ export const RulesView: React.FC<RulesViewProps> = ({
         cell: ({ row }) => {
           const rule = row.original;
           return rule.processes?.length > 0 ? (
-            <Tooltip title={<div className="whitespace-pre-line font-mono text-xs">{rule.processes.join('\n')}</div>}>
-              <div className="font-mono text-xs truncate select-text w-full">
-                {rule.processes.join(', ')}
-              </div>
-            </Tooltip>
+            <div
+              className="font-mono text-xs truncate select-text w-full"
+              title={rule.processes.join('\n')}
+            >
+              {rule.processes.join(', ')}
+            </div>
           ) : (
             <span className="text-xs opacity-40">不限进程</span>
           );
@@ -350,6 +354,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
           const isSimHit = simOpen && simResult?.rule?.id === rule.id;
           const isSubPolicy = (rule.subMode === 'follow' || rule.subMode === 'override') && Boolean(rule.subscriptionId);
           const sub = isSubPolicy ? subscriptions.find((s) => s.id === rule.subscriptionId) : undefined;
+          const destList = rule.dests?.length ? rule.dests : ['*'];
           return (
             <div className="min-w-0 w-full">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -364,11 +369,12 @@ export const RulesView: React.FC<RulesViewProps> = ({
                     </span>
                   </div>
                 ) : (
-                  <Tooltip title={<div className="whitespace-pre-line font-mono text-xs">{(rule.dests?.length ? rule.dests : ['*']).join('\n')}</div>}>
-                    <div className="font-mono text-xs truncate flex-1 min-w-0 select-text">
-                      {(rule.dests?.length ? rule.dests : ['*']).join(', ')}
-                    </div>
-                  </Tooltip>
+                  <div
+                    className="font-mono text-xs truncate flex-1 min-w-0 select-text"
+                    title={destList.join('\n')}
+                  >
+                    {destList.join(', ')}
+                  </div>
                 )}
                 {isSimHit && (
                   <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
@@ -377,14 +383,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 )}
               </div>
               {rule.note && (
-                <Tooltip title={rule.note}>
-                  <div
-                    className="text-[11px] mt-0.5 truncate"
-                    style={{ color: token.colorTextSecondary }}
-                  >
-                    {rule.note}
-                  </div>
-                </Tooltip>
+                <div
+                  className="text-[11px] mt-0.5 truncate"
+                  style={{ color: token.colorTextSecondary }}
+                  title={rule.note}
+                >
+                  {rule.note}
+                </div>
               )}
             </div>
           );

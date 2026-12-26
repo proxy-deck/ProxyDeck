@@ -3,6 +3,7 @@ import { Button, Empty, Input, Modal, Select, Tag, Tooltip, useThemeToken } from
 import { ArrowDown, ArrowUp, Ban, Check, ChevronsUpDown, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
+import { zhCollator } from '../utils/sort';
 import { useTelemetryStore, type ProxyLatencyEntry } from '../stores';
 
 const EMPTY_LATENCIES: Record<string, ProxyLatencyEntry> = {};
@@ -321,10 +322,10 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
       let cmp = 0;
       switch (sortKey) {
         case 'name':
-          cmp = a.label.localeCompare(b.label, 'zh-CN', { numeric: true, sensitivity: 'base' });
+          cmp = zhCollator.compare(a.label, b.label);
           break;
         case 'protocol':
-          cmp = (a.protocol || '').localeCompare(b.protocol || '', 'zh-CN', { numeric: true, sensitivity: 'base' });
+          cmp = zhCollator.compare(a.protocol || '', b.protocol || '');
           break;
         case 'latency': {
           const av = latencySortValue(a.latency);
@@ -335,14 +336,14 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
           if (aOnline !== bOnline) return aOnline ? -1 : 1;
           if (aOnline && bOnline) {
             cmp = (a.latency! - b.latency!) * dir;
-            return cmp !== 0 ? cmp : a.label.localeCompare(b.label, 'zh-CN', { numeric: true });
+            return cmp !== 0 ? cmp : zhCollator.compare(a.label, b.label);
           }
           if (av !== bv) return av - bv;
-          cmp = a.label.localeCompare(b.label, 'zh-CN', { numeric: true });
+          cmp = zhCollator.compare(a.label, b.label);
           break;
         }
       }
-      if (cmp === 0) cmp = a.label.localeCompare(b.label, 'zh-CN', { numeric: true });
+      if (cmp === 0) cmp = zhCollator.compare(a.label, b.label);
       return cmp * (sortKey === 'latency' ? 1 : dir);
     });
   }, [entries, query, kindFilter, sectionFilter, sortKey, sortDir]);

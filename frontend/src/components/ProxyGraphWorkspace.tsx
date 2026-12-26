@@ -108,6 +108,7 @@ import {
   inspectGraphWiring,
   wouldCreateCycle,
 } from '../utils/graph';
+import { zhCollator } from '../utils/sort';
 import { latencyColorClass, protocolColor } from '../utils/format';
 
 // ---------- Custom React Flow Node Data ----------
@@ -1076,14 +1077,14 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
 };
 
 const NODE_TYPES = {
-  entryPort: EntryPortNode,
-  exitPort: ExitPortNode,
-  proxyNode: ProxyCanvasNodeView,
-  subGraphNode: SubGraphCanvasNodeView,
-  expandedSubGraph: ExpandedSubGraphView,
-  subEntryPort: SubEntryPortNode,
-  subExitPort: SubExitPortNode,
-  innerProxyCard: InnerProxyCardView,
+  entryPort: React.memo(EntryPortNode),
+  exitPort: React.memo(ExitPortNode),
+  proxyNode: React.memo(ProxyCanvasNodeView),
+  subGraphNode: React.memo(SubGraphCanvasNodeView),
+  expandedSubGraph: React.memo(ExpandedSubGraphView),
+  subEntryPort: React.memo(SubEntryPortNode),
+  subExitPort: React.memo(SubExitPortNode),
+  innerProxyCard: React.memo(InnerProxyCardView),
 };
 
 // ---------- Workspace Props ----------
@@ -2852,7 +2853,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       .sort((a, b) => {
         const ra = a.latency > 0 ? a.latency : a.latency === 0 ? 999999 : 1000000;
         const rb = b.latency > 0 ? b.latency : b.latency === 0 ? 999999 : 1000000;
-        return ra - rb || a.name.localeCompare(b.name, 'zh-CN');
+        return ra - rb || zhCollator.compare(a.name, b.name);
       });
   }, [proxies, proxySourceFilter, assetSearch]);
 

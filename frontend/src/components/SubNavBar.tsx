@@ -49,16 +49,20 @@ export const SubNavBar: React.FC<SubNavBarProps> = ({
     );
   }, [activeKey]);
 
+  const itemKeys = items.map((i) => i.key).join('|');
+
   useLayoutEffect(() => {
     updateIndicator();
-    let rafId: number | null = null;
     if (!hasMeasuredRef.current) {
       hasMeasuredRef.current = true;
-      rafId = window.requestAnimationFrame(() => {
+      const rafId = window.requestAnimationFrame(() => {
         setAnimate(true);
       });
+      return () => window.cancelAnimationFrame(rafId);
     }
+  }, [updateIndicator, items, activeKey]);
 
+  useLayoutEffect(() => {
     const nav = navRef.current;
     const activeBtn = btnRefs.current[activeKey];
     let observer: ResizeObserver | null = null;
@@ -69,11 +73,10 @@ export const SubNavBar: React.FC<SubNavBarProps> = ({
     }
     window.addEventListener('resize', updateIndicator);
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer?.disconnect();
       window.removeEventListener('resize', updateIndicator);
     };
-  }, [updateIndicator, items, activeKey]);
+  }, [updateIndicator, itemKeys, activeKey]);
 
   return (
     <div

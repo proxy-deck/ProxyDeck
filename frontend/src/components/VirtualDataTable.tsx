@@ -15,6 +15,7 @@ const STORAGE_PREFIX = 'proxydeck.virtualColWidths.';
 const MAX_ANIMATED_DIFF = 12;
 const ENTER_DURATION_MS = 460;
 const EXIT_DURATION_MS = 260;
+const EMPTY_KEY_SET = new Set<string>();
 
 interface ExitingRow<T> {
   item: T;
@@ -242,7 +243,7 @@ export function VirtualDataTable<T>({
 
   const { displayData, exitingKeySet } = useMemo(() => {
     if (exitingRows.length === 0) {
-      return { displayData: effectiveData, exitingKeySet: new Set<string>() };
+      return { displayData: effectiveData, exitingKeySet: EMPTY_KEY_SET };
     }
     const keyFn = getRowKeyRef.current;
     const liveKeys = new Set(effectiveData.map((item) => keyFn(item)));

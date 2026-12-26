@@ -253,15 +253,15 @@ export const DnsView: React.FC<DnsViewProps> = ({
 
   const handleLogSortChange = useCallback(
     (colId: string) => logSort.onSort(colId as DNSLogSortKey),
-    [logSort]
+    [logSort.onSort]
   );
   const handleCacheSortChange = useCallback(
     (colId: string) => cacheSort.onSort(colId as CacheSortKey),
-    [cacheSort]
+    [cacheSort.onSort]
   );
   const handleStaticSortChange = useCallback(
     (colId: string) => staticSort.onSort(colId as StaticSortKey),
-    [staticSort]
+    [staticSort.onSort]
   );
 
   const logColumns = useMemo<ColumnDef<DNSLogEntry, unknown>[]>(
@@ -283,9 +283,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.domain}>
-            <div className="font-mono text-xs truncate w-full">{row.original.domain}</div>
-          </Tooltip>
+          <div className="font-mono text-xs truncate w-full" title={row.original.domain}>
+            {row.original.domain}
+          </div>
         ),
       },
       {
@@ -316,14 +316,13 @@ export const DnsView: React.FC<DnsViewProps> = ({
         cell: ({ row }) => {
           const log = row.original;
           return (
-            <Tooltip title={log.replyIp || undefined}>
-              <span
-                className="font-mono text-xs font-medium truncate w-full"
-                style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
-              >
-                {log.replyIp || '—'}
-              </span>
-            </Tooltip>
+            <span
+              className="font-mono text-xs font-medium truncate w-full"
+              style={{ color: log.mode === 'FAKE-IP' ? token.colorPrimary : '#389e0d' }}
+              title={log.replyIp || undefined}
+            >
+              {log.replyIp || '—'}
+            </span>
           );
         },
       },
@@ -334,9 +333,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 100,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.detail || undefined}>
-            <div className="text-xs opacity-70 truncate w-full">{row.original.detail}</div>
-          </Tooltip>
+          <div className="text-xs opacity-70 truncate w-full" title={row.original.detail || undefined}>
+            {row.original.detail}
+          </div>
         ),
       },
       {
@@ -363,9 +362,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 140,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.domain}>
-            <span className="font-mono text-xs truncate w-full">{row.original.domain}</span>
-          </Tooltip>
+          <span className="font-mono text-xs truncate w-full" title={row.original.domain}>
+            {row.original.domain}
+          </span>
         ),
       },
       {
@@ -383,11 +382,13 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 110,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.ip}>
-            <span className="font-mono text-xs truncate w-full" style={{ color: token.colorPrimary }}>
-              {row.original.ip}
-            </span>
-          </Tooltip>
+          <span
+            className="font-mono text-xs truncate w-full"
+            style={{ color: token.colorPrimary }}
+            title={row.original.ip}
+          >
+            {row.original.ip}
+          </span>
         ),
       },
       {
@@ -407,9 +408,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 80,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.source}>
-            <span className="text-xs opacity-65 truncate w-full">{row.original.source}</span>
-          </Tooltip>
+          <span className="text-xs opacity-65 truncate w-full" title={row.original.source}>
+            {row.original.source}
+          </span>
         ),
       },
       {
@@ -456,11 +457,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 120,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.domain}>
-            <span className="font-mono text-xs font-medium truncate w-full">
-              {row.original.domain}
-            </span>
-          </Tooltip>
+          <span className="font-mono text-xs font-medium truncate w-full" title={row.original.domain}>
+            {row.original.domain}
+          </span>
         ),
       },
       {
@@ -470,11 +469,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 110,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.ip}>
-            <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 truncate w-full">
-              {row.original.ip}
-            </span>
-          </Tooltip>
+          <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 truncate w-full" title={row.original.ip}>
+            {row.original.ip}
+          </span>
         ),
       },
       {
@@ -484,11 +481,9 @@ export const DnsView: React.FC<DnsViewProps> = ({
         minSize: 100,
         enableSorting: true,
         cell: ({ row }) => (
-          <Tooltip title={row.original.remark || undefined}>
-            <span className="text-xs opacity-65 truncate w-full">
-              {row.original.remark || '—'}
-            </span>
-          </Tooltip>
+          <span className="text-xs opacity-65 truncate w-full" title={row.original.remark || undefined}>
+            {row.original.remark || '—'}
+          </span>
         ),
       },
       {

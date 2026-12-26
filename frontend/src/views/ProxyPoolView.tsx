@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
 import {
   AlertCircle,
@@ -49,12 +49,16 @@ import {
 } from '../utils/format';
 import { countIncomingGraphRefs, describeGraphPreview, inspectGraphWiring } from '../utils/graph';
 import { Modal } from '../components/ui';
-import { ProxyGraphWorkspace } from '../components/ProxyGraphWorkspace';
+const ProxyGraphWorkspace = lazy(() =>
+  import('../components/ProxyGraphWorkspace').then((m) => ({
+    default: m.ProxyGraphWorkspace,
+  }))
+);
 import { ProxyModal } from './ProxyModal';
 import { SubscriptionModal } from './SubscriptionModal';
 import { SubscriptionPolicyDrawer } from './SubscriptionPolicyDrawer';
 import { enNumericCollator, sortRows, useTableSort, zhCollator } from '../utils/sort';
-import { api, isWailsRuntime } from '../api/client';
+import { useTelemetryStore } from '../stores';
 
 type NodeSortKey = 'name' | 'protocol' | 'server' | 'features' | 'latency';
 
@@ -63,7 +67,6 @@ type TestJob = { kind: 'all' } | { kind: 'group'; source: string } | { kind: 'no
 interface ProxyNodeCardProps {
   node: ProxyNode;
   inJobScope: boolean;
-  isNodePending: boolean;
   isTesting: boolean;
   onTestOne: (id: string) => void;
   onEdit: (node: ProxyNode) => void;
@@ -71,7 +74,10 @@ interface ProxyNodeCardProps {
 }
 
 const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
-  ({ node: p, inJobScope, isNodePending, isTesting, onTestOne, onEdit, onDelete }) => {
+  ({ node: p, inJobScope, isTesting, onTestOne, onEdit, onDelete }) => {
+    const isNodePending = useTelemetryStore((s) =>
+      inJobScope ? !s.completedTestIds[p.id] : false
+    );
     const { token } = useThemeToken();
     const supported = isSupportedProtocol(p.protocol);
     const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
@@ -141,7 +147,7 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
 
     return (
       <div
-        className="group rounded-[10px] border px-3.5 py-3 flex flex-col gap-2 min-w-0 transition-[border-color,background-color,box-shadow] bg-[var(--card)] border-zinc-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-zinc-300 hover:shadow-sm dark:bg-zinc-900/85 dark:border-zinc-800/90 dark:shadow-none dark:hover:border-zinc-700 dark:hover:bg-zinc-800/75"
+        className="proxy-node-card group rounded-[10px] border px-3.5 py-3 flex flex-col gap-2 min-w-0 transition-[border-color,background-color,box-shadow] bg-[var(--card)] border-zinc-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-zinc-300 hover:shadow-sm dark:bg-zinc-900/85 dark:border-zinc-800/90 dark:shadow-none dark:hover:border-zinc-700 dark:hover:bg-zinc-800/75"
         title={p.remark ? `${p.name}\n${p.remark}` : p.name}
       >
         {/* Row 1: Name + Latency */}
@@ -266,6 +272,28 @@ interface ProxyPoolViewProps {
   resolveTargetColor: (id: string) => string;
 }
 
+const secondTickListeners = new Set<() => void>();
+let sharedSecondTimer: number | null = null;
+let sharedNowSec = Math.floor(Date.now() / 1000);
+
+function subscribeSharedSecondTick(listener: () => void): () => void {
+  secondTickListeners.add(listener);
+  if (sharedSecondTimer === null) {
+    sharedNowSec = Math.floor(Date.now() / 1000);
+    sharedSecondTimer = window.setInterval(() => {
+      sharedNowSec = Math.floor(Date.now() / 1000);
+      secondTickListeners.forEach((cb) => cb());
+    }, 1000);
+  }
+  return () => {
+    secondTickListeners.delete(listener);
+    if (secondTickListeners.size === 0 && sharedSecondTimer !== null) {
+      window.clearInterval(sharedSecondTimer);
+      sharedSecondTimer = null;
+    }
+  };
+}
+
 interface GroupElapsedLabelProps {
   lastTestedAt: number;
 }
@@ -276,10 +304,7 @@ const GroupElapsedLabel: React.FC<GroupElapsedLabelProps> = React.memo(({ lastTe
   useEffect(() => {
     if (lastTestedAt <= 0) return;
     setNowSec(Math.floor(Date.now() / 1000));
-    const timer = window.setInterval(() => {
-      setNowSec(Math.floor(Date.now() / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
+    return subscribeSharedSecondTick(() => setNowSec(sharedNowSec));
   }, [lastTestedAt]);
 
   if (lastTestedAt <= 0) return <>尚未测试</>;
@@ -370,16 +395,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   }, [activeTab]);
   const [testJob, setTestJob] = useState<TestJob | null>(null);
   const testJobRef = useRef<TestJob | null>(null);
-  const [completedTestIds, setCompletedTestIds] = useState<Record<string, boolean>>({});
   const testingAll = testJob?.kind === 'all';
   const isTesting = testJob !== null;
-
-  useEffect(() => {
-    if (!isWailsRuntime()) return;
-    return api.subscribeProxyLatency((res) => {
-      setCompletedTestIds((prev) => (prev[res.id] ? prev : { ...prev, [res.id]: true }));
-    });
-  }, []);
   const { sort: nodeSort, onSort: onNodeSort } = useTableSort<NodeSortKey>('name', 'asc');
   const [syncingSubIds, setSyncingSubIds] = useState<Record<string, boolean>>({});
   const [syncingAllSubs, setSyncingAllSubs] = useState(false);
@@ -867,14 +884,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   const runTestJob = useCallback(async (job: TestJob, action: () => Promise<void>) => {
     if (testJobRef.current) return;
     testJobRef.current = job;
-    setCompletedTestIds({});
+    useTelemetryStore.getState().beginTestJobTracking();
     setTestJob(job);
     try {
       await action();
     } finally {
       testJobRef.current = null;
       setTestJob(null);
-      setCompletedTestIds({});
+      useTelemetryStore.getState().endTestJobTracking();
     }
   }, []);
 
@@ -1400,13 +1417,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           testJob?.kind === 'all' ||
                           (testJob?.kind === 'group' && p.source === testJob.source) ||
                           (testJob?.kind === 'node' && testJob.id === p.id);
-                        const isNodePending = Boolean(inJobScope) && !completedTestIds[p.id];
                         return (
                           <ProxyNodeCard
                             key={p.id}
                             node={p}
                             inJobScope={inJobScope}
-                            isNodePending={isNodePending}
                             isTesting={isTesting}
                             onTestOne={handleTestOne}
                             onEdit={handleEditProxyCard}
@@ -1527,14 +1542,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   testJob?.kind === 'all' ||
                                   (testJob?.kind === 'group' && p.source === testJob.source) ||
                                   (testJob?.kind === 'node' && testJob.id === p.id);
-                                const isNodePending =
-                                  Boolean(inJobScope) && !completedTestIds[p.id];
                                 return (
                                   <ProxyNodeCard
                                     key={p.id}
                                     node={p}
                                     inJobScope={inJobScope}
-                                    isNodePending={isNodePending}
                                     isTesting={isTesting}
                                     onTestOne={handleTestOne}
                                     onEdit={handleEditProxyCard}
@@ -1993,27 +2005,35 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         {/* Tab 3: Proxy Graphs (List View <-> React Flow Drill-Down Workspace) */}
         {activeTab === 'groups' && activeWorkspaceGraph && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <ProxyGraphWorkspace
-              graph={activeWorkspaceGraph}
-              breadcrumbs={workspaceBreadcrumbs}
-              allGraphs={proxyGraphs}
-              proxies={proxies}
-              subscriptions={subscriptions}
-              runtimeStates={graphRuntimeStates}
-              defaultTestUrl={defaultTestUrl}
-              testUrls={testUrls}
-              onSaveGraph={onSaveGraph}
-              onForkGraph={handleDuplicateGraph}
-              onTestGraph={onTestGraph}
-              onTestGraphWithOptions={onTestGraphWithOptions}
-              onCancelGraphTest={onCancelGraphTest}
-              onNavigateBack={() => setGraphStack((prev) => prev.slice(0, -1))}
-              onNavigateToBreadcrumb={(idx) => setGraphStack((prev) => prev.slice(0, idx + 1))}
-              onDrillIntoGraph={(id) =>
-                setGraphStack((prev) => (prev[prev.length - 1] === id ? prev : [...prev, id]))
+            <Suspense
+              fallback={
+                <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
+                  正在加载代理编排画布...
+                </div>
               }
-              onExitWorkspace={() => setGraphStack([])}
-            />
+            >
+              <ProxyGraphWorkspace
+                graph={activeWorkspaceGraph}
+                breadcrumbs={workspaceBreadcrumbs}
+                allGraphs={proxyGraphs}
+                proxies={proxies}
+                subscriptions={subscriptions}
+                runtimeStates={graphRuntimeStates}
+                defaultTestUrl={defaultTestUrl}
+                testUrls={testUrls}
+                onSaveGraph={onSaveGraph}
+                onForkGraph={handleDuplicateGraph}
+                onTestGraph={onTestGraph}
+                onTestGraphWithOptions={onTestGraphWithOptions}
+                onCancelGraphTest={onCancelGraphTest}
+                onNavigateBack={() => setGraphStack((prev) => prev.slice(0, -1))}
+                onNavigateToBreadcrumb={(idx) => setGraphStack((prev) => prev.slice(0, idx + 1))}
+                onDrillIntoGraph={(id) =>
+                  setGraphStack((prev) => (prev[prev.length - 1] === id ? prev : [...prev, id]))
+                }
+                onExitWorkspace={() => setGraphStack([])}
+              />
+            </Suspense>
           </div>
         )}
 
