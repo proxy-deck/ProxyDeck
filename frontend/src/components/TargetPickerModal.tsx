@@ -82,7 +82,7 @@ interface PickerEntry {
 
 const KIND_LABELS: Record<EntryKind, string> = {
   strategy: '基础策略',
-  group: '代理图',
+  group: '代理编排',
   sub: '订阅规则组',
   node: '节点',
 };
@@ -184,9 +184,9 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         label: g.name,
         kind: 'group',
         subtitle: `${modeLabel} · ${g.nodes.length} 个节点`,
-        searchText: `${g.name} ${modeLabel} 代理图 代理组 graph group ${g.remark || ''}`.toLowerCase(),
+        searchText: `${g.name} ${modeLabel} 代理编排 代理组 graph group ${g.remark || ''}`.toLowerCase(),
         sectionKey: 'proxy-graph',
-        sectionLabel: '自定义代理图',
+        sectionLabel: '自定义代理编排',
       });
     });
 
@@ -197,9 +197,9 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         label: g.name,
         kind: 'group',
         subtitle: `${modeLabel} · ${g.nodes.length} 个节点 · 来自 ${g.source || '订阅'}`,
-        searchText: `${g.name} ${modeLabel} ${g.source || ''} 订阅代理图 代理图 graph ${g.remark || ''}`.toLowerCase(),
+        searchText: `${g.name} ${modeLabel} ${g.source || ''} 订阅代理编排 代理编排 graph ${g.remark || ''}`.toLowerCase(),
         sectionKey: 'sub-proxy-graph',
-        sectionLabel: '订阅代理图',
+        sectionLabel: '订阅代理编排',
       });
     });
 
@@ -469,7 +469,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
             options={[
               { value: 'all', label: '全部类型' },
               { value: 'strategy', label: '基础策略' },
-              { value: 'group', label: '代理图' },
+              { value: 'group', label: '代理编排' },
               { value: 'sub', label: '订阅规则组' },
               { value: 'node', label: '代理节点' },
             ]}

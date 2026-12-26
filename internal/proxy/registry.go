@@ -307,9 +307,9 @@ func (r *Registry) ResolveOutboundDialer(targetID string) (ContextDialer, error)
 		if cg, isGraph := r.GetGraph(id); isGraph && !cg.Ready() {
 			msg := cg.Error()
 			if msg == "" {
-				msg = "代理图未完成连线"
+				msg = "代理编排未完成连线"
 			}
-			return nil, fmt.Errorf("订阅更新所选代理图未就绪：%s", msg)
+			return nil, fmt.Errorf("订阅更新所选代理编排未就绪：%s", msg)
 		}
 		if msg, hasErr := r.BuildError(id); hasErr {
 			return nil, fmt.Errorf("订阅更新所选代理不可用：%s", msg)

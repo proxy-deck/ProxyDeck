@@ -2519,7 +2519,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       try {
         const item = JSON.parse(raw) as { kind: 'proxy' | 'graph'; targetId: string; label?: string };
         if (item.kind === 'graph' && wouldCreateCycle(allGraphs, draft.id, item.targetId)) {
-          message.warning('引用此代理图会导致循环依赖');
+          message.warning('引用此代理编排会导致循环依赖');
           return;
         }
         if (draft.nodes.some((n) => n.kind === item.kind && n.targetId === item.targetId)) {
@@ -2537,7 +2537,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
   const handleSave = useCallback(async () => {
     if (!draft.name.trim()) {
-      message.warning('请填写代理图名称');
+      message.warning('请填写代理编排名称');
       return;
     }
     setSaving(true);
@@ -3051,7 +3051,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               style={{ color: token.colorText }}
               onClick={() => navigateWithAutoSave(onExitWorkspace)}
             >
-              代理图
+              代理编排
             </button>
             {breadcrumbs.map((b, idx) => {
               const isLast = idx === breadcrumbs.length - 1;
@@ -3517,7 +3517,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     value: 'graphs',
                     label: (
                       <span className="inline-flex items-center gap-1 text-[12px]">
-                        <span>代理图</span>
+                        <span>代理编排</span>
                         <span className="text-[10px] opacity-60 font-mono">
                           {Math.max(0, allGraphs.length - 1)}
                         </span>
@@ -3608,7 +3608,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               {assetTab === 'graphs' ? (
                 filteredGraphs.length === 0 ? (
                   <div className="text-[11px] opacity-55 text-center py-8 px-3 space-y-1.5">
-                    <div>{assetSearch.trim() ? '无匹配的子画布' : '暂无可引用的代理图'}</div>
+                    <div>{assetSearch.trim() ? '无匹配的子画布' : '暂无可引用的代理编排'}</div>
                     {!assetSearch.trim() && (
                       <div className="text-[10px] opacity-75">点击上方「新建 LB / Chain」即可原地创建</div>
                     )}
@@ -3648,7 +3648,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         }}
                         title={
                           cyclic
-                            ? '引用此代理图会导致循环依赖'
+                            ? '引用此代理编排会导致循环依赖'
                             : inCanvas
                             ? '已在画布中，不能重复添加'
                             : '拖拽到画布或点击 + 添加'
@@ -4412,7 +4412,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                           }}
                         >
                           <div className="font-medium truncate">
-                            引用代理图：{sg?.name || '已不存在'}
+                            引用代理编排：{sg?.name || '已不存在'}
                           </div>
                           {sg ? (
                             <>
@@ -4553,7 +4553,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             />
           </div>
           <div className="text-[11px] opacity-65">
-            新建后会自动保存到「代理图资产池」并放置在当前画布中，双击该节点即可进入编辑内部拓扑。
+            新建后会自动保存到「代理编排资产池」并放置在当前画布中，双击该节点即可进入编辑内部拓扑。
           </div>
         </div>
       </Modal>

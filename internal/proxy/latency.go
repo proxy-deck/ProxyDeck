@@ -346,7 +346,7 @@ func TestGraphWithOptions(
 
 	now := time.Now().Unix()
 	if cg == nil || !cg.Ready() || cg.root == nil {
-		msg := "代理图未就绪"
+		msg := "代理编排未就绪"
 		id := ""
 		if cg != nil {
 			id = cg.ID()

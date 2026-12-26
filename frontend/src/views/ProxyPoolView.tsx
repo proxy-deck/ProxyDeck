@@ -666,13 +666,13 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         refs.usedByDns;
       if (hasRefs) {
         modal.confirm({
-          title: `无法删除代理图「${g.name}」`,
+          title: `无法删除代理编排「${g.name}」`,
           content: (
             <div className="space-y-2 text-xs mt-1">
-              <div>该代理图当前正被以下项目引用，请先解除引用后再删除：</div>
+              <div>该代理编排当前正被以下项目引用，请先解除引用后再删除：</div>
               {refs.graphNames.length > 0 && (
                 <div>
-                  <span className="font-medium">代理图：</span>
+                  <span className="font-medium">代理编排：</span>
                   {refs.graphNames.join('、')}
                 </div>
               )}
@@ -697,8 +697,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         return;
       }
       modal.confirm({
-        title: `确认删除代理图「${g.name}」？`,
-        content: '该代理图未被其他代理图、分流规则或 DNS 设置引用，删除后无法恢复。',
+        title: `确认删除代理编排「${g.name}」？`,
+        content: '该代理编排未被其他代理编排、分流规则或 DNS 设置引用，删除后无法恢复。',
         okText: '删除',
         okButtonProps: { danger: true },
         cancelText: '取消',
@@ -959,7 +959,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
             subtitle: '支持手动录入 SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / SS 节点，按来源分组展示并测速',
           }
         : {
-            title: '代理图',
+            title: '代理编排',
             subtitle: '可视化编排负载均衡（LB）与多跳链式代理（Chain）拓扑，支持嵌套引用与逐跳检测',
           };
 
@@ -1033,7 +1033,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   setNewGraphOpen(true);
                 }}
               >
-                新建代理图
+                新建代理编排
               </Button>
             </div>
           )}
@@ -1783,6 +1783,11 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           ? Math.min(100, Math.round((sub.usedGb / sub.totalGb) * 100))
                           : 0;
                       const syncError = syncErrors[sub.id];
+                      const lastUpdatedSec = parseLocalDateTimeSec(sub.lastUpdated);
+                      const lastUpdatedText =
+                        lastUpdatedSec > 0
+                          ? formatRelativeAgo(lastUpdatedSec, nowSec)
+                          : sub.lastUpdated || '—';
                       const sepEl = <span className="opacity-35 select-none">·</span>;
                       const actionBtnCls =
                         'w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors';
@@ -1812,10 +1817,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5 opacity-60 group-hover:opacity-100 transition-opacity"
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
-                              <Tooltip title="策略">
+                              <Tooltip title="查看订阅策略">
                                 <button
                                   type="button"
-                                  aria-label="策略"
+                                  aria-label="查看订阅策略"
                                   className={actionBtnCls}
                                   onClick={() => setPolicyDrawerSubId(sub.id)}
                                 >
@@ -1961,7 +1966,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               className="truncate tabular-nums"
                               title={`上次更新：${sub.lastUpdated || '—'}`}
                             >
-                              {sub.lastUpdated || '—'}
+                              {lastUpdatedText}
                             </span>
                             <div
                               className="flex items-center gap-1.5 shrink-0 whitespace-nowrap"
@@ -2043,7 +2048,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           }`}
                         />
                         <span className="text-[13.5px] font-semibold truncate flex-1 text-[var(--foreground)]">
-                          全部代理图
+                          全部代理编排
                         </span>
                         <span className="text-[12px] font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">
                           {graphStats.total}
@@ -2090,7 +2095,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   [
                     {
                       key: 'custom' as const,
-                      label: '自定义代理图',
+                      label: '自定义代理编排',
                       count: graphStats.customCount,
                       icon: <Layers className="w-4 h-4 shrink-0" />,
                     },
@@ -2216,7 +2221,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                     prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                     value={graphSearch}
                     onChange={(e) => setGraphSearch(e.target.value)}
-                    placeholder="搜索代理图名称、备注或来源..."
+                    placeholder="搜索代理编排名称、备注或来源..."
                     allowClear
                     style={{ width: 240 }}
                   />
@@ -2248,12 +2253,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
               <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2 space-y-5">
                 {proxyGraphs.length === 0 ? (
                   <Empty
-                    description="暂无代理图，点击右上角「新建代理图」创建负载均衡或链式画布，或导入含自动优选/均衡/链式组的 Clash 订阅"
+                    description="暂无代理编排，点击右上角「新建代理编排」创建负载均衡或链式画布，或导入含自动优选/均衡/链式组的 Clash 订阅"
                     className="py-16"
                   />
                 ) : filteredProxyGraphs.length === 0 ? (
                   <Empty
-                    description="当前筛选条件下没有代理图，可尝试清空搜索或切换筛选条件"
+                    description="当前筛选条件下没有代理编排，可尝试清空搜索或切换筛选条件"
                     className="py-16"
                   />
                 ) : (
@@ -2607,7 +2612,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                         {filteredCustomGraphs.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--foreground)]">
-                              <span>自定义代理图</span>
+                              <span>自定义代理编排</span>
                               <span className="text-[12.5px] font-normal text-[var(--muted-foreground)] tabular-nums">
                                 {filteredCustomGraphs.length}
                               </span>
@@ -2635,7 +2640,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               ) : (
                                 <ChevronDown className="w-4 h-4 text-[var(--muted-foreground)]" />
                               )}
-                              <span>订阅同步代理图</span>
+                              <span>订阅的代理编排</span>
                               <span className="text-[12.5px] font-normal text-[var(--muted-foreground)] tabular-nums">
                                 {filteredSubGraphs.length}
                               </span>
@@ -2707,7 +2712,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
 
       <Modal
         open={newGraphOpen}
-        title="新建代理图"
+        title="新建代理编排"
         okText="创建并进入画布"
         cancelText="取消"
         confirmLoading={creatingGraph}
@@ -2720,7 +2725,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         <div className="space-y-4 mt-3 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <div className="mb-1 opacity-75">代理图名称 *</div>
+              <div className="mb-1 opacity-75">代理编排名称 *</div>
               <Input
                 autoFocus
                 value={newGraphName}
@@ -2771,7 +2776,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   链式代理 (Chain)
                 </div>
                 <div className="text-[11px] opacity-65 mt-1">
-                  串联多跳中转，每跳可放单节点或引用其他代理图
+                  串联多跳中转，每跳可放单节点或引用其他代理编排
                 </div>
               </button>
             </div>

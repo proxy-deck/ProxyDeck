@@ -158,13 +158,13 @@ func (s *Server) handleProxyGraphTest(w http.ResponseWriter, r *http.Request) {
 	}
 	cg, ok := s.registry.GetGraph(req.ID)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "未找到代理图"})
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "未找到代理编排"})
 		return
 	}
 	if !cg.Ready() {
 		msg := cg.Error()
 		if msg == "" {
-			msg = "代理图未完成连线"
+			msg = "代理编排未完成连线"
 		}
 		writeJSON(w, http.StatusOK, model.GraphTestResult{
 			ID:           req.ID,
@@ -209,7 +209,7 @@ func (s *Server) handleProxyGraphTestStream(w http.ResponseWriter, r *http.Reque
 	}
 	cg, ok := s.registry.GetGraph(req.ID)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "未找到代理图"})
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "未找到代理编排"})
 		return
 	}
 
@@ -232,7 +232,7 @@ func (s *Server) handleProxyGraphTestStream(w http.ResponseWriter, r *http.Reque
 	if !cg.Ready() {
 		msg := cg.Error()
 		if msg == "" {
-			msg = "代理图未完成连线"
+			msg = "代理编排未完成连线"
 		}
 		res := model.GraphTestResult{
 			ID:           req.ID,

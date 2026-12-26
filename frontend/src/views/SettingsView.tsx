@@ -503,7 +503,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ...(proxyGraphs.length > 0
                     ? [
                         {
-                          label: '代理图',
+                          label: '代理编排',
                           options: proxyGraphs.map((g) => ({ value: g.id, label: `${g.name} (${g.kind === 'chain' ? 'Chain' : 'LB'})` })),
                         },
                       ]
@@ -999,7 +999,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ...(proxyGraphs.length > 0
                   ? [
                       {
-                        label: '代理图',
+                        label: '代理编排',
                         options: proxyGraphs.map((g) => ({
                           value: g.id,
                           label: `${g.name} (${g.kind === 'chain' ? 'Chain' : 'LB'})`,

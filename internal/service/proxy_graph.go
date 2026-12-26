@@ -20,10 +20,10 @@ func (s *ProxyService) ListGraphs() []model.ProxyGraph {
 func (s *ProxyService) SaveGraph(graph model.ProxyGraph) (model.ProxyGraph, error) {
 	graph = model.NormalizeProxyGraph(graph)
 	if strings.TrimSpace(graph.Name) == "" {
-		return graph, errors.New("请填写代理图名称")
+		return graph, errors.New("请填写代理编排名称")
 	}
 	if graph.SubscriptionID != "" || strings.HasPrefix(graph.ID, "sub-graph:") {
-		return graph, errors.New("订阅同步的代理图不可直接修改，请先复制为自定义画布")
+		return graph, errors.New("订阅同步的代理编排不可直接修改，请先复制为自定义画布")
 	}
 	isNew := graph.ID == ""
 	if isNew {
@@ -34,7 +34,7 @@ func (s *ProxyService) SaveGraph(graph model.ProxyGraph) (model.ProxyGraph, erro
 		if !isNew {
 			for _, existing := range cfg.ProxyGraphs {
 				if existing.ID == graph.ID && existing.SubscriptionID != "" {
-					return errors.New("订阅同步的代理图不可直接修改，请先复制为自定义画布")
+					return errors.New("订阅同步的代理编排不可直接修改，请先复制为自定义画布")
 				}
 			}
 		}
@@ -84,7 +84,7 @@ func (s *ProxyService) DeleteGraph(id string) error {
 			return nil
 		}
 		if targetSubID != "" {
-			return errors.New("订阅同步的代理图由订阅源自动管理，无法单独删除")
+			return errors.New("订阅同步的代理编排由订阅源自动管理，无法单独删除")
 		}
 		if refs := model.FindGraphReferences(*cfg, id); refs.HasAny() {
 			return refs.FormatError(targetName)

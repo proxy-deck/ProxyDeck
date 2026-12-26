@@ -289,7 +289,7 @@ export function buildDevMockData(): DevMockDataset {
       ],
       edges: [],
     },
-    // 订阅同步代理图
+    // 订阅同步代理编排
     {
       id: 'grp-sub-alpha',
       name: 'Alpha Cloud · 自动选择',

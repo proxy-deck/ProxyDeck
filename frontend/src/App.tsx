@@ -126,7 +126,7 @@ const AppSubNavBar: React.FC = () => {
         items: [
           { key: 'subs', label: 'Clash 订阅源', count: subscriptions.length },
           { key: 'nodes', label: '代理节点', count: proxiesCount },
-          { key: 'groups', label: '代理图', count: proxyGraphsCount },
+          { key: 'groups', label: '代理编排', count: proxyGraphsCount },
         ],
         activeKey: proxySubTab,
         onSelect: (key) => {
@@ -564,10 +564,16 @@ const ProxyDeckShell: React.FC = () => {
       return;
     }
     try {
-      const [rt, st, prx, subs, grps, gStates, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
+      // Apply persisted settings (especially themeMode) as soon as they arrive instead of
+      // waiting for the slowest query in the initial batch.
+      const settingsPromise = api.app.getSettings().then((st) => {
+        setSettings(st);
+        return st;
+      });
+      const [rt, , prx, subs, grps, gStates, rls, dnsCfg, stDns, excl, hist, conns, cLogs, dLogs, dCache] =
         await Promise.all([
           api.app.getRuntimeInfo(),
-          api.app.getSettings(),
+          settingsPromise,
           api.proxy.list(),
           api.proxy.listSubs(),
           api.proxy.listGraphs(),
@@ -583,7 +589,6 @@ const ProxyDeckShell: React.FC = () => {
           api.dns.listCache(),
         ]);
       setRuntimeInfo(rt);
-      setSettings(st);
       setProxies(prx);
       tel.seedProxyLatencies(prx);
       setSubscriptions(subs);
@@ -1049,17 +1054,17 @@ const ProxyDeckShell: React.FC = () => {
         ]);
         setProxyGraphs(list);
         useTelemetryStore.getState().setGraphRuntimeStates(states);
-        message.success(`已保存代理图「${saved.name}」`);
+        message.success(`已保存代理编排「${saved.name}」`);
         return saved;
       }
       const saved = graph.id ? graph : { ...graph, id: `graph-${Date.now()}` };
       setProxyGraphs((prev) =>
         graph.id ? prev.map((g) => (g.id === graph.id ? saved : g)) : [saved, ...prev]
       );
-      message.success(`已保存代理图「${saved.name}」`);
+      message.success(`已保存代理编排「${saved.name}」`);
       return saved;
     } catch (err) {
-      message.error(`保存代理图失败：${String(err)}`);
+      message.error(`保存代理编排失败：${String(err)}`);
       throw err;
     }
   }, [message]);
@@ -1077,9 +1082,9 @@ const ProxyDeckShell: React.FC = () => {
       } else {
         setProxyGraphs((prev) => prev.filter((g) => g.id !== graph.id));
       }
-      message.info(`已删除代理图「${graph.name}」`);
+      message.info(`已删除代理编排「${graph.name}」`);
     } catch (err) {
-      message.error(`删除代理图失败：${String(err)}`);
+      message.error(`删除代理编排失败：${String(err)}`);
     }
   }, [message]);
 
@@ -1439,6 +1444,7 @@ export default function App() {
     root.classList.add('theme-switching');
     root.dataset.theme = isDark ? 'dark' : 'light';
     root.style.colorScheme = isDark ? 'dark' : 'light';
+    root.style.backgroundColor = isDark ? '#09090b' : '#fafafa';
     // Flush styles before re-enabling transitions so theme switches do not flash mid-gray.
     void root.offsetHeight;
     const rafId = window.requestAnimationFrame(() => {

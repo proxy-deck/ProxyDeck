@@ -286,11 +286,11 @@ type graphRefTransport struct {
 
 func (t *graphRefTransport) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
 	if t.unit.target == nil || !t.unit.target.Ready() {
-		reason := "子代理图不可用"
+		reason := "子代理编排不可用"
 		if t.unit.target != nil && t.unit.target.errMsg != "" {
 			reason = t.unit.target.errMsg
 		}
-		return nil, fmt.Errorf("子代理图「%s」未就绪：%s", t.unit.Label(), reason)
+		return nil, fmt.Errorf("子代理编排「%s」未就绪：%s", t.unit.Label(), reason)
 	}
 	dctx, err := enterHopDepth(ctx)
 	if err != nil {
@@ -308,7 +308,7 @@ func (t *graphRefTransport) DialTCP(ctx context.Context, addr string) (net.Conn,
 
 func (t *graphRefTransport) ListenUDP(ctx context.Context, addr string) (net.PacketConn, error) {
 	if t.unit.target == nil || !t.unit.target.Ready() {
-		return nil, fmt.Errorf("子代理图「%s」未就绪", t.unit.Label())
+		return nil, fmt.Errorf("子代理编排「%s」未就绪", t.unit.Label())
 	}
 	return t.unit.target.root.Wrap(t.entry).ListenUDP(ctx, addr)
 }
@@ -653,7 +653,7 @@ func (t *lbTransport) DialTCP(ctx context.Context, addr string) (net.Conn, error
 			}
 		}
 		if found == nil {
-			return nil, fmt.Errorf("代理图「%s」中未找到指定节点", t.unit.name)
+			return nil, fmt.Errorf("代理编排「%s」中未找到指定节点", t.unit.name)
 		}
 		if found.unit.Disabled() {
 			return nil, fmt.Errorf("节点「%s」已被禁用", found.unit.Label())
@@ -663,7 +663,7 @@ func (t *lbTransport) DialTCP(ctx context.Context, addr string) (net.Conn, error
 		candidates = t.unit.orderedCandidates()
 	}
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("代理图「%s」没有可用的分支节点", t.unit.name)
+		return nil, fmt.Errorf("代理编排「%s」没有可用的分支节点", t.unit.name)
 	}
 	parentTrace := DialTraceFromContext(ctx)
 	var lastErr error
@@ -733,7 +733,7 @@ func (t *lbTransport) ListenUDP(ctx context.Context, addr string) (net.PacketCon
 		lastErr = err
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("代理图「%s」没有支持 UDP 的分支节点", t.unit.name)
+		lastErr = fmt.Errorf("代理编排「%s」没有支持 UDP 的分支节点", t.unit.name)
 	}
 	return nil, lastErr
 }
@@ -788,7 +788,7 @@ func (g *CompiledGraph) SupportUDP() bool {
 
 func (g *CompiledGraph) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if !g.ready || g.root == nil {
-		return nil, fmt.Errorf("代理图「%s」未就绪：%s", g.graph.Name, g.errMsg)
+		return nil, fmt.Errorf("代理编排「%s」未就绪：%s", g.graph.Name, g.errMsg)
 	}
 	if network == "udp" || network == "udp4" || network == "udp6" {
 		return nil, errors.New("use ListenPacket for UDP")
@@ -798,7 +798,7 @@ func (g *CompiledGraph) DialContext(ctx context.Context, network, addr string) (
 
 func (g *CompiledGraph) DialThrough(ctx context.Context, upstream ContextDialer, network, addr string) (net.Conn, error) {
 	if !g.ready || g.root == nil {
-		return nil, fmt.Errorf("代理图「%s」未就绪：%s", g.graph.Name, g.errMsg)
+		return nil, fmt.Errorf("代理编排「%s」未就绪：%s", g.graph.Name, g.errMsg)
 	}
 	if upstream == nil {
 		return g.DialContext(ctx, network, addr)
@@ -808,7 +808,7 @@ func (g *CompiledGraph) DialThrough(ctx context.Context, upstream ContextDialer,
 
 func (g *CompiledGraph) ListenPacket(ctx context.Context, addr string) (net.PacketConn, error) {
 	if !g.ready || g.root == nil {
-		return nil, fmt.Errorf("代理图「%s」未就绪：%s", g.graph.Name, g.errMsg)
+		return nil, fmt.Errorf("代理编排「%s」未就绪：%s", g.graph.Name, g.errMsg)
 	}
 	return g.root.Wrap(newDirectTransport(g.registry.hooks)).ListenUDP(ctx, addr)
 }
@@ -943,7 +943,7 @@ func compileSingleGraph(g model.ProxyGraph, compiled map[string]*CompiledGraph, 
 						graph:    g,
 						registry: reg,
 						ready:    false,
-						errMsg:   fmt.Sprintf("引用的子代理图不存在（%s）", n.TargetID),
+						errMsg:   fmt.Sprintf("引用的子代理编排不存在（%s）", n.TargetID),
 					}
 				}
 				if !sub.Ready() {
@@ -951,7 +951,7 @@ func compileSingleGraph(g model.ProxyGraph, compiled map[string]*CompiledGraph, 
 						graph:    g,
 						registry: reg,
 						ready:    false,
-						errMsg:   fmt.Sprintf("引用的子代理图「%s」未就绪：%s", sub.Name(), sub.errMsg),
+						errMsg:   fmt.Sprintf("引用的子代理编排「%s」未就绪：%s", sub.Name(), sub.errMsg),
 					}
 				}
 			}

@@ -479,7 +479,7 @@ func DetectGraphCycles(graphs []ProxyGraph) error {
 						parts = append(parts, nameOf(sid))
 					}
 					parts = append(parts, nameOf(target))
-					return fmt.Errorf("检测到代理图循环引用：%s", strings.Join(parts, " → "))
+					return fmt.Errorf("检测到代理编排循环引用：%s", strings.Join(parts, " → "))
 				}
 				if _, exists := byID[target]; exists && state[target] == unvisited {
 					if err := dfs(target); err != nil {
@@ -532,10 +532,10 @@ func maxGraphDepth(byID map[string]ProxyGraph, memo map[string]int, id string) i
 // Unwired draft graphs are allowed; cycles, excessive nesting depth, and invalid chain forks/loops are rejected.
 func ValidateGraphTopologyForSave(allGraphs []ProxyGraph, candidate ProxyGraph) error {
 	if strings.TrimSpace(candidate.Name) == "" {
-		return errors.New("请填写代理图名称")
+		return errors.New("请填写代理编排名称")
 	}
 	if candidate.Kind != GraphKindChain && candidate.Kind != GraphKindLoadBalance {
-		return fmt.Errorf("不支持的代理图类型：%s", candidate.Kind)
+		return fmt.Errorf("不支持的代理编排类型：%s", candidate.Kind)
 	}
 
 	type targetKey struct{ kind, targetID string }
@@ -581,7 +581,7 @@ func ValidateGraphTopologyForSave(allGraphs []ProxyGraph, candidate ProxyGraph) 
 	memo := make(map[string]int, len(merged))
 	for _, g := range merged {
 		if d := maxGraphDepth(byID, memo, g.ID); d > maxGraphNestingDepth {
-			return fmt.Errorf("代理图嵌套层级过深（当前 %d 层，最多支持 %d 层）", d, maxGraphNestingDepth)
+			return fmt.Errorf("代理编排嵌套层级过深（当前 %d 层，最多支持 %d 层）", d, maxGraphNestingDepth)
 		}
 	}
 
@@ -675,7 +675,7 @@ func (r GraphReferences) HasAny() bool {
 func (r GraphReferences) FormatError(graphName string) error {
 	var parts []string
 	if len(r.GraphNames) > 0 {
-		parts = append(parts, fmt.Sprintf("代理图：%s", strings.Join(r.GraphNames, "、")))
+		parts = append(parts, fmt.Sprintf("代理编排：%s", strings.Join(r.GraphNames, "、")))
 	}
 	if len(r.RuleNames) > 0 {
 		parts = append(parts, fmt.Sprintf("分流规则：%s", strings.Join(r.RuleNames, "、")))
@@ -686,7 +686,7 @@ func (r GraphReferences) FormatError(graphName string) error {
 	if r.UsedByDNS {
 		parts = append(parts, "DNS DoH 代理设置")
 	}
-	return fmt.Errorf("无法删除代理图「%s」，它正被以下项目引用：%s", graphName, strings.Join(parts, "；"))
+	return fmt.Errorf("无法删除代理编排「%s」，它正被以下项目引用：%s", graphName, strings.Join(parts, "；"))
 }
 
 // SubscriptionGraphID returns the deterministic ProxyGraph ID for a converted subscription proxy group.

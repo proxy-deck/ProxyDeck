@@ -2,7 +2,7 @@
   <img src="build/appicon.png" alt="ProxyDeck" width="96" height="96" />
   <h1>ProxyDeck</h1>
   <p><strong>跨平台透明代理桌面客户端 / Cross-Platform Transparent Proxy Desktop Client</strong></p>
-  <p>基于 <strong>Wails v3</strong> · <strong>Go</strong> · <strong>sing-tun + gVisor</strong> · <strong>React 19</strong> 构建，提供可视化代理图编排、进程/域名分流、Fake-IP / DoH 双模式 DNS 与实时流量监控。</p>
+  <p>基于 <strong>Wails v3</strong> · <strong>Go</strong> · <strong>sing-tun + gVisor</strong> · <strong>React 19</strong> 构建，提供可视化代理编排、进程/域名分流、Fake-IP / DoH 双模式 DNS 与实时流量监控。</p>
   <p>
     <a href="#中文说明">中文说明</a> · <a href="#english">English</a>
   </p>
@@ -14,7 +14,7 @@
 
 ## 中文说明
 
-ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户端，通过特权守护进程（Helper Daemon）接管系统 TUN 流量，内置基于 `gVisor` 的用户态网络协议栈与可视化代理图编辑器，帮助你灵活组合多跳链式代理、负载均衡池与精细化分流规则。
+ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户端，通过特权守护进程（Helper Daemon）接管系统 TUN 流量，内置基于 `gVisor` 的用户态网络协议栈与可视化代理编排编辑器，帮助你灵活组合多跳链式代理、负载均衡池与精细化分流规则。
 
 ### 核心特性
 
@@ -22,10 +22,10 @@ ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户
   - 支持导入 Clash YAML 订阅与 Base64 URI 列表，解析节点、流量/到期信息与订阅内策略组、分流规则。
   - 支持手动添加节点（SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / VLESS / SS / Hysteria2 / AnyTLS / TUIC 等），支持 SSH 持久连接池与私钥认证。
   - 支持单节点、分组与全局一键并发测速，自定义测速 URL 与超时时间。
-- **可视化代理图编排（ProxyGraph）**
+- **可视化代理编排（ProxyGraph）**
   - 基于画布自由编排 **负载均衡（Load Balance）** 与 **链式代理（Chain）** 拓扑。
   - 支持嵌套子画布、自动排版、一键顺连、链路连通性检测与运行时状态展示。
-  - 订阅中的 `url-test` / `load-balance` / `relay` 策略组可自动映射为代理图。
+  - 订阅中的 `url-test` / `load-balance` / `relay` 策略组可自动映射为代理编排。
 - **分流规则引擎**
   - 按优先级从上到下匹配：**进程名**（支持通配符 `*`）+ **访问目标**（域名、IP、CIDR、`geosite:`、`geoip:`），拖拽调整顺序。
   - 内置规则命中测试器，并支持直接复用 Clash 订阅规则与规则补丁。
@@ -34,7 +34,7 @@ ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户
   - **本地 DoH + 智能缓存**：通过指定代理节点发起加密 DoH 查询，支持 TTL 缓存查看与清理。
   - 支持固定 DNS 解析规则、排除域名列表以及实时 DNS 查询日志。
 - **连接监控与流量统计**
-  - 实时展示活跃连接、进程 PID、命中规则、出口代理与解析路径（含代理图/策略组链路）。
+  - 实时展示活跃连接、进程 PID、命中规则、出口代理与解析路径（含代理编排/策略组链路）。
   - 支持 1 分钟 / 5 分钟 / 15 分钟 / 1 小时吞吐趋势曲线、断开单条/全部连接以及聚合连接日志查询。
 - **桌面端体验**
   - **特权守护进程（Helper Daemon）**：安装一次后，主程序以普通权限运行，开机自启与开关 TUN 免密操作。
@@ -49,9 +49,9 @@ ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户
 | :---: | :---: |
 | ![Clash 订阅源](docs/screenshots/subscriptions.png) | ![代理节点](docs/screenshots/proxies.png) |
 
-| 代理图编辑器（CHAIN-1） | 分流规则引擎 |
+| 代理编排编辑器（CHAIN-1） | 分流规则引擎 |
 | :---: | :---: |
-| ![代理图编辑器](docs/screenshots/proxy-graph.png) | ![分流规则引擎](docs/screenshots/rules.png) |
+| ![代理编排编辑器](docs/screenshots/proxy-graph.png) | ![分流规则引擎](docs/screenshots/rules.png) |
 
 | 连接监控与吞吐趋势 | DNS 引擎 |
 | :---: | :---: |
@@ -80,8 +80,8 @@ ProxyDeck/
 │   ├── config/                # 配置存储、DoH/测速默认值与规则补丁
 │   ├── daemon/                # Helper IPC 协议、客户端/服务端与系统安装
 │   ├── dns/                   # Fake-IP、DoH 客户端与 TTL 缓存引擎
-│   ├── model/                 # 核心数据模型与代理图拓扑校验
-│   ├── proxy/                 # 节点注册表、SSH 连接池、代理图与测速
+│   ├── model/                 # 核心数据模型与代理编排拓扑校验
+│   ├── proxy/                 # 节点注册表、SSH 连接池、代理编排与测速
 │   ├── router/                # 分流规则引擎、Clash 订阅策略与 GeoDB
 │   ├── service/               # 暴露给 Wails 前端的服务层
 │   ├── storage/               # SQLite 持久化与 Schema 迁移

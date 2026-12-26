@@ -813,7 +813,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
               { value: 'ALL', label: '全部代理方式' },
               { value: 'SUB_POLICY', label: '订阅策略规则' },
               { value: 'NODE', label: '单个代理节点' },
-              { value: 'GROUP', label: '代理图 (LB / Chain)' },
+              { value: 'GROUP', label: '代理编排 (LB / Chain)' },
               { value: 'SUB', label: '订阅节点池 (LB)' },
               { value: 'DIRECT', label: '直连 / 阻断' },
             ]}
