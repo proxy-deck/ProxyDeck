@@ -232,7 +232,7 @@ func TestFindGraphReferences(t *testing.T) {
 func TestBuildAndSyncSubscriptionGraphsFiltersSelectAndFallback(t *testing.T) {
 	sub := Subscription{
 		ID:   "sub-1",
-		Name: "XSUS",
+		Name: "DemoSub",
 		ProxyGroups: []SubscriptionProxyGroup{
 			{Name: "节点选择", Type: "select", Proxies: []string{"自动选择", "HK-1"}},
 			{Name: "故障转移", Type: "fallback", Proxies: []string{"HK-1", "JP-1"}},
@@ -242,8 +242,8 @@ func TestBuildAndSyncSubscriptionGraphsFiltersSelectAndFallback(t *testing.T) {
 		},
 	}
 	proxies := []ProxyNode{
-		{ID: "p-hk", Name: "HK-1", SubscriptionID: "sub-1", Source: "XSUS"},
-		{ID: "p-jp", Name: "JP-1", SubscriptionID: "sub-1", Source: "XSUS"},
+		{ID: "p-hk", Name: "HK-1", SubscriptionID: "sub-1", Source: "DemoSub"},
+		{ID: "p-jp", Name: "JP-1", SubscriptionID: "sub-1", Source: "DemoSub"},
 	}
 
 	graphs := BuildSubscriptionGraphs(sub, proxies)
@@ -254,7 +254,7 @@ func TestBuildAndSyncSubscriptionGraphsFiltersSelectAndFallback(t *testing.T) {
 	byID := make(map[string]ProxyGraph, len(graphs))
 	for _, g := range graphs {
 		byID[g.ID] = g
-		if g.SubscriptionID != "sub-1" || g.Source != "XSUS" {
+		if g.SubscriptionID != "sub-1" || g.Source != "DemoSub" {
 			t.Fatalf("missing subscription metadata on %+v", g)
 		}
 	}

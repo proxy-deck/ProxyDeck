@@ -256,8 +256,8 @@ func TestTwoStageSubscriptionPolicyRouting(t *testing.T) {
 
 func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 	sub := model.Subscription{
-		ID:   "sub-stc",
-		Name: "STC-SPADES",
+		ID:   "sub-demo",
+		Name: "DemoSub",
 		ProxyGroups: []model.SubscriptionProxyGroup{
 			{
 				// select group with empty Selected: should default to first member (nested url-test).
@@ -311,9 +311,9 @@ func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 		},
 	}
 	nodes := []model.ProxyNode{
-		{ID: "n-hk", Name: "🇭🇰 香港 01", SubscriptionID: "sub-stc"},
-		{ID: "n-sg", Name: "🇸🇬 新加坡 01", SubscriptionID: "sub-stc"},
-		{ID: "n-jp", Name: "🇯🇵 日本 01", SubscriptionID: "sub-stc"},
+		{ID: "n-hk", Name: "🇭🇰 香港 01", SubscriptionID: "sub-demo"},
+		{ID: "n-sg", Name: "🇸🇬 新加坡 01", SubscriptionID: "sub-demo"},
+		{ID: "n-jp", Name: "🇯🇵 日本 01", SubscriptionID: "sub-demo"},
 	}
 	rules := []model.RoutingRule{
 		{
@@ -321,8 +321,8 @@ func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 			Name:           "curl",
 			Processes:      []string{"curl"},
 			Dests:          []string{"*"},
-			Target:         "sub-policy:sub-stc",
-			SubscriptionID: "sub-stc",
+			Target:         "sub-policy:sub-demo",
+			SubscriptionID: "sub-demo",
 			SubMode:        "follow",
 			FallbackTarget: "DIRECT",
 			Enabled:        true,
@@ -332,7 +332,7 @@ func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 			Name:      "直指代理组",
 			Processes: []string{"wget"},
 			Dests:     []string{"*"},
-			Target:    "sub-pg:sub-stc:🚀 节点选择",
+			Target:    "sub-pg:sub-demo:🚀 节点选择",
 			Enabled:   true,
 		},
 	}
@@ -342,7 +342,7 @@ func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 
 	// Without latency data, url-test falls back to first member.
 	res := eng.MatchTest("curl", "www.google.com")
-	if res.ResolutionPath != "STC-SPADES · 🚀 节点选择 → ♻️ 自动选择 → 🇭🇰 香港 01" {
+	if res.ResolutionPath != "DemoSub · 🚀 节点选择 → ♻️ 自动选择 → 🇭🇰 香港 01" {
 		t.Fatalf("expected default select->url-test chain, got %q", res.ResolutionPath)
 	}
 
@@ -360,37 +360,37 @@ func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 		}
 	})
 	res = eng.MatchTest("curl", "www.google.com")
-	if res.ResolutionPath != "STC-SPADES · 🚀 节点选择 → ♻️ 自动选择 → 🇸🇬 新加坡 01 (38ms)" {
+	if res.ResolutionPath != "DemoSub · 🚀 节点选择 → ♻️ 自动选择 → 🇸🇬 新加坡 01 (38ms)" {
 		t.Fatalf("expected lowest-latency node in chain, got %q", res.ResolutionPath)
 	}
 
 	// Select -> fallback -> concrete node.
 	res = eng.MatchTest("curl", "www.netflix.com")
-	if res.ResolutionPath != "STC-SPADES · 📺 流媒体 → 故障转移 → 🇯🇵 日本 01 (75ms)" {
+	if res.ResolutionPath != "DemoSub · 📺 流媒体 → 故障转移 → 🇯🇵 日本 01 (75ms)" {
 		t.Fatalf("expected select->fallback chain, got %q", res.ResolutionPath)
 	}
 
 	// Load-balance group shows summary.
 	res = eng.MatchTest("curl", "lbtest.example")
-	if res.ResolutionPath != "STC-SPADES · 均衡组 → 负载均衡(2 个节点，如 🇭🇰 香港 01)" {
+	if res.ResolutionPath != "DemoSub · 均衡组 → 负载均衡(2 个节点，如 🇭🇰 香港 01)" {
 		t.Fatalf("unexpected load-balance path: %q", res.ResolutionPath)
 	}
 
 	// Relay group shows chain hops.
 	res = eng.MatchTest("curl", "relaytest.example")
-	if res.ResolutionPath != "STC-SPADES · 链式组 → 链式(🇭🇰 香港 01 → 🇯🇵 日本 01)" {
+	if res.ResolutionPath != "DemoSub · 链式组 → 链式(🇭🇰 香港 01 → 🇯🇵 日本 01)" {
 		t.Fatalf("unexpected relay path: %q", res.ResolutionPath)
 	}
 
 	// Cycle protection terminates cleanly.
 	res = eng.MatchTest("curl", "cycletest.example")
-	if res.ResolutionPath != "STC-SPADES · 环A → 环B → 环A" {
+	if res.ResolutionPath != "DemoSub · 环A → 环B → 环A" {
 		t.Fatalf("unexpected cycle path: %q", res.ResolutionPath)
 	}
 
 	// Non-sub-policy rule targeting a subscription proxy-group directly also resolves its path.
 	res = eng.MatchTest("wget", "example.com")
-	if res.ResolutionPath != "STC-SPADES · 🚀 节点选择 → ♻️ 自动选择 → 🇸🇬 新加坡 01 (38ms)" {
+	if res.ResolutionPath != "DemoSub · 🚀 节点选择 → ♻️ 自动选择 → 🇸🇬 新加坡 01 (38ms)" {
 		t.Fatalf("expected direct sub-pg rule to resolve path, got %q", res.ResolutionPath)
 	}
 }

@@ -112,7 +112,7 @@ proxies:
     servername: vl-sni.example.com
     flow: xtls-rprx-vision
 `
-	nodes, err := ParseSubscription([]byte(yml), "sub-3", "XSUS")
+	nodes, err := ParseSubscription([]byte(yml), "sub-3", "DemoSub")
 	if err != nil {
 		t.Fatalf("ParseSubscription failed: %v", err)
 	}

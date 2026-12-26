@@ -56,9 +56,9 @@ export function buildDevMockData(): DevMockDataset {
 
   const subscriptions: Subscription[] = [
     {
-      id: 'sub-stc',
-      name: 'STC-SPADES',
-      url: 'https://sub.stc-spades.example.com/api/v1/client/subscribe?token=demo9812',
+      id: 'sub-alpha',
+      name: 'Alpha Cloud',
+      url: 'https://alpha.example.com/api/v1/subscribe?token=demo-token-1',
       nodeCount: 6,
       usedGb: 142.6,
       totalGb: 300,
@@ -67,8 +67,8 @@ export function buildDevMockData(): DevMockDataset {
       autoUpdate: true,
       intervalHours: 12,
       proxyGroups: [
-        { name: '自动选择', type: 'url-test', proxies: ['🇭🇰 香港 A01V', '🇭🇰 香港 A04V'], url: 'http://cp.cloudflare.com/generate_204', interval: 300 },
-        { name: '负载均衡', type: 'load-balance', proxies: ['🇯🇵 日本 A01', '🇸🇬 新加坡 X1'], strategy: 'round-robin' },
+        { name: '自动选择', type: 'url-test', proxies: ['🇭🇰 香港 01', '🇭🇰 香港 04'], url: 'http://cp.cloudflare.com/generate_204', interval: 300 },
+        { name: '负载均衡', type: 'load-balance', proxies: ['🇯🇵 日本 01', '🇸🇬 新加坡 01'], strategy: 'round-robin' },
       ],
       rules: [
         'DOMAIN-SUFFIX,openai.com,自动选择',
@@ -81,9 +81,9 @@ export function buildDevMockData(): DevMockDataset {
       ],
     },
     {
-      id: 'sub-adx',
-      name: '阿达西',
-      url: 'https://feed.adx-net.example.org/clash/profile/main.yaml',
+      id: 'sub-beta',
+      name: 'Beta Network',
+      url: 'https://beta.example.org/clash/profile.yaml',
       nodeCount: 4,
       usedGb: 88.2,
       totalGb: 200,
@@ -92,14 +92,14 @@ export function buildDevMockData(): DevMockDataset {
       autoUpdate: true,
       intervalHours: 24,
       proxyGroups: [
-        { name: '阿达西-优选', type: 'url-test', proxies: ['🇹🇼 台湾 A01', '🇹🇼 台湾 A02'], interval: 300 },
+        { name: 'Beta-优选', type: 'url-test', proxies: ['🇹🇼 台湾 01', '🇹🇼 台湾 02'], interval: 300 },
       ],
-      rules: ['DOMAIN-SUFFIX,netflix.com,阿达西-优选'],
+      rules: ['DOMAIN-SUFFIX,netflix.com,Beta-优选'],
     },
     {
-      id: 'sub-clashx',
-      name: 'clashx_Shadowsocks',
-      url: 'https://ss-panel.example.net/link/k8d29s?clash=1',
+      id: 'sub-gamma',
+      name: 'Gamma Relay',
+      url: 'https://gamma.example.net/sub/demo-profile?clash=1',
       nodeCount: 5,
       usedGb: 281.4,
       totalGb: 300,
@@ -109,14 +109,14 @@ export function buildDevMockData(): DevMockDataset {
       intervalHours: 6,
       proxyId: 'grp-hk',
       proxyGroups: [
-        { name: 'SS-均衡', type: 'load-balance', proxies: ['🇺🇸 美国 H4', '🇺🇸 美国 A03V'], strategy: 'consistent-hashing' },
+        { name: 'Gamma-均衡', type: 'load-balance', proxies: ['🇺🇸 美国 01', '🇺🇸 美国 02'], strategy: 'consistent-hashing' },
       ],
       rules: [],
     },
     {
-      id: 'sub-xsus',
-      name: 'XSUS',
-      url: 'https://api.xsus.example.io/sub?target=clash&list=all',
+      id: 'sub-delta',
+      name: 'Delta Transit',
+      url: 'https://delta.example.com/sub?target=clash&list=all',
       nodeCount: 4,
       usedGb: 45.0,
       totalGb: 500,
@@ -128,9 +128,9 @@ export function buildDevMockData(): DevMockDataset {
       rules: ['DOMAIN-SUFFIX,claude.ai,DIRECT'],
     },
     {
-      id: 'sub-cute',
-      name: '最萌的云 - CuteCloud',
-      url: 'https://cutecloud.example.com/s/demo-subscription-url',
+      id: 'sub-epsilon',
+      name: 'Epsilon Edge',
+      url: 'https://epsilon.example.org/s/demo-subscription',
       nodeCount: 3,
       usedGb: 64.5,
       totalGb: 250,
@@ -139,7 +139,7 @@ export function buildDevMockData(): DevMockDataset {
       autoUpdate: true,
       intervalHours: 12,
       proxyGroups: [
-        { name: 'Cute-中转链', type: 'relay', proxies: ['🇭🇰 香港 04', '🇯🇵 日本 A04'] },
+        { name: 'Epsilon-中转链', type: 'relay', proxies: ['🇭🇰 香港 07', '🇯🇵 日本 02'] },
       ],
       rules: [],
     },
@@ -148,10 +148,10 @@ export function buildDevMockData(): DevMockDataset {
   const proxies: ProxyNode[] = [
     // 手动添加
     {
-      id: 'px-vps',
-      name: 'vps',
+      id: 'px-ssh',
+      name: 'demo-ssh',
       protocol: 'SSH',
-      host: 'vps.xec.one',
+      host: 'ssh.example.com',
       port: 22,
       authType: 'PrivateKey',
       udp: true,
@@ -161,45 +161,45 @@ export function buildDevMockData(): DevMockDataset {
       status: 'ok',
     },
     {
-      id: 'px-home',
-      name: 'home-socks',
+      id: 'px-local',
+      name: 'local-socks',
       protocol: 'SOCKS5',
-      host: '192.168.10.2',
+      host: '127.0.0.1',
       port: 1080,
       udp: true,
       source: '手动添加',
       latency: 12,
       lastTestedAt: nowSec - 90,
       status: 'ok',
-      remark: '家庭局域网出口',
+      remark: '本地 SOCKS5 示例',
     },
-    // STC-SPADES
-    { id: 'px-hk1', name: '🇭🇰 香港 A01V', protocol: 'VMess', host: 'hk-01.stc-demo.net', port: 30043, udp: true, source: 'STC-SPADES', subscriptionId: 'sub-stc', latency: 68, lastTestedAt: nowSec - 300, status: 'ok' },
-    { id: 'px-hk2', name: '🇭🇰 香港 A02V', protocol: 'VMess', host: 'hk-02.stc-demo.net', port: 30044, udp: false, source: 'STC-SPADES', subscriptionId: 'sub-stc', latency: 133, lastTestedAt: nowSec - 300, status: 'ok' },
-    { id: 'px-hk3', name: '🇭🇰 香港 A03V', protocol: 'Trojan', host: 'hk-03.stc-demo.net', port: 443, udp: true, source: 'STC-SPADES', subscriptionId: 'sub-stc', latency: 240, lastTestedAt: nowSec - 300, status: 'ok' },
-    { id: 'px-hk4', name: '🇭🇰 香港 A04V', protocol: 'VMess', host: 'hk-04.stc-demo.net', port: 30046, udp: false, source: 'STC-SPADES', subscriptionId: 'sub-stc', latency: 54, lastTestedAt: nowSec - 300, status: 'ok' },
-    { id: 'px-hk5', name: '🇭🇰 香港 A05V', protocol: 'VLESS', host: 'hk-05.stc-demo.net', port: 443, udp: true, source: 'STC-SPADES', subscriptionId: 'sub-stc', latency: -1, lastError: 'i/o timeout after 5s', lastTestedAt: nowSec - 300, status: 'error' },
-    { id: 'px-hk6', name: '🇭🇰 香港 A06V', protocol: 'VMess', host: 'hk-06.stc-demo.net', port: 30048, udp: false, source: 'STC-SPADES', subscriptionId: 'sub-stc', latency: 0, status: 'unknown' },
-    // 阿达西
-    { id: 'px-tw1', name: '🇹🇼 台湾 A01 | 专线', protocol: 'Trojan', host: 'tw-01.adx-demo.org', port: 8443, udp: true, source: '阿达西', subscriptionId: 'sub-adx', latency: 92, lastTestedAt: nowSec - 260, status: 'ok' },
-    { id: 'px-tw2', name: '🇹🇼 台湾 A02V', protocol: 'VMess', host: 'tw-02.adx-demo.org', port: 30080, udp: false, source: '阿达西', subscriptionId: 'sub-adx', latency: 178, lastTestedAt: nowSec - 260, status: 'ok' },
-    { id: 'px-tw3', name: '🇹🇼 台湾 A03V', protocol: 'VLESS', host: 'tw-03.adx-demo.org', port: 443, udp: true, source: '阿达西', subscriptionId: 'sub-adx', latency: 272, lastTestedAt: nowSec - 260, status: 'ok' },
-    { id: 'px-tw4', name: '🇹🇼 台湾 A04 | 备用', protocol: 'SS', host: 'tw-04.adx-demo.org', port: 9001, udp: true, source: '阿达西', subscriptionId: 'sub-adx', latency: -1, lastError: 'connection refused', lastTestedAt: nowSec - 260, status: 'error' },
-    // clashx_Shadowsocks
-    { id: 'px-us1', name: '🇺🇸 美国 A03V', protocol: 'SS', host: 'us-03.ss-demo.net', port: 8388, udp: true, source: 'clashx_Shadowsocks', subscriptionId: 'sub-clashx', latency: 196, lastTestedAt: nowSec - 180, status: 'ok' },
-    { id: 'px-us2', name: '🇺🇸 美国 H4 | 直连', protocol: 'Hysteria2', host: 'us-h4.ss-demo.net', port: 443, udp: true, source: 'clashx_Shadowsocks', subscriptionId: 'sub-clashx', latency: 158, lastTestedAt: nowSec - 180, status: 'ok' },
-    { id: 'px-us3', name: '🇺🇸 美国 高速 01', protocol: 'Trojan', host: 'us-01.ss-demo.net', port: 443, udp: true, source: 'clashx_Shadowsocks', subscriptionId: 'sub-clashx', latency: 312, lastTestedAt: nowSec - 180, status: 'ok' },
-    { id: 'px-us4', name: '🇺🇸 美国 圣何塞', protocol: 'VLESS', host: 'sjc.ss-demo.net', port: 443, udp: true, source: 'clashx_Shadowsocks', subscriptionId: 'sub-clashx', latency: 0, status: 'unknown' },
-    { id: 'px-us5', name: '🇺🇸 美国 洛杉矶', protocol: 'SS', host: 'lax.ss-demo.net', port: 18388, udp: false, source: 'clashx_Shadowsocks', subscriptionId: 'sub-clashx', latency: 229, lastTestedAt: nowSec - 180, status: 'ok' },
-    // XSUS
-    { id: 'px-jp1', name: '🇯🇵 日本 A1 | 中转', protocol: 'Trojan', host: 'jp-01.xsus-demo.io', port: 443, udp: true, source: 'XSUS', subscriptionId: 'sub-xsus', latency: 79, lastTestedAt: nowSec - 210, status: 'ok' },
-    { id: 'px-jp2', name: '🇯🇵 日本 A4 | 中转', protocol: 'VMess', host: 'jp-04.xsus-demo.io', port: 2443, udp: true, source: 'XSUS', subscriptionId: 'sub-xsus', latency: 142, lastTestedAt: nowSec - 210, status: 'ok' },
-    { id: 'px-sg1', name: '🇸🇬 新加坡 X1 | 专线', protocol: 'Hysteria2', host: 'sg-01.xsus-demo.io', port: 443, udp: true, source: 'XSUS', subscriptionId: 'sub-xsus', latency: 118, lastTestedAt: nowSec - 210, status: 'ok' },
-    { id: 'px-sg2', name: '🇸🇬 狮城 04 TR', protocol: 'Trojan', host: 'sg-04.xsus-demo.io', port: 443, udp: true, source: 'XSUS', subscriptionId: 'sub-xsus', latency: 311, lastTestedAt: nowSec - 210, status: 'ok' },
-    // 最萌的云 - CuteCloud
-    { id: 'px-hk7', name: '🇭🇰 香港 04 | 专线', protocol: 'Trojan', host: 'hk04.cute-demo.com', port: 443, udp: true, source: '最萌的云 - CuteCloud', subscriptionId: 'sub-cute', latency: 48, lastTestedAt: nowSec - 150, status: 'ok' },
-    { id: 'px-hk8', name: '🇭🇰 香港 05 | 专线', protocol: 'Trojan', host: 'hk05.cute-demo.com', port: 443, udp: true, source: '最萌的云 - CuteCloud', subscriptionId: 'sub-cute', latency: 62, lastTestedAt: nowSec - 150, status: 'ok' },
-    { id: 'px-hk9', name: '🇭🇰 香港 08 | BGP', protocol: 'VLESS', host: 'hk08.cute-demo.com', port: 443, udp: true, source: '最萌的云 - CuteCloud', subscriptionId: 'sub-cute', latency: -1, lastError: 'TLS handshake timeout', lastTestedAt: nowSec - 150, status: 'error' },
+    // Alpha Cloud
+    { id: 'px-hk1', name: '🇭🇰 香港 01', protocol: 'VMess', host: 'hk-01.alpha.example.com', port: 443, udp: true, source: 'Alpha Cloud', subscriptionId: 'sub-alpha', latency: 68, lastTestedAt: nowSec - 300, status: 'ok' },
+    { id: 'px-hk2', name: '🇭🇰 香港 02', protocol: 'VMess', host: 'hk-02.alpha.example.com', port: 8443, udp: false, source: 'Alpha Cloud', subscriptionId: 'sub-alpha', latency: 133, lastTestedAt: nowSec - 300, status: 'ok' },
+    { id: 'px-hk3', name: '🇭🇰 香港 03', protocol: 'Trojan', host: 'hk-03.alpha.example.com', port: 443, udp: true, source: 'Alpha Cloud', subscriptionId: 'sub-alpha', latency: 240, lastTestedAt: nowSec - 300, status: 'ok' },
+    { id: 'px-hk4', name: '🇭🇰 香港 04', protocol: 'VMess', host: 'hk-04.alpha.example.com', port: 8443, udp: false, source: 'Alpha Cloud', subscriptionId: 'sub-alpha', latency: 54, lastTestedAt: nowSec - 300, status: 'ok' },
+    { id: 'px-hk5', name: '🇭🇰 香港 05', protocol: 'VLESS', host: 'hk-05.alpha.example.com', port: 443, udp: true, source: 'Alpha Cloud', subscriptionId: 'sub-alpha', latency: -1, lastError: 'i/o timeout after 5s', lastTestedAt: nowSec - 300, status: 'error' },
+    { id: 'px-hk6', name: '🇭🇰 香港 06', protocol: 'VMess', host: 'hk-06.alpha.example.com', port: 10086, udp: false, source: 'Alpha Cloud', subscriptionId: 'sub-alpha', latency: 0, status: 'unknown' },
+    // Beta Network
+    { id: 'px-tw1', name: '🇹🇼 台湾 01', protocol: 'Trojan', host: 'tw-01.beta.example.org', port: 8443, udp: true, source: 'Beta Network', subscriptionId: 'sub-beta', latency: 92, lastTestedAt: nowSec - 260, status: 'ok' },
+    { id: 'px-tw2', name: '🇹🇼 台湾 02', protocol: 'VMess', host: 'tw-02.beta.example.org', port: 443, udp: false, source: 'Beta Network', subscriptionId: 'sub-beta', latency: 178, lastTestedAt: nowSec - 260, status: 'ok' },
+    { id: 'px-tw3', name: '🇹🇼 台湾 03', protocol: 'VLESS', host: 'tw-03.beta.example.org', port: 443, udp: true, source: 'Beta Network', subscriptionId: 'sub-beta', latency: 272, lastTestedAt: nowSec - 260, status: 'ok' },
+    { id: 'px-tw4', name: '🇹🇼 台湾 04', protocol: 'SS', host: 'tw-04.beta.example.org', port: 8388, udp: true, source: 'Beta Network', subscriptionId: 'sub-beta', latency: -1, lastError: 'connection refused', lastTestedAt: nowSec - 260, status: 'error' },
+    // Gamma Relay
+    { id: 'px-us1', name: '🇺🇸 美国 01', protocol: 'SS', host: 'us-01.gamma.example.net', port: 8388, udp: true, source: 'Gamma Relay', subscriptionId: 'sub-gamma', latency: 196, lastTestedAt: nowSec - 180, status: 'ok' },
+    { id: 'px-us2', name: '🇺🇸 美国 02', protocol: 'Hysteria2', host: 'us-02.gamma.example.net', port: 443, udp: true, source: 'Gamma Relay', subscriptionId: 'sub-gamma', latency: 158, lastTestedAt: nowSec - 180, status: 'ok' },
+    { id: 'px-us3', name: '🇺🇸 美国 03', protocol: 'Trojan', host: 'us-03.gamma.example.net', port: 443, udp: true, source: 'Gamma Relay', subscriptionId: 'sub-gamma', latency: 312, lastTestedAt: nowSec - 180, status: 'ok' },
+    { id: 'px-us4', name: '🇺🇸 美国 04', protocol: 'VLESS', host: 'us-04.gamma.example.net', port: 443, udp: true, source: 'Gamma Relay', subscriptionId: 'sub-gamma', latency: 0, status: 'unknown' },
+    { id: 'px-us5', name: '🇺🇸 美国 05', protocol: 'SS', host: 'us-05.gamma.example.net', port: 8388, udp: false, source: 'Gamma Relay', subscriptionId: 'sub-gamma', latency: 229, lastTestedAt: nowSec - 180, status: 'ok' },
+    // Delta Transit
+    { id: 'px-jp1', name: '🇯🇵 日本 01', protocol: 'Trojan', host: 'jp-01.delta.example.com', port: 443, udp: true, source: 'Delta Transit', subscriptionId: 'sub-delta', latency: 79, lastTestedAt: nowSec - 210, status: 'ok' },
+    { id: 'px-jp2', name: '🇯🇵 日本 02', protocol: 'VMess', host: 'jp-02.delta.example.com', port: 8443, udp: true, source: 'Delta Transit', subscriptionId: 'sub-delta', latency: 142, lastTestedAt: nowSec - 210, status: 'ok' },
+    { id: 'px-sg1', name: '🇸🇬 新加坡 01', protocol: 'Hysteria2', host: 'sg-01.delta.example.com', port: 443, udp: true, source: 'Delta Transit', subscriptionId: 'sub-delta', latency: 118, lastTestedAt: nowSec - 210, status: 'ok' },
+    { id: 'px-sg2', name: '🇸🇬 新加坡 02', protocol: 'Trojan', host: 'sg-02.delta.example.com', port: 443, udp: true, source: 'Delta Transit', subscriptionId: 'sub-delta', latency: 311, lastTestedAt: nowSec - 210, status: 'ok' },
+    // Epsilon Edge
+    { id: 'px-hk7', name: '🇭🇰 香港 07', protocol: 'Trojan', host: 'hk-07.epsilon.example.org', port: 443, udp: true, source: 'Epsilon Edge', subscriptionId: 'sub-epsilon', latency: 48, lastTestedAt: nowSec - 150, status: 'ok' },
+    { id: 'px-hk8', name: '🇭🇰 香港 08', protocol: 'Trojan', host: 'hk-08.epsilon.example.org', port: 443, udp: true, source: 'Epsilon Edge', subscriptionId: 'sub-epsilon', latency: 62, lastTestedAt: nowSec - 150, status: 'ok' },
+    { id: 'px-hk9', name: '🇭🇰 香港 09', protocol: 'VLESS', host: 'hk-09.epsilon.example.org', port: 443, udp: true, source: 'Epsilon Edge', subscriptionId: 'sub-epsilon', latency: -1, lastError: 'TLS handshake timeout', lastTestedAt: nowSec - 150, status: 'error' },
   ];
 
   const makeLbEdges = (ids: string[]) =>
@@ -266,10 +266,10 @@ export function buildDevMockData(): DevMockDataset {
       id: 'grp-chain1',
       name: 'CHAIN-1',
       kind: 'chain',
-      remark: '香港前置 → 自建 VPS → 美国落地',
+      remark: '香港前置 → 示例 SSH → 美国落地',
       nodes: [
         { id: 'c1', kind: 'graph', targetId: 'grp-hk', x: 210, y: 70 },
-        { id: 'c2', kind: 'proxy', targetId: 'px-vps', x: 496, y: 70 },
+        { id: 'c2', kind: 'proxy', targetId: 'px-ssh', x: 496, y: 70 },
         { id: 'c3', kind: 'graph', targetId: 'grp-us', x: 782, y: 70 },
       ],
       edges: [
@@ -291,11 +291,11 @@ export function buildDevMockData(): DevMockDataset {
     },
     // 订阅同步代理图
     {
-      id: 'grp-sub-stc',
-      name: 'STC-SPADES · 自动选择',
+      id: 'grp-sub-alpha',
+      name: 'Alpha Cloud · 自动选择',
       kind: 'load-balance',
-      source: 'STC-SPADES',
-      subscriptionId: 'sub-stc',
+      source: 'Alpha Cloud',
+      subscriptionId: 'sub-alpha',
       loadBalance: { strategy: 'lowest-latency', probeIntervalSec: 300 },
       nodes: [
         { id: 's1', kind: 'proxy', targetId: 'px-hk1', x: 260, y: 60 },
@@ -304,11 +304,11 @@ export function buildDevMockData(): DevMockDataset {
       edges: makeLbEdges(['s1', 's2']),
     },
     {
-      id: 'grp-sub-cute',
-      name: 'Cute-中转链',
+      id: 'grp-sub-epsilon',
+      name: 'Epsilon-中转链',
       kind: 'chain',
-      source: '最萌的云 - CuteCloud',
-      subscriptionId: 'sub-cute',
+      source: 'Epsilon Edge',
+      subscriptionId: 'sub-epsilon',
       nodes: [
         { id: 'sc1', kind: 'proxy', targetId: 'px-hk7', x: 210, y: 70 },
         { id: 'sc2', kind: 'proxy', targetId: 'px-jp2', x: 496, y: 70 },
@@ -328,8 +328,8 @@ export function buildDevMockData(): DevMockDataset {
     'grp-sg': { id: 'grp-sg', ready: true, latency: 118, activeTargetId: 'px-sg1', lastTestedAt: nowSec - 180 },
     'grp-chain1': { id: 'grp-chain1', ready: true, latency: 384, lastTestedAt: nowSec - 259 },
     'grp-draft': { id: 'grp-draft', ready: false, error: '尚未从「本机」连出任何节点', latency: 0 },
-    'grp-sub-stc': { id: 'grp-sub-stc', ready: true, latency: 54, activeTargetId: 'px-hk4', lastTestedAt: nowSec - 320 },
-    'grp-sub-cute': { id: 'grp-sub-cute', ready: true, latency: -1, error: '检测超时', lastTestedAt: nowSec - 410 },
+    'grp-sub-alpha': { id: 'grp-sub-alpha', ready: true, latency: 54, activeTargetId: 'px-hk4', lastTestedAt: nowSec - 320 },
+    'grp-sub-epsilon': { id: 'grp-sub-epsilon', ready: true, latency: -1, error: '检测超时', lastTestedAt: nowSec - 410 },
   };
 
   const rules: RoutingRule[] = [
@@ -345,7 +345,7 @@ export function buildDevMockData(): DevMockDataset {
     {
       id: 'c1', process: 'Google Chrome', pid: 4120, domain: 'api.openai.com', port: 443, protocol: 'TCP',
       fakeIp: '198.18.0.42', realIp: '', ruleId: 'r-ai', ruleLabel: 'AI 服务', target: 'grp-chain1',
-      resolutionPath: 'CHAIN-1 → 香港 → vps → 美国', startTimeUnix: nowSec - 185, durationSec: 185,
+      resolutionPath: 'CHAIN-1 → 香港 → demo-ssh → 美国', startTimeUnix: nowSec - 185, durationSec: 185,
       upBytes: 184320, downBytes: 1428480, upRate: 12400, downRate: 86200,
     },
     {
