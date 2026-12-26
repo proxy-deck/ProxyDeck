@@ -19,7 +19,7 @@ import (
 	"proxydeck/internal/subscription"
 )
 
-func TestPersistLatenciesAndReload(t *testing.T) {
+func TestRuntimeLatenciesNotPersisted(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	store, err := config.NewStore(cfgPath)
 	if err != nil {
@@ -41,10 +41,15 @@ func TestPersistLatenciesAndReload(t *testing.T) {
 		t.Fatalf("save proxy: %v", err)
 	}
 
-	svc.persistLatencies([]model.LatencyResult{
-		{ID: "p1", Latency: 123, Status: "online"},
-	})
+	reg.SetNodeLatency("p1", 123, "", 1700000000)
 
+	// Runtime listing reflects in-memory latency.
+	live := svc.ListProxies()
+	if len(live) != 1 || live[0].Latency != 123 || live[0].Status != "online" {
+		t.Fatalf("expected runtime latency=123 status=online, got %+v", live)
+	}
+
+	// Reloaded config store must not contain latency data.
 	reloaded, err := config.NewStore(cfgPath)
 	if err != nil {
 		t.Fatalf("reload store: %v", err)
@@ -53,8 +58,8 @@ func TestPersistLatenciesAndReload(t *testing.T) {
 	if len(proxies) != 1 {
 		t.Fatalf("expected 1 proxy, got %d", len(proxies))
 	}
-	if proxies[0].Latency != 123 || proxies[0].Status != "online" {
-		t.Fatalf("expected latency=123 status=online, got latency=%d status=%s", proxies[0].Latency, proxies[0].Status)
+	if proxies[0].Latency != 0 || proxies[0].LastTestedAt != 0 || proxies[0].Status != "unknown" {
+		t.Fatalf("expected latency not persisted, got %+v", proxies[0])
 	}
 }
 
@@ -79,6 +84,8 @@ func TestSaveProxyPreservesLatencyAndStatus(t *testing.T) {
 	if _, err := svc.SaveProxy(node); err != nil {
 		t.Fatalf("save initial: %v", err)
 	}
+	// Runtime latency lives in registry, not persisted config.
+	svc.registry.SetNodeLatency(node.ID, 245, "", 1700000000)
 
 	edited := node
 	edited.Name = "HK 1 Renamed"
@@ -88,9 +95,13 @@ func TestSaveProxyPreservesLatencyAndStatus(t *testing.T) {
 		t.Fatalf("save edited: %v", err)
 	}
 
-	got := store.Get().Proxies[0]
+	persisted := store.Get().Proxies[0]
+	if persisted.Latency != 0 || persisted.LastTestedAt != 0 || persisted.Status != "unknown" {
+		t.Fatalf("expected config not to persist latency, got %+v", persisted)
+	}
+	got := svc.ListProxies()[0]
 	if got.Latency != 245 || got.Status != "online" {
-		t.Fatalf("expected preserved latency=245 status=online, got latency=%d status=%s", got.Latency, got.Status)
+		t.Fatalf("expected preserved runtime latency=245 status=online, got latency=%d status=%s", got.Latency, got.Status)
 	}
 }
 
@@ -235,15 +246,13 @@ func TestSyncSubscriptionPreservesLatency(t *testing.T) {
 		t.Fatalf("add sub: %v", err)
 	}
 
-	var results []model.LatencyResult
 	for _, p := range svc.ListProxies() {
 		if p.Name == "HK-A" {
-			results = append(results, model.LatencyResult{ID: p.ID, Latency: 88, Status: "online"})
+			svc.registry.SetNodeLatency(p.ID, 88, "", 1700000000)
 		} else if p.Name == "JP-A" {
-			results = append(results, model.LatencyResult{ID: p.ID, Latency: -1, Status: "timeout"})
+			svc.registry.SetNodeLatency(p.ID, -1, "timeout", 1700000000)
 		}
 	}
-	svc.persistLatencies(results)
 
 	// Shift node indices by inserting a new node at the top.
 	includeExtra = true
@@ -251,6 +260,22 @@ func TestSyncSubscriptionPreservesLatency(t *testing.T) {
 		t.Fatalf("sync sub: %v", err)
 	}
 
+	// In-memory runtime latency survives subscription sync.
+	runtimeByName := make(map[string]model.ProxyNode)
+	for _, p := range svc.ListProxies() {
+		runtimeByName[p.Name] = p
+	}
+	if runtimeByName["HK-A"].Latency != 88 || runtimeByName["HK-A"].Status != "online" {
+		t.Fatalf("HK-A lost runtime latency: %+v", runtimeByName["HK-A"])
+	}
+	if runtimeByName["JP-A"].Latency != -1 || runtimeByName["JP-A"].Status != "timeout" {
+		t.Fatalf("JP-A lost runtime timeout status: %+v", runtimeByName["JP-A"])
+	}
+	if runtimeByName["NewTop"].Latency != 0 {
+		t.Fatalf("NewTop should remain untested, got latency=%d", runtimeByName["NewTop"].Latency)
+	}
+
+	// Persisted config must not store latency information.
 	reloaded, err := config.NewStore(cfgPath)
 	if err != nil {
 		t.Fatalf("reload store: %v", err)
@@ -259,11 +284,11 @@ func TestSyncSubscriptionPreservesLatency(t *testing.T) {
 	for _, p := range reloaded.Get().Proxies {
 		byName[p.Name] = p
 	}
-	if byName["HK-A"].Latency != 88 || byName["HK-A"].Status != "online" {
-		t.Fatalf("HK-A lost latency: %+v", byName["HK-A"])
+	if byName["HK-A"].Latency != 0 || byName["HK-A"].Status != "unknown" {
+		t.Fatalf("HK-A latency should not be persisted: %+v", byName["HK-A"])
 	}
-	if byName["JP-A"].Latency != -1 || byName["JP-A"].Status != "timeout" {
-		t.Fatalf("JP-A lost timeout status: %+v", byName["JP-A"])
+	if byName["JP-A"].Latency != 0 || byName["JP-A"].Status != "unknown" {
+		t.Fatalf("JP-A timeout should not be persisted: %+v", byName["JP-A"])
 	}
 	if byName["NewTop"].Latency != 0 {
 		t.Fatalf("NewTop should remain untested, got latency=%d", byName["NewTop"].Latency)

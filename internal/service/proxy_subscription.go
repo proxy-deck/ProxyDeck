@@ -285,16 +285,32 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 				break
 			}
 		}
+		var prevSubSnapshot []model.ProxyNode
 		kept := make([]model.ProxyNode, 0, len(cfg.Proxies))
-		prevSub := make([]model.ProxyNode, 0)
 		for _, p := range cfg.Proxies {
 			if p.SubscriptionID != id {
 				kept = append(kept, p)
 			} else {
-				prevSub = append(prevSub, p)
+				prevSubSnapshot = append(prevSubSnapshot, p)
 			}
 		}
-		cfg.Proxies = append(kept, mergePreservedLatencies(prevSub, fetched.Nodes)...)
+		// Keep runtime latency purely in memory (proxy.Registry), never in persisted config.
+		s.registry.ApplyNodeLatencies(prevSubSnapshot)
+		mergedForRuntime := mergePreservedLatencies(prevSubSnapshot, fetched.Nodes)
+		for _, m := range mergedForRuntime {
+			if m.Latency != 0 {
+				s.registry.SetNodeLatency(m.ID, m.Latency, m.LastError, m.LastTestedAt)
+			}
+		}
+		cleanNodes := make([]model.ProxyNode, len(fetched.Nodes))
+		copy(cleanNodes, fetched.Nodes)
+		for i := range cleanNodes {
+			cleanNodes[i].Latency = 0
+			cleanNodes[i].LastTestedAt = 0
+			cleanNodes[i].LastError = ""
+			cleanNodes[i].Status = "unknown"
+		}
+		cfg.Proxies = append(kept, cleanNodes...)
 		return nil
 	})
 	if err != nil {

@@ -21,6 +21,7 @@ type Registry struct {
 	buildErrors map[string]string
 	latencies   map[string]int
 	lastTested  map[string]int64
+	lastErrors  map[string]string
 	direct      *DirectDialer
 	reject      *RejectDialer
 	subMembers  map[string][]string
@@ -39,6 +40,7 @@ func NewRegistry(hooks *OutboundHooks) *Registry {
 		buildErrors: make(map[string]string),
 		latencies:   make(map[string]int),
 		lastTested:  make(map[string]int64),
+		lastErrors:  make(map[string]string),
 		direct:      NewDirectDialer(hooks),
 		reject:      NewRejectDialer(),
 		subMembers:  make(map[string][]string),
@@ -65,6 +67,7 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, graphs []model.ProxyGraph, s
 	nextBuildErrors := make(map[string]string)
 	nextLat := make(map[string]int, len(nodes)+len(graphs))
 	nextLastTested := make(map[string]int64, len(nodes)+len(graphs))
+	nextLastErrors := make(map[string]string, len(nodes))
 	nextSubMembers := make(map[string][]string)
 
 	nextNodeSpecs := make(map[string]string, len(nodes))
@@ -77,6 +80,18 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, graphs []model.ProxyGraph, s
 	}
 
 	r.mu.RLock()
+	prevLat := make(map[string]int, len(r.latencies))
+	for k, v := range r.latencies {
+		prevLat[k] = v
+	}
+	prevLastTested := make(map[string]int64, len(r.lastTested))
+	for k, v := range r.lastTested {
+		prevLastTested[k] = v
+	}
+	prevLastErrors := make(map[string]string, len(r.lastErrors))
+	for k, v := range r.lastErrors {
+		prevLastErrors[k] = v
+	}
 	prevDialers := make(map[string]Dialer, len(r.dialers))
 	for k, v := range r.dialers {
 		prevDialers[k] = v
@@ -114,9 +129,20 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, graphs []model.ProxyGraph, s
 			}
 		}
 		next[n.ID] = d
-		nextLat[n.ID] = n.Latency
-		if n.LastTestedAt > 0 {
+		if l := prevLat[n.ID]; l != 0 {
+			nextLat[n.ID] = l
+		} else if n.Latency != 0 {
+			nextLat[n.ID] = n.Latency
+		}
+		if ts := prevLastTested[n.ID]; ts > 0 {
+			nextLastTested[n.ID] = ts
+		} else if n.LastTestedAt > 0 {
 			nextLastTested[n.ID] = n.LastTestedAt
+		}
+		if msg := prevLastErrors[n.ID]; msg != "" && nextLat[n.ID] < 0 {
+			nextLastErrors[n.ID] = msg
+		} else if n.LastError != "" && nextLat[n.ID] < 0 {
+			nextLastErrors[n.ID] = n.LastError
 		}
 		if n.SubscriptionID != "" {
 			nextSubMembers[n.SubscriptionID] = append(nextSubMembers[n.SubscriptionID], n.ID)
@@ -215,6 +241,7 @@ func (r *Registry) Rebuild(nodes []model.ProxyNode, graphs []model.ProxyGraph, s
 	r.buildErrors = nextBuildErrors
 	r.latencies = nextLat
 	r.lastTested = nextLastTested
+	r.lastErrors = nextLastErrors
 	r.subMembers = nextSubMembers
 	r.nodeSpecs = nextNodeSpecs
 	r.graphSpecs = nextGraphSpecs
@@ -377,6 +404,48 @@ func (r *Registry) SetLatencyWithTime(id string, ms int, ts int64) {
 	r.latencies[id] = ms
 	if ts > 0 {
 		r.lastTested[id] = ts
+	}
+	if ms > 0 {
+		delete(r.lastErrors, id)
+	}
+}
+
+// SetNodeLatency updates the in-memory latency, error text, and timestamp for a proxy node.
+func (r *Registry) SetNodeLatency(id string, ms int, errText string, ts int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.latencies[id] = ms
+	if ts > 0 {
+		r.lastTested[id] = ts
+	}
+	if ms > 0 {
+		delete(r.lastErrors, id)
+	} else if errText != "" {
+		r.lastErrors[id] = errText
+	} else {
+		delete(r.lastErrors, id)
+	}
+}
+
+// ApplyNodeLatencies overlays in-memory runtime latency state onto a slice of ProxyNode copies.
+func (r *Registry) ApplyNodeLatencies(nodes []model.ProxyNode) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for i := range nodes {
+		id := nodes[i].ID
+		lat := r.latencies[id]
+		nodes[i].Latency = lat
+		nodes[i].LastTestedAt = r.lastTested[id]
+		if lat > 0 {
+			nodes[i].Status = "online"
+			nodes[i].LastError = ""
+		} else if lat < 0 {
+			nodes[i].Status = "timeout"
+			nodes[i].LastError = r.lastErrors[id]
+		} else {
+			nodes[i].Status = "unknown"
+			nodes[i].LastError = ""
+		}
 	}
 }
 

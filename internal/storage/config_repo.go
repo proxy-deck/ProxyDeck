@@ -180,7 +180,7 @@ func saveConfigTx(tx *sql.Tx, cfg model.Config) error {
 				udp, source, subscription_id, latency, last_tested_at, last_error, status, remark, raw, extra_json, sort_order
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			p.ID, p.Name, p.Protocol, p.Host, p.Port, p.Username, p.Password, p.AuthType, p.PrivateKeyPath,
-			boolToInt(p.UDP), p.Source, subID, p.Latency, p.LastTestedAt, p.LastError, p.Status, p.Remark, p.Raw, extraJSON, i,
+			boolToInt(p.UDP), p.Source, subID, 0, 0, "", "unknown", p.Remark, p.Raw, extraJSON, i,
 		); err != nil {
 			return fmt.Errorf("insert proxy %s: %w", p.ID, err)
 		}
@@ -382,7 +382,7 @@ func (d *DB) loadSubscriptionsLocked() ([]model.Subscription, error) {
 func (d *DB) loadProxiesLocked() ([]model.ProxyNode, error) {
 	rows, err := d.sqlDB.Query(
 		`SELECT id, name, protocol, host, port, username, password, auth_type, private_key_path,
-		        udp, source, COALESCE(subscription_id, ''), latency, last_tested_at, last_error, status, remark, raw, extra_json
+		        udp, source, COALESCE(subscription_id, ''), remark, raw, extra_json
 		 FROM proxies ORDER BY sort_order ASC, id ASC`,
 	)
 	if err != nil {
@@ -397,10 +397,11 @@ func (d *DB) loadProxiesLocked() ([]model.ProxyNode, error) {
 		var extraJSON string
 		if err := rows.Scan(
 			&p.ID, &p.Name, &p.Protocol, &p.Host, &p.Port, &p.Username, &p.Password, &p.AuthType, &p.PrivateKeyPath,
-			&udp, &p.Source, &p.SubscriptionID, &p.Latency, &p.LastTestedAt, &p.LastError, &p.Status, &p.Remark, &p.Raw, &extraJSON,
+			&udp, &p.Source, &p.SubscriptionID, &p.Remark, &p.Raw, &extraJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan proxy: %w", err)
 		}
+		p.Status = "unknown"
 		p.UDP = udp != 0
 		if extraJSON != "" {
 			var extra model.ProxyExtra

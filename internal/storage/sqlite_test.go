@@ -57,9 +57,9 @@ func TestSQLiteNormalizedConfigRoundTrip(t *testing.T) {
 				UDP:            true,
 				Source:         "Primary Sub",
 				SubscriptionID: "sub-1",
-				Latency:        45,
-				LastTestedAt:   1700000000,
-				Status:         "online",
+				Latency:        0,
+				LastTestedAt:   0,
+				Status:         "unknown",
 				Extra: &model.ProxyExtra{
 					TLS:            true,
 					SNI:            "hk.example.com",

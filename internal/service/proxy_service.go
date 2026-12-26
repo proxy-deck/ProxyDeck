@@ -138,7 +138,9 @@ func (s *ProxyService) ResolveTargetLabel(targetID string) string {
 }
 
 func (s *ProxyService) ListProxies() []model.ProxyNode {
-	return s.store.Get().Proxies
+	proxies := s.store.Get().Proxies
+	s.registry.ApplyNodeLatencies(proxies)
+	return proxies
 }
 
 // ListSSHKeys returns discovered local SSH private key paths for the current user.
@@ -163,9 +165,11 @@ func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) 
 	if node.Source == "" {
 		node.Source = "手动添加"
 	}
-	if node.Status == "" {
-		node.Status = "unknown"
-	}
+	// Runtime latency state lives in memory (proxy.Registry), never in persisted node config.
+	node.Latency = 0
+	node.LastTestedAt = 0
+	node.LastError = ""
+	node.Status = "unknown"
 	isNew := node.ID == ""
 	if isNew {
 		node.ID = fmt.Sprintf("proxy-%d", time.Now().UnixNano())
@@ -178,21 +182,9 @@ func (s *ProxyService) SaveProxy(node model.ProxyNode) (model.ProxyNode, error) 
 		}
 		for i, p := range cfg.Proxies {
 			if p.ID == node.ID {
-				// Preserve source/latency if not provided
+				// Preserve source/raw if not provided
 				if node.SubscriptionID == "" {
 					node.SubscriptionID = p.SubscriptionID
-				}
-				if node.Latency == 0 && p.Latency != 0 {
-					node.Latency = p.Latency
-					if p.Status != "" {
-						node.Status = p.Status
-					}
-				}
-				if node.LastTestedAt == 0 && p.LastTestedAt != 0 {
-					node.LastTestedAt = p.LastTestedAt
-				}
-				if node.LastError == "" && p.LastError != "" && node.Latency < 0 {
-					node.LastError = p.LastError
 				}
 				if node.Raw == "" && p.Raw != "" {
 					node.Raw = p.Raw

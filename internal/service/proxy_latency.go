@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"log/slog"
-
 	"proxydeck/internal/daemon"
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
@@ -91,10 +89,12 @@ func (s *ProxyService) testOneLatency(id string, method string, testURL string, 
 	if err != nil || len(results) != 1 {
 		return timeoutLatencyResult(id, err)
 	}
-	if results[0].Latency > 0 {
-		s.registry.SetLatency(id, results[0].Latency)
+	res := results[0]
+	if res.LastTestedAt <= 0 {
+		res.LastTestedAt = time.Now().Unix()
 	}
-	return results[0]
+	s.registry.SetNodeLatency(id, res.Latency, res.Error, res.LastTestedAt)
+	return res
 }
 
 // TestURL probes a specific detection URL through the selected proxy (or DIRECT)
@@ -194,7 +194,7 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 				res := s.testOneLatency(id, method, testURL, extraAttrs...)
 				res.LastTestedAt = time.Now().Unix()
 				results[idx] = res
-				s.persistLatencies([]model.LatencyResult{res})
+				s.registry.SetNodeLatency(res.ID, res.Latency, res.Error, res.LastTestedAt)
 				s.emitLatencyResult(res)
 			}
 		}()
@@ -217,12 +217,27 @@ func (s *ProxyService) StartGraphProber() {
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
+		// Bound concurrent background graph probes so a timed-out graph never blocks others.
+		const maxConcurrentGraphProbes = 4
+		sem := make(chan struct{}, maxConcurrentGraphProbes)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
 				cfg := s.store.Get()
+				hasScheduledGraph := false
+				for _, g := range cfg.ProxyGraphs {
+					if (g.Probe != nil && g.Probe.IntervalSec > 0) ||
+						(g.Kind == model.GraphKindLoadBalance && g.LoadBalance != nil && g.LoadBalance.ProbeIntervalSec > 0) {
+						hasScheduledGraph = true
+						break
+					}
+				}
+				if !hasScheduledGraph {
+					continue
+				}
+
 				proxySet := make(map[string]struct{}, len(cfg.Proxies))
 				for _, p := range cfg.Proxies {
 					proxySet[p.ID] = struct{}{}
@@ -232,6 +247,7 @@ func (s *ProxyService) StartGraphProber() {
 					defaultTimeoutSec = model.DefaultLatencyTestTimeoutSec
 				}
 				probedGraphs := make(map[string]struct{})
+				var jobs []func()
 
 				for _, g := range cfg.ProxyGraphs {
 					intervalSec := 0
@@ -280,7 +296,10 @@ func (s *ProxyService) StartGraphProber() {
 						}
 						if _, dup := probedGraphs[g.ID]; !dup {
 							probedGraphs[g.ID] = struct{}{}
-							_, _ = s.testGraphWithOptions(g.ID, method, probeURL, timeout)
+							gID, m, u, to := g.ID, method, probeURL, timeout
+							jobs = append(jobs, func() {
+								_, _ = s.testGraphWithOptions(gID, m, u, to)
+							})
 						}
 						continue
 					}
@@ -329,15 +348,32 @@ func (s *ProxyService) StartGraphProber() {
 						proxyIDs = append(proxyIDs, b.TargetID)
 					}
 
-					if len(proxyIDs) > 0 {
-						_, _ = s.runLatencyBatchWithOptions(proxyIDs, 8, method, probeURL, "graph_id", g.ID, "graph", g.Name)
+					gID, gName, m, u, to := g.ID, g.Name, method, probeURL, timeout
+					pIDs, sgIDs := proxyIDs, subGraphIDs
+					jobs = append(jobs, func() {
+						if len(pIDs) > 0 {
+							_, _ = s.runLatencyBatchWithOptions(pIDs, 8, m, u, "graph_id", gID, "graph", gName)
+						}
+						for _, sgID := range sgIDs {
+							_, _ = s.testGraphWithOptions(sgID, m, u, to)
+						}
+						// 负载均衡图的自动检测除刷新各分支节点延迟外，还需端到端测试图本身并记录
+						// lastTestedAt / 推送 graph:latency，否则前端卡片永远显示「尚未测速」。
+						_, _ = s.testGraphWithOptions(gID, m, u, to)
+					})
+				}
+
+				for _, job := range jobs {
+					run := job
+					select {
+					case sem <- struct{}{}:
+						go func() {
+							defer func() { <-sem }()
+							run()
+						}()
+					case <-ctx.Done():
+						return
 					}
-					for _, sgID := range subGraphIDs {
-						_, _ = s.testGraphWithOptions(sgID, method, probeURL, timeout)
-					}
-					// 负载均衡图的自动检测除刷新各分支节点延迟外，还需端到端测试图本身并记录
-					// lastTestedAt / 推送 graph:latency，否则前端卡片永远显示「尚未测速」。
-					_, _ = s.testGraphWithOptions(g.ID, method, probeURL, timeout)
 				}
 			}
 		}
@@ -382,35 +418,4 @@ func (s *ProxyService) TestAllLatency() ([]model.LatencyResult, error) {
 		ids[i] = p.ID
 	}
 	return s.runLatencyBatch(ids, 16)
-}
-
-func (s *ProxyService) persistLatencies(results []model.LatencyResult) {
-	if len(results) == 0 {
-		return
-	}
-	byID := make(map[string]model.LatencyResult, len(results))
-	for _, r := range results {
-		byID[r.ID] = r
-	}
-	if err := s.store.Update(func(cfg *model.Config) error {
-		for i := range cfg.Proxies {
-			if r, ok := byID[cfg.Proxies[i].ID]; ok {
-				cfg.Proxies[i].Latency = r.Latency
-				cfg.Proxies[i].Status = r.Status
-				if r.Latency > 0 {
-					cfg.Proxies[i].LastError = ""
-				} else {
-					cfg.Proxies[i].LastError = r.Error
-				}
-				if r.LastTestedAt > 0 {
-					cfg.Proxies[i].LastTestedAt = r.LastTestedAt
-				} else {
-					cfg.Proxies[i].LastTestedAt = time.Now().Unix()
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		slog.Warn("persist proxy latencies failed", "error", err)
-	}
 }
