@@ -166,8 +166,8 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte) ([]byte, error)
 
 	e.mu.RLock()
 	cfg := e.cfg
-	staticRules := append([]model.StaticDNSRule(nil), e.staticRules...)
-	excluded := append([]string(nil), e.excluded...)
+	staticRules := e.staticRules
+	excluded := e.excluded
 	pool := e.pool
 	sysDNSFn := e.systemDNSFn
 	e.mu.RUnlock()

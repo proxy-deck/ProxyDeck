@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -262,11 +261,32 @@ func MatchWildcard(pattern, value string) bool {
 	if v == "" {
 		return false
 	}
-	quoted := regexp.QuoteMeta(p)
-	expr := "^" + strings.ReplaceAll(quoted, `\*`, ".*") + "$"
-	re, err := regexp.Compile(expr)
-	if err != nil {
-		return false
+	return matchWildcardLower(p, v)
+}
+
+// matchWildcardLower matches two already-lowercased strings where '*' matches any sequence of bytes.
+func matchWildcardLower(pattern, value string) bool {
+	pi, vi := 0, 0
+	starIdx := -1
+	matchIdx := 0
+	for vi < len(value) {
+		if pi < len(pattern) && (pattern[pi] == value[vi]) {
+			pi++
+			vi++
+		} else if pi < len(pattern) && pattern[pi] == '*' {
+			starIdx = pi
+			matchIdx = vi
+			pi++
+		} else if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			vi = matchIdx
+		} else {
+			return false
+		}
 	}
-	return re.MatchString(v)
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+	return pi == len(pattern)
 }

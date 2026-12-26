@@ -368,9 +368,14 @@ func (t *Tracker) AddLog(entry model.ConnectionLog) {
 	if memCap > storage.DefaultLogPageLimit {
 		memCap = storage.DefaultLogPageLimit
 	}
-	t.logs = append([]model.ConnectionLog{entry}, t.logs...)
-	if len(t.logs) > memCap {
-		t.logs = t.logs[:memCap]
+	if memCap > 0 {
+		if len(t.logs) < memCap {
+			t.logs = append(t.logs, model.ConnectionLog{})
+		} else if len(t.logs) > memCap {
+			t.logs = t.logs[:memCap]
+		}
+		copy(t.logs[1:], t.logs[:len(t.logs)-1])
+		t.logs[0] = entry
 	}
 	db := t.db
 	t.mu.Unlock()

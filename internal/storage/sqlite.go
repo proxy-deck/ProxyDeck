@@ -19,14 +19,30 @@ const (
 	DefaultLogMaxRows = 10000
 	// DefaultLogPageLimit is the default number of rows returned for UI display.
 	DefaultLogPageLimit = 100
+	// logPruneInterval controls how many inserts happen between automatic table prune runs.
+	logPruneInterval = 100
 )
+
+type connLogCacheKey struct {
+	version uint64
+	action  string
+	search  string
+	hidden  string
+	limit   int
+}
 
 // DB wraps a single-writer SQLite connection for config and log persistence.
 type DB struct {
-	mu      sync.Mutex
-	sqlDB   *sql.DB
-	path    string
-	maxLogs int
+	mu                   sync.Mutex
+	sqlDB                *sql.DB
+	path                 string
+	maxLogs              int
+	connLogInserts       int
+	dnsLogInserts        int
+	connLogVersion       uint64
+	connLogCacheKey      connLogCacheKey
+	connLogCacheVal      model.ConnectionLogPage
+	connLogCacheValid    bool
 }
 
 // DefaultDBPath returns the default SQLite database path under UserConfigDir.
@@ -90,6 +106,10 @@ func (d *DB) SetMaxLogs(limit int) {
 		limit = DefaultLogMaxRows
 	}
 	d.maxLogs = limit
+	d.connLogInserts = 0
+	d.dnsLogInserts = 0
+	d.connLogVersion++
+	d.connLogCacheValid = false
 	d.pruneConnLogsLocked()
 	d.pruneDNSLogsLocked()
 }
@@ -130,8 +150,21 @@ func (d *DB) InsertConnectionLog(entry model.ConnectionLog) error {
 	if err != nil {
 		return fmt.Errorf("insert connection log: %w", err)
 	}
-	d.pruneConnLogsLocked()
+	d.connLogVersion++
+	d.connLogCacheValid = false
+	d.connLogInserts++
+	if d.connLogInserts >= d.logPruneIntervalLocked() {
+		d.connLogInserts = 0
+		d.pruneConnLogsLocked()
+	}
 	return nil
+}
+
+func (d *DB) logPruneIntervalLocked() int {
+	if d.maxLogs > 0 && d.maxLogs < logPruneInterval {
+		return 1
+	}
+	return logPruneInterval
 }
 
 func (d *DB) pruneConnLogsLocked() {
@@ -154,6 +187,17 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
+	cacheKey := connLogCacheKey{
+		version: d.connLogVersion,
+		action:  strings.ToUpper(strings.TrimSpace(q.Action)),
+		search:  strings.TrimSpace(q.Search),
+		hidden:  strings.Join(q.HiddenProcesses, "\x00"),
+		limit:   limit,
+	}
+	if d.connLogCacheValid && d.connLogCacheKey == cacheKey {
+		return d.connLogCacheVal, nil
+	}
 
 	var allTotal, blockedCount, directCount, proxyCount int
 	_ = d.sqlDB.QueryRow(`SELECT
@@ -305,7 +349,7 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 		_ = destRows.Close()
 	}
 
-	return model.ConnectionLogPage{
+	page := model.ConnectionLogPage{
 		Items:        items,
 		Total:        total,
 		GroupTotal:   groupTotal,
@@ -313,7 +357,11 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 		BlockedCount: blockedCount,
 		ProxyCount:   proxyCount,
 		DirectCount:  directCount,
-	}, nil
+	}
+	d.connLogCacheKey = cacheKey
+	d.connLogCacheVal = page
+	d.connLogCacheValid = true
+	return page, nil
 }
 
 // ClearConnectionLogs deletes all rows from connection_logs.
@@ -321,6 +369,11 @@ func (d *DB) ClearConnectionLogs() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err := d.sqlDB.Exec(`DELETE FROM connection_logs`)
+	if err == nil {
+		d.connLogInserts = 0
+		d.connLogVersion++
+		d.connLogCacheValid = false
+	}
 	return err
 }
 
@@ -344,7 +397,11 @@ func (d *DB) InsertDNSLog(entry model.DNSLogEntry) error {
 	if err != nil {
 		return fmt.Errorf("insert dns log: %w", err)
 	}
-	d.pruneDNSLogsLocked()
+	d.dnsLogInserts++
+	if d.dnsLogInserts >= d.logPruneIntervalLocked() {
+		d.dnsLogInserts = 0
+		d.pruneDNSLogsLocked()
+	}
 	return nil
 }
 
