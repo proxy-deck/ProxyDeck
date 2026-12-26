@@ -13,7 +13,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { BrandLogo } from './BrandLogo';
+import appIcon from '../assets/appicon.png';
 import type { NavKey } from '../types';
 import { formatBytes } from '../utils/format';
 
@@ -160,15 +160,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
           {/* Brand */}
           <div className="flex items-center gap-2 shrink-0">
-            <div
-              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-white transition-all"
-              style={{
-                background: `linear-gradient(145deg, color-mix(in srgb, ${primaryColor} 80%, white), ${primaryColor} 52%, color-mix(in srgb, ${primaryColor} 76%, black))`,
-                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 1px 2px rgba(0,0,0,0.12)',
-              }}
-            >
-              <BrandLogo className="w-[18px] h-[18px]" />
-            </div>
+            <img
+              src={appIcon}
+              alt="ProxyDeck"
+              draggable={false}
+              className="w-[30px] h-[30px] shrink-0 select-none"
+            />
             <span className="font-semibold text-[15px] tracking-tight" style={{ color: token.colorText }}>
               ProxyDeck
             </span>
