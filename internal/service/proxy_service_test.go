@@ -125,8 +125,8 @@ func TestAddSubscriptionAutoName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add second sub without name: %v", err)
 	}
-	if second.Name != "测试机场 (2)" {
-		t.Fatalf("expected unique auto name 测试机场 (2), got %q", second.Name)
+	if second.Name != "测试机场 1" {
+		t.Fatalf("expected unique auto name 测试机场 1, got %q", second.Name)
 	}
 }
 
@@ -647,5 +647,48 @@ func TestSubscriptionFetchAndUpdateThroughProxy(t *testing.T) {
 	}
 	if err := svc.DeleteGraph(g.ID); err == nil {
 		t.Fatalf("expected deleting graph referenced by subscription ProxyID to fail")
+	}
+}
+
+func TestUniqueSubscriptionNameAndStrictIDMatching(t *testing.T) {
+	existing := []model.Subscription{
+		{ID: "sub-1", Name: "Airport"},
+		{ID: "sub-2", Name: "Airport 1"},
+	}
+	if got := uniqueSubscriptionName("Airport", existing, ""); got != "Airport 2" {
+		t.Fatalf("expected Airport 2, got %q", got)
+	}
+	if got := uniqueSubscriptionName("Airport", existing, "sub-1"); got != "Airport" {
+		t.Fatalf("expected keeping own name Airport, got %q", got)
+	}
+	if got := autoSubscriptionName("Airport", "https://example.com/sub", existing); got != "Airport 2" {
+		t.Fatalf("expected autoSubscriptionName Airport 2, got %q", got)
+	}
+
+	store, err := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	svc := NewProxyService(store, proxy.NewRegistry(nil), subscription.NewManager())
+	if err := svc.store.Update(func(cfg *model.Config) error {
+		cfg.Subscriptions = []model.Subscription{
+			{ID: "sub-a", Name: "SharedName", URL: "https://example.com/a"},
+			{ID: "sub-b", Name: "SharedName", URL: "https://example.com/b"},
+		}
+		cfg.Proxies = []model.ProxyNode{
+			{ID: "p-a", Name: "HK", Protocol: "SOCKS5", Host: "1.1.1.1", Port: 1080, Source: "SharedName", SubscriptionID: "sub-a"},
+			{ID: "p-b", Name: "HK", Protocol: "SOCKS5", Host: "2.2.2.2", Port: 1080, Source: "SharedName", SubscriptionID: "sub-b"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+
+	if err := svc.DeleteSubscription("sub-a"); err != nil {
+		t.Fatalf("DeleteSubscription failed: %v", err)
+	}
+	proxies := svc.store.Get().Proxies
+	if len(proxies) != 1 || proxies[0].ID != "p-b" {
+		t.Fatalf("expected only p-b to remain, got %+v", proxies)
 	}
 }

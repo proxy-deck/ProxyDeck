@@ -159,12 +159,15 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 		slog.Error("add subscription fetch failed", "sub_id", subID, "name", name, "error", err)
 		return model.Subscription{}, err
 	}
+	existingSubs := s.store.Get().Subscriptions
 	if name == "" {
-		name = autoSubscriptionName(fetched.ProfileName, urlStr, s.store.Get().Subscriptions)
-		// Nodes parsed during fetch carry the source label; apply the resolved name now.
-		for i := range fetched.Nodes {
-			fetched.Nodes[i].Source = name
-		}
+		name = autoSubscriptionName(fetched.ProfileName, urlStr, existingSubs)
+	} else {
+		name = uniqueSubscriptionName(name, existingSubs, "")
+	}
+	// Nodes parsed during fetch carry the source label; apply the resolved name now.
+	for i := range fetched.Nodes {
+		fetched.Nodes[i].Source = name
 	}
 	sub := model.Subscription{
 		ID:            subID,
@@ -199,8 +202,7 @@ func (s *ProxyService) AddSubscription(req model.AddSubscriptionRequest) (model.
 
 // autoSubscriptionName resolves the subscription name when the user leaves it
 // blank: prefer the name advertised by the subscription response, then the URL
-// host, and finally a generic label. Existing names get a numeric suffix so
-// node sources never collide.
+// host, and finally a generic label. Existing names get a numeric suffix (1, 2, 3...).
 func autoSubscriptionName(profileName, rawURL string, existing []model.Subscription) string {
 	base := strings.TrimSpace(profileName)
 	if base == "" {
@@ -211,19 +213,35 @@ func autoSubscriptionName(profileName, rawURL string, existing []model.Subscript
 	if base == "" {
 		base = "未命名订阅"
 	}
-	name := base
-	for i := 2; ; i++ {
-		taken := false
+	return uniqueSubscriptionName(base, existing, "")
+}
+
+// uniqueSubscriptionName returns base when unused, otherwise appends " 1", " 2", " 3"...
+// skipping excludeID when checking collisions (used for renames).
+func uniqueSubscriptionName(base string, existing []model.Subscription, excludeID string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = "未命名订阅"
+	}
+	isTaken := func(candidate string) bool {
 		for _, sub := range existing {
-			if sub.Name == name {
-				taken = true
-				break
+			if excludeID != "" && sub.ID == excludeID {
+				continue
+			}
+			if sub.Name == candidate {
+				return true
 			}
 		}
-		if !taken {
-			return name
+		return false
+	}
+	if !isTaken(base) {
+		return base
+	}
+	for i := 1; ; i++ {
+		candidate := fmt.Sprintf("%s %d", base, i)
+		if !isTaken(candidate) {
+			return candidate
 		}
-		name = fmt.Sprintf("%s (%d)", base, i)
 	}
 }
 
@@ -270,7 +288,7 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 		kept := make([]model.ProxyNode, 0, len(cfg.Proxies))
 		prevSub := make([]model.ProxyNode, 0)
 		for _, p := range cfg.Proxies {
-			if p.SubscriptionID != id && p.Source != target.Name {
+			if p.SubscriptionID != id {
 				kept = append(kept, p)
 			} else {
 				prevSub = append(prevSub, p)
@@ -308,6 +326,8 @@ func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscri
 	name := strings.TrimSpace(sub.Name)
 	if name == "" {
 		name = existing.Name
+	} else {
+		name = uniqueSubscriptionName(name, s.store.Get().Subscriptions, id)
 	}
 	urlStr := strings.TrimSpace(sub.URL)
 	if urlStr == "" {
@@ -343,7 +363,7 @@ func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscri
 			if nameChanged {
 				for j := range cfg.Proxies {
 					p := &cfg.Proxies[j]
-					if p.SubscriptionID == id || p.Source == existing.Name {
+					if p.SubscriptionID == id {
 						p.Source = name
 					}
 				}
@@ -370,7 +390,7 @@ func (s *ProxyService) UpdateSubscription(sub model.Subscription) (model.Subscri
 					if nameChanged {
 						for j := range cfg.Proxies {
 							p := &cfg.Proxies[j]
-							if p.SubscriptionID == id || p.Source == name {
+							if p.SubscriptionID == id {
 								p.Source = existing.Name
 							}
 						}
@@ -453,11 +473,10 @@ func (s *ProxyService) SelectSubscriptionGroupMember(subID, groupName, member st
 
 func (s *ProxyService) DeleteSubscription(id string) error {
 	err := s.store.Update(func(cfg *model.Config) error {
-		var removedName string
-		nextSubs := make([]model.Subscription, 0, len(cfg.Subscriptions))
+		var nextSubs []model.Subscription
+		nextSubs = make([]model.Subscription, 0, len(cfg.Subscriptions))
 		for _, sub := range cfg.Subscriptions {
 			if sub.ID == id {
-				removedName = sub.Name
 				continue
 			}
 			nextSubs = append(nextSubs, sub)
@@ -466,7 +485,7 @@ func (s *ProxyService) DeleteSubscription(id string) error {
 
 		nextProxies := make([]model.ProxyNode, 0, len(cfg.Proxies))
 		for _, p := range cfg.Proxies {
-			if p.SubscriptionID == id || (removedName != "" && p.Source == removedName) {
+			if p.SubscriptionID == id {
 				continue
 			}
 			nextProxies = append(nextProxies, p)
