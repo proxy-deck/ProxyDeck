@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"proxydeck/internal/daemon"
 	"proxydeck/internal/model"
 	"proxydeck/internal/proxy"
 )
@@ -306,6 +307,18 @@ func (s *ProxyService) testGraphWithOptions(id string, method string, testURL st
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 	defer cancel()
+	graphName := ""
+	for _, g := range s.store.Get().ProxyGraphs {
+		if g.ID == id {
+			graphName = g.Name
+			break
+		}
+	}
+	if graphName != "" {
+		ctx = daemon.WithIPCLogAttrs(ctx, "graph_id", id, "graph", graphName)
+	} else {
+		ctx = daemon.WithIPCLogAttrs(ctx, "graph_id", id)
+	}
 	res, err := s.helper.TestGraphLatency(ctx, id, method, testURL, timeout)
 	if err != nil {
 		res = model.GraphTestResult{

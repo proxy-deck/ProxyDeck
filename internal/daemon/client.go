@@ -14,8 +14,115 @@ import (
 	"strings"
 	"time"
 
+	"proxydeck/internal/logger"
 	"proxydeck/internal/model"
 )
+
+type ipcLogAttrsKey struct{}
+
+// WithIPCLogAttrs attaches extra structured log attributes to daemon IPC logs for this context.
+func WithIPCLogAttrs(ctx context.Context, attrs ...any) context.Context {
+	if ctx == nil || len(attrs) == 0 {
+		return ctx
+	}
+	existing, _ := ctx.Value(ipcLogAttrsKey{}).([]any)
+	merged := make([]any, 0, len(existing)+len(attrs))
+	merged = append(merged, existing...)
+	merged = append(merged, attrs...)
+	return context.WithValue(ctx, ipcLogAttrsKey{}, merged)
+}
+
+func ipcLogAttrsFromContext(ctx context.Context) []any {
+	if ctx == nil {
+		return nil
+	}
+	attrs, _ := ctx.Value(ipcLogAttrsKey{}).([]any)
+	return attrs
+}
+
+func hasLogKey(attrs []any, key string) bool {
+	for i := 0; i+1 < len(attrs); i += 2 {
+		if k, ok := attrs[i].(string); ok && k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func ipcRequestAttrs(reqBody any, existing []any) []any {
+	switch r := reqBody.(type) {
+	case LatencyTestRequest:
+		var attrs []any
+		if len(r.IDs) > 0 && !hasLogKey(existing, "node_id") && !hasLogKey(existing, "ids") {
+			if len(r.IDs) == 1 {
+				attrs = append(attrs, "node_id", r.IDs[0])
+			} else {
+				attrs = append(attrs, "ids", r.IDs)
+			}
+		}
+		if r.Method != "" {
+			attrs = append(attrs, "test_method", r.Method)
+		}
+		if r.TestURL != "" {
+			attrs = append(attrs, "test_url", logger.RedactURL(r.TestURL))
+		}
+		return attrs
+	case GraphTestRequest:
+		var attrs []any
+		if r.ID != "" && !hasLogKey(existing, "graph_id") {
+			attrs = append(attrs, "graph_id", r.ID)
+		}
+		if r.Method != "" {
+			attrs = append(attrs, "test_method", r.Method)
+		}
+		if r.TestURL != "" {
+			attrs = append(attrs, "test_url", logger.RedactURL(r.TestURL))
+		}
+		if r.Options.StopAtNodeID != "" {
+			attrs = append(attrs, "stop_at", r.Options.StopAtNodeID)
+		}
+		return attrs
+	default:
+		return nil
+	}
+}
+
+func ipcResponseAttrs(respBody any) []any {
+	switch r := respBody.(type) {
+	case *[]model.LatencyResult:
+		if r == nil || len(*r) == 0 {
+			return nil
+		}
+		res := *r
+		if len(res) == 1 {
+			attrs := []any{"latency_ms", res[0].Latency, "result_status", res[0].Status}
+			if res[0].Error != "" {
+				attrs = append(attrs, "result_error", res[0].Error)
+			}
+			return attrs
+		}
+		online, failed := 0, 0
+		for _, item := range res {
+			if item.Latency > 0 {
+				online++
+			} else {
+				failed++
+			}
+		}
+		return []any{"total", len(res), "online", online, "failed", failed}
+	case *model.GraphTestResult:
+		if r == nil {
+			return nil
+		}
+		attrs := []any{"latency_ms", r.Latency, "result_status", r.Status}
+		if r.Error != "" {
+			attrs = append(attrs, "result_error", r.Error)
+		}
+		return attrs
+	default:
+		return nil
+	}
+}
 
 // Client communicates with the privileged proxydeck-helper daemon over a Unix domain socket.
 type Client struct {
@@ -57,19 +164,30 @@ func isQuietIPCPath(path string) bool {
 func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, method, path string, reqBody any, respBody any) error {
 	start := time.Now()
 	quiet := isQuietIPCPath(path)
+	ctxAttrs := ipcLogAttrsFromContext(ctx)
+	reqAttrs := ipcRequestAttrs(reqBody, ctxAttrs)
+
+	baseAttrs := func(extra ...any) []any {
+		attrs := make([]any, 0, 4+len(extra)+len(ctxAttrs)+len(reqAttrs))
+		attrs = append(attrs, "method", method, "path", path)
+		attrs = append(attrs, extra...)
+		attrs = append(attrs, ctxAttrs...)
+		attrs = append(attrs, reqAttrs...)
+		return attrs
+	}
 
 	var bodyReader io.Reader
 	if reqBody != nil {
 		data, err := json.Marshal(reqBody)
 		if err != nil {
-			slog.Error("helper ipc marshal failed", "method", method, "path", path, "error", err)
+			slog.Error("helper ipc marshal failed", baseAttrs("error", err)...)
 			return err
 		}
 		bodyReader = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://proxydeck-helper"+path, bodyReader)
 	if err != nil {
-		slog.Error("helper ipc request build failed", "method", method, "path", path, "error", err)
+		slog.Error("helper ipc request build failed", baseAttrs("error", err)...)
 		return err
 	}
 	if reqBody != nil {
@@ -78,9 +196,9 @@ func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, meth
 	resp, err := client.Do(req)
 	if err != nil {
 		if quiet {
-			slog.Debug("helper ipc failed", "method", method, "path", path, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+			slog.Debug("helper ipc failed", baseAttrs("duration_ms", time.Since(start).Milliseconds(), "error", err)...)
 		} else {
-			slog.Warn("helper ipc failed", "method", method, "path", path, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+			slog.Warn("helper ipc failed", baseAttrs("duration_ms", time.Since(start).Milliseconds(), "error", err)...)
 		}
 		return err
 	}
@@ -89,22 +207,24 @@ func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, meth
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var er ErrorResponse
 		if err := json.NewDecoder(resp.Body).Decode(&er); err == nil && er.Error != "" {
-			slog.Warn("helper ipc returned error", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds(), "error", er.Error)
+			slog.Warn("helper ipc returned error", baseAttrs("status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds(), "error", er.Error)...)
 			return errors.New(er.Error)
 		}
-		slog.Warn("helper ipc returned bad status", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+		slog.Warn("helper ipc returned bad status", baseAttrs("status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())...)
 		return fmt.Errorf("helper returned HTTP %s", resp.Status)
 	}
 	if respBody != nil {
 		if err := json.NewDecoder(resp.Body).Decode(respBody); err != nil {
-			slog.Error("helper ipc decode failed", "method", method, "path", path, "status", resp.StatusCode, "error", err)
+			slog.Error("helper ipc decode failed", baseAttrs("status", resp.StatusCode, "error", err)...)
 			return err
 		}
 	}
+	okAttrs := baseAttrs("status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+	okAttrs = append(okAttrs, ipcResponseAttrs(respBody)...)
 	if quiet {
-		slog.Debug("helper ipc ok", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+		slog.Debug("helper ipc ok", okAttrs...)
 	} else {
-		slog.Info("helper ipc ok", "method", method, "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+		slog.Info("helper ipc ok", okAttrs...)
 	}
 	return nil
 }

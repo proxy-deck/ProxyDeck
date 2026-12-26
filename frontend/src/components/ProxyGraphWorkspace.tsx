@@ -2894,10 +2894,15 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     <div className="flex flex-col h-full min-h-0 w-full">
       {/* Top Breadcrumb & Toolbar */}
       <div
-        className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 border-b flex-wrap"
+        className="shrink-0 flex items-stretch border-b"
         style={{ backgroundColor: token.colorBgContainer, borderColor: token.colorBorderSecondary }}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+        <div
+          className={`shrink-0 py-2 flex items-center ${
+            leftOpen && !isReadOnly ? 'w-[276px] px-3 border-r' : 'pl-3'
+          }`}
+          style={leftOpen && !isReadOnly ? { borderColor: token.colorBorderSecondary } : undefined}
+        >
           <Button
             size="small"
             icon={<ArrowLeft className="w-3.5 h-3.5" />}
@@ -2905,7 +2910,11 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           >
             {breadcrumbs.length > 1 ? '返回上一级' : '返回列表'}
           </Button>
-          <div className="flex items-center gap-1 text-xs min-w-0 flex-wrap">
+        </div>
+
+        <div className="flex-1 min-w-0 flex items-center justify-between gap-3 px-3 py-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="flex items-center gap-1.5 text-sm min-w-0 flex-wrap">
             <button
               type="button"
               className="opacity-65 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0"
@@ -2918,20 +2927,20 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               const isLast = idx === breadcrumbs.length - 1;
               return (
                 <React.Fragment key={`${b.id}-${idx}`}>
-                  <ChevronRight className="w-3 h-3 opacity-40 shrink-0" />
+                  <ChevronRight className="w-3.5 h-3.5 opacity-40 shrink-0" />
                   <button
                     type="button"
                     disabled={isLast}
-                    className={`inline-flex items-center gap-1 bg-transparent border-0 p-0 max-w-[160px] truncate ${
+                    className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 max-w-[220px] truncate ${
                       isLast ? 'font-semibold cursor-default' : 'opacity-70 hover:opacity-100 cursor-pointer'
                     }`}
                     style={{ color: isLast ? token.colorText : token.colorTextSecondary }}
                     onClick={() => !isLast && navigateWithAutoSave(() => onNavigateToBreadcrumb(idx))}
                   >
                     {b.kind === 'chain' ? (
-                      <GitBranch className="w-3 h-3 text-[#722ed1] shrink-0" />
+                      <GitBranch className="w-4 h-4 text-[#722ed1] shrink-0" />
                     ) : (
-                      <Scale className="w-3 h-3 text-[#0891b2] shrink-0" />
+                      <Scale className="w-4 h-4 text-[#0891b2] shrink-0" />
                     )}
                     <span className="truncate">{isLast ? draft.name : b.name}</span>
                   </button>
@@ -3224,6 +3233,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               onClick={() => setRightOpen((v) => !v)}
             />
           </Tooltip>
+        </div>
         </div>
       </div>
 

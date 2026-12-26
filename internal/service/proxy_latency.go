@@ -63,10 +63,30 @@ func (s *ProxyService) requireHelper() error {
 	return nil
 }
 
-func (s *ProxyService) testOneLatency(id string, method string, testURL string) model.LatencyResult {
+func (s *ProxyService) latencyTargetLogAttrs(id string) []any {
+	cfg := s.store.Get()
+	for _, p := range cfg.Proxies {
+		if p.ID == id {
+			return []any{"node_id", id, "node", p.Name}
+		}
+	}
+	for _, g := range cfg.ProxyGraphs {
+		if g.ID == id {
+			return []any{"graph_id", id, "graph", g.Name}
+		}
+	}
+	return []any{"node_id", id}
+}
+
+func (s *ProxyService) testOneLatency(id string, method string, testURL string, extraAttrs ...any) model.LatencyResult {
 	timeout := s.latencyTestTimeoutForProxy(id)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 	defer cancel()
+	attrs := s.latencyTargetLogAttrs(id)
+	if len(extraAttrs) > 0 {
+		attrs = append(attrs, extraAttrs...)
+	}
+	ctx = daemon.WithIPCLogAttrs(ctx, attrs...)
 	results, err := s.helper.TestProxyLatencyWithOptions(ctx, []string{id}, 1, method, testURL, timeout)
 	if err != nil || len(results) != 1 {
 		return timeoutLatencyResult(id, err)
@@ -106,6 +126,7 @@ func (s *ProxyService) TestURL(proxyID string, testURL string, timeoutSec int) m
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 		defer cancel()
+		ctx = daemon.WithIPCLogAttrs(ctx, s.latencyTargetLogAttrs(proxyID)...)
 		results, err := s.helper.TestProxyLatencyWithOptions(ctx, []string{proxyID}, 1, "http", testURL, timeout)
 		if err == nil && len(results) == 1 {
 			return results[0]
@@ -134,7 +155,7 @@ func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) ([]model.L
 	return s.runLatencyBatchWithOptions(ids, concurrency, "http", testURL)
 }
 
-func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int, method string, testURL string) ([]model.LatencyResult, error) {
+func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int, method string, testURL string, extraAttrs ...any) ([]model.LatencyResult, error) {
 	if len(ids) == 0 {
 		return []model.LatencyResult{}, nil
 	}
@@ -174,7 +195,7 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 			defer wg.Done()
 			for idx := range jobs {
 				id := ids[idx]
-				res := s.testOneLatency(id, method, testURL)
+				res := s.testOneLatency(id, method, testURL, extraAttrs...)
 				res.LastTestedAt = time.Now().Unix()
 				results[idx] = res
 				s.persistLatencies([]model.LatencyResult{res})
@@ -313,7 +334,7 @@ func (s *ProxyService) StartGraphProber() {
 					}
 
 					if len(proxyIDs) > 0 {
-						_, _ = s.runLatencyBatchWithOptions(proxyIDs, 8, method, probeURL)
+						_, _ = s.runLatencyBatchWithOptions(proxyIDs, 8, method, probeURL, "graph_id", g.ID, "graph", g.Name)
 					}
 					for _, sgID := range subGraphIDs {
 						_, _ = s.testGraphWithOptions(sgID, method, probeURL, timeout)
