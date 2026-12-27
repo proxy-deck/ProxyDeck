@@ -73,12 +73,34 @@ func (s *ProxyService) SetEventEmitter(emit func(name string, data any)) {
 
 func (s *ProxyService) RebuildRegistry() error {
 	s.reparseSavedRawNodes()
+	s.migrateLegacyNodeIDs()
 	cfg := s.store.Get()
 	err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGraphs, cfg.Subscriptions)
 	if s.onChange != nil {
 		s.onChange()
 	}
 	return err
+}
+
+// migrateLegacyNodeIDs upgrades saved references pointing at old index-based
+// subscription node IDs (pre-idx-removal format) to the current stable IDs.
+func (s *ProxyService) migrateLegacyNodeIDs() {
+	cfg := s.store.Get()
+	remap := buildLegacyNodeIDRemap(&cfg)
+	if len(remap) == 0 {
+		return
+	}
+	migrated := 0
+	if err := s.store.Update(func(c *model.Config) error {
+		migrated = remapProxyIDReferences(c, remap)
+		return nil
+	}); err != nil {
+		slog.Warn("legacy node ID migration failed", "error", err)
+		return
+	}
+	if migrated > 0 {
+		slog.Info("migrated legacy subscription node ID references", "count", migrated)
+	}
 }
 
 // reparseSavedRawNodes automatically upgrades previously unsupported nodes

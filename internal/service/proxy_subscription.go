@@ -18,6 +18,237 @@ func proxyMatchKey(p model.ProxyNode) string {
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%d", strings.ToUpper(p.Protocol), p.Name, p.Host, p.Port)
 }
 
+func isStaticTarget(id string) bool {
+	if id == "" {
+		return true
+	}
+	return strings.EqualFold(id, "DIRECT") || strings.EqualFold(id, "REJECT")
+}
+
+func collectMissingProxyRefs(cfg *model.Config) map[string]struct{} {
+	existing := make(map[string]struct{}, len(cfg.Proxies))
+	for _, p := range cfg.Proxies {
+		if p.ID != "" {
+			existing[p.ID] = struct{}{}
+		}
+	}
+	missing := make(map[string]struct{})
+	check := func(id string) {
+		if isStaticTarget(id) || !strings.HasPrefix(id, "sub-") {
+			return
+		}
+		if strings.HasPrefix(id, "sub-graph:") || strings.HasPrefix(id, "sub-group:") || strings.HasPrefix(id, "sub-policy:") || strings.HasPrefix(id, "sub-pg:") {
+			return
+		}
+		if _, ok := existing[id]; !ok {
+			missing[id] = struct{}{}
+		}
+	}
+	for _, g := range cfg.ProxyGraphs {
+		for _, n := range g.Nodes {
+			if n.Kind == model.CanvasNodeKindProxy || n.Kind == "" {
+				check(n.TargetID)
+			}
+		}
+	}
+	for _, grp := range cfg.ProxyGroups {
+		for _, m := range grp.Members {
+			check(m)
+		}
+	}
+	for _, r := range cfg.Rules {
+		check(r.Target)
+		check(r.OverrideTarget)
+		check(r.FallbackTarget)
+	}
+	for _, sub := range cfg.Subscriptions {
+		check(sub.ProxyID)
+	}
+	check(cfg.DNS.DohProxyID)
+	return missing
+}
+
+// buildLegacyNodeIDRemap matches missing references using the old index-based
+// node ID formula (sha1(subID|name|host|port|idx)) against current proxies.
+// Ambiguous collisions (multiple current proxies matching one legacy ID) are skipped.
+func buildLegacyNodeIDRemap(cfg *model.Config) map[string]string {
+	missing := collectMissingProxyRefs(cfg)
+	if len(missing) == 0 {
+		return nil
+	}
+	subCounts := make(map[string]int)
+	for _, p := range cfg.Proxies {
+		if p.SubscriptionID != "" {
+			subCounts[p.SubscriptionID]++
+		}
+	}
+	remap := make(map[string]string)
+	ambiguous := make(map[string]bool)
+	for _, p := range cfg.Proxies {
+		if p.SubscriptionID == "" || p.ID == "" {
+			continue
+		}
+		maxIdx := subCounts[p.SubscriptionID] + 64
+		if maxIdx < 256 {
+			maxIdx = 256
+		}
+		for idx := 0; idx < maxIdx; idx++ {
+			legacyID := subscription.LegacyNodeID(p.SubscriptionID, p.Name, p.Host, p.Port, idx)
+			if _, ok := missing[legacyID]; !ok {
+				continue
+			}
+			if ambiguous[legacyID] {
+				continue
+			}
+			if prev, exists := remap[legacyID]; exists && prev != p.ID {
+				delete(remap, legacyID)
+				ambiguous[legacyID] = true
+				continue
+			}
+			remap[legacyID] = p.ID
+		}
+	}
+	if len(remap) == 0 {
+		return nil
+	}
+	return remap
+}
+
+// buildSyncNodeIDRemap maps removed proxy IDs from the previous subscription snapshot
+// to replacement IDs in the newly fetched snapshot:
+//  1. Exact match by (subscriptionID, name, host, port) — covers legacy idx-based IDs.
+//  2. Fallback by unique exact name within the same subscription — covers host/port changes.
+func buildSyncNodeIDRemap(prevNodes, nextNodes []model.ProxyNode) map[string]string {
+	if len(prevNodes) == 0 || len(nextNodes) == 0 {
+		return nil
+	}
+	nextIDs := make(map[string]struct{}, len(nextNodes))
+	type endpointKey struct {
+		subID string
+		name  string
+		host  string
+		port  int
+	}
+	nextByEndpoint := make(map[endpointKey]string, len(nextNodes))
+	endpointDup := make(map[endpointKey]bool)
+	nextNameCount := make(map[string]int, len(nextNodes))
+	nextByName := make(map[string]string, len(nextNodes))
+
+	for _, n := range nextNodes {
+		if n.ID == "" {
+			continue
+		}
+		nextIDs[n.ID] = struct{}{}
+		ek := endpointKey{subID: n.SubscriptionID, name: n.Name, host: n.Host, port: n.Port}
+		if prevID, exists := nextByEndpoint[ek]; exists && prevID != n.ID {
+			endpointDup[ek] = true
+		} else {
+			nextByEndpoint[ek] = n.ID
+		}
+		if n.Name != "" {
+			nextNameCount[n.Name]++
+			nextByName[n.Name] = n.ID
+		}
+	}
+
+	remap := make(map[string]string)
+	var unmappedPrev []model.ProxyNode
+	prevNameCount := make(map[string]int)
+
+	for _, p := range prevNodes {
+		if p.ID == "" {
+			continue
+		}
+		if _, alive := nextIDs[p.ID]; alive {
+			continue
+		}
+		ek := endpointKey{subID: p.SubscriptionID, name: p.Name, host: p.Host, port: p.Port}
+		if !endpointDup[ek] {
+			if newID, ok := nextByEndpoint[ek]; ok && newID != p.ID {
+				remap[p.ID] = newID
+				continue
+			}
+		}
+		unmappedPrev = append(unmappedPrev, p)
+		if p.Name != "" {
+			prevNameCount[p.Name]++
+		}
+	}
+
+	// Fallback: unique exact name match covers host/port rotation by the provider.
+	for _, p := range unmappedPrev {
+		if p.Name == "" {
+			continue
+		}
+		if prevNameCount[p.Name] == 1 && nextNameCount[p.Name] == 1 {
+			if newID := nextByName[p.Name]; newID != "" && newID != p.ID {
+				remap[p.ID] = newID
+			}
+		}
+	}
+	if len(remap) == 0 {
+		return nil
+	}
+	return remap
+}
+
+// remapProxyIDReferences replaces old proxy IDs across graphs, groups, rules,
+// subscriptions, and DNS settings. Returns the number of replaced references.
+func remapProxyIDReferences(cfg *model.Config, remap map[string]string) int {
+	if len(remap) == 0 {
+		return 0
+	}
+	replaced := 0
+	swap := func(id string) (string, bool) {
+		if isStaticTarget(id) {
+			return id, false
+		}
+		if next, ok := remap[id]; ok && next != "" && next != id {
+			replaced++
+			return next, true
+		}
+		return id, false
+	}
+	for i := range cfg.ProxyGraphs {
+		for j := range cfg.ProxyGraphs[i].Nodes {
+			n := &cfg.ProxyGraphs[i].Nodes[j]
+			if n.Kind == model.CanvasNodeKindProxy || n.Kind == "" {
+				if next, ok := swap(n.TargetID); ok {
+					n.TargetID = next
+				}
+			}
+		}
+	}
+	for i := range cfg.ProxyGroups {
+		for j := range cfg.ProxyGroups[i].Members {
+			if next, ok := swap(cfg.ProxyGroups[i].Members[j]); ok {
+				cfg.ProxyGroups[i].Members[j] = next
+			}
+		}
+	}
+	for i := range cfg.Rules {
+		r := &cfg.Rules[i]
+		if next, ok := swap(r.Target); ok {
+			r.Target = next
+		}
+		if next, ok := swap(r.OverrideTarget); ok {
+			r.OverrideTarget = next
+		}
+		if next, ok := swap(r.FallbackTarget); ok {
+			r.FallbackTarget = next
+		}
+	}
+	for i := range cfg.Subscriptions {
+		if next, ok := swap(cfg.Subscriptions[i].ProxyID); ok {
+			cfg.Subscriptions[i].ProxyID = next
+		}
+	}
+	if next, ok := swap(cfg.DNS.DohProxyID); ok {
+		cfg.DNS.DohProxyID = next
+	}
+	return replaced
+}
+
 func mergePreservedLatencies(existing []model.ProxyNode, incoming []model.ProxyNode) []model.ProxyNode {
 	type cachedState struct {
 		latency      int
@@ -311,6 +542,11 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 			cleanNodes[i].Status = "unknown"
 		}
 		cfg.Proxies = append(kept, cleanNodes...)
+		if remap := buildSyncNodeIDRemap(prevSubSnapshot, cleanNodes); len(remap) > 0 {
+			if migrated := remapProxyIDReferences(cfg, remap); migrated > 0 {
+				slog.Info("remapped subscription node references on sync", "sub_id", id, "name", target.Name, "count", migrated)
+			}
+		}
 		return nil
 	})
 	if err != nil {

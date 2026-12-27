@@ -242,6 +242,14 @@ func makeNodeID(subID string, name string, host string, port int, _ int) string 
 	return fmt.Sprintf("sub-%s-%s", shortHash(subID), hex.EncodeToString(h[:4]))
 }
 
+// LegacyNodeID computes the pre-index-free subscription node ID format
+// (which included the node's position idx in the subscription list).
+// Used solely to migrate existing references saved before makeNodeID dropped idx.
+func LegacyNodeID(subID string, name string, host string, port int, idx int) string {
+	h := sha1.Sum([]byte(fmt.Sprintf("%s|%s|%s|%d|%d", subID, name, host, port, idx)))
+	return fmt.Sprintf("sub-%s-%s", shortHash(subID), hex.EncodeToString(h[:4]))
+}
+
 func shortHash(s string) string {
 	h := sha1.Sum([]byte(s))
 	return hex.EncodeToString(h[:3])
