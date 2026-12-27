@@ -263,6 +263,9 @@ func TestBuildAndSyncSubscriptionGraphsFiltersSelectAndFallback(t *testing.T) {
 	if !ok || auto.Kind != GraphKindLoadBalance || auto.LoadBalance == nil || auto.LoadBalance.Strategy != "lowest-latency" || auto.LoadBalance.ToleranceMs != 50 {
 		t.Fatalf("unexpected url-test graph: %+v", auto)
 	}
+	if auto.Probe == nil || auto.Probe.IntervalSec != 300 || auto.LoadBalance.ProbeIntervalSec != 300 {
+		t.Fatalf("expected url-test probe interval 300 preserved, got probe=%+v lb=%+v", auto.Probe, auto.LoadBalance)
+	}
 	// select reference inside url-test must be filtered out -> only HK-1 and JP-1 remain
 	if len(auto.Nodes) != 2 {
 		t.Fatalf("expected 2 nodes in url-test graph, got %d: %+v", len(auto.Nodes), auto.Nodes)

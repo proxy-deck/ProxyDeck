@@ -768,10 +768,14 @@ func BuildSubscriptionGraphs(sub Subscription, allProxies []ProxyNode) []ProxyGr
 			Edges:          make([]GraphEdge, 0, len(sg.Proxies)*2),
 		}
 
+		interval := sg.Interval
+		if interval < 0 {
+			interval = 0
+		}
 		pg.Probe = &GraphProbeConfig{
 			Method:      "http",
 			URL:         strings.TrimSpace(sg.URL),
-			IntervalSec: 0,
+			IntervalSec: interval,
 		}
 		if kind == GraphKindLoadBalance {
 			strat := "lowest-latency"
@@ -788,7 +792,7 @@ func BuildSubscriptionGraphs(sub Subscription, allProxies []ProxyNode) []ProxyGr
 			}
 			pg.LoadBalance = &LoadBalanceConfig{
 				Strategy:         strat,
-				ProbeIntervalSec: 0, // manual/reuse node latencies to avoid unintended background bursts across large subscriptions
+				ProbeIntervalSec: interval,
 				ProbeMethod:      "http",
 				ProbeURL:         strings.TrimSpace(sg.URL),
 				ToleranceMs:      tol,
