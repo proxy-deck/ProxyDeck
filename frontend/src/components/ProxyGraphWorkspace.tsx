@@ -109,8 +109,8 @@ import {
   wouldCreateCycle,
 } from '../utils/graph';
 import { zhCollator } from '../utils/sort';
-import { latencyColorClass, protocolColor } from '../utils/format';
-import { useI18n } from '../i18n';
+import { latencyColorClass, latencyErrorLabel, protocolColor } from '../utils/format';
+import { useI18n, type TFunction } from '../i18n';
 
 // ---------- Custom React Flow Node Data ----------
 
@@ -178,6 +178,7 @@ interface InnerProxyCardData extends Record<string, unknown> {
   subtitle: string;
   protocol?: string;
   latency?: number;
+  lastError?: string;
   missing: boolean;
   isLBParent: boolean;
   isActiveBranch: boolean;
@@ -186,6 +187,18 @@ interface InnerProxyCardData extends Record<string, unknown> {
   sourcePosition?: Position;
   targetPosition?: Position;
 }
+
+const renderNodeErrorTooltip = (rawError: string, tr: TFunction) => (
+  <div className="max-w-[360px] space-y-1">
+    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-rose-400">
+      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+      <span>{latencyErrorLabel(rawError, tr)}</span>
+    </div>
+    <div className="font-mono text-[11px] leading-relaxed break-all text-white/90">
+      {rawError}
+    </div>
+  </div>
+);
 
 const MAX_EXPAND_DEPTH = 4;
 
@@ -313,6 +326,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
   const { t } = useI18n();
   const {
     canvasNode,
+    proxy,
     displayName,
     subtitle,
     protocol,
@@ -343,6 +357,12 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
     !isSpecialDirect &&
     !isSpecialReject &&
     ((isLBParent && isFailedNode) || (!isFailedNode && latency !== undefined && latency < 0));
+  const rawError = isFailedNode
+    ? (testStatus?.error || proxy?.lastError || '').trim()
+    : isTimedOut
+    ? (proxy?.lastError || '').trim()
+    : '';
+  const errorShortLabel = rawError ? latencyErrorLabel(rawError, t) : t('common.timeout');
 
   const borderColor = isFailedRed
     ? token.colorError
@@ -372,7 +392,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
     ? '0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent)'
     : undefined;
 
-  return (
+  const cardBody = (
     <div
       className={`w-[216px] rounded-[10px] border px-3 py-2.5 transition-all ${
         isTestingNode ? 'graph-node-testing' : isFailedRed ? 'graph-node-failed' : ''
@@ -483,39 +503,44 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
             {testStatus!.latency}ms
           </span>
         ) : isFailedNode && isLBParent ? (
-          <span className="font-mono text-[11px] tabular-nums shrink-0 opacity-65">
-            {t('common.timeout')}
+          <span
+            className={`font-mono text-[11px] tabular-nums shrink-0 opacity-75 ${
+              rawError ? 'underline decoration-dotted underline-offset-2' : ''
+            }`}
+          >
+            {errorShortLabel}
           </span>
         ) : !missing && !isSpecialDirect && !isSpecialReject && latency !== undefined ? (
-          <span className={`font-mono text-[11px] tabular-nums shrink-0 ${latencyColorClass(latency)}`}>
-            {latency > 0 ? `${latency}ms` : latency < 0 ? t('common.timeout') : '—'}
+          <span
+            className={`font-mono text-[11px] tabular-nums shrink-0 ${latencyColorClass(latency)} ${
+              latency < 0 && rawError ? 'underline decoration-dotted underline-offset-2' : ''
+            }`}
+          >
+            {latency > 0 ? `${latency}ms` : latency < 0 ? errorShortLabel : '—'}
           </span>
         ) : null}
       </div>
 
-      {isFailedRed && testStatus?.error && (
-        <Tooltip
-          title={
-            <div className="max-w-[360px] break-all font-mono text-[11px]">
-              {testStatus.error}
-            </div>
-          }
+      {isFailedRed && rawError && (
+        <div
+          className="mt-1.5 rounded-[5px] border px-1.5 py-1 text-[10px] font-mono leading-tight line-clamp-2 break-all"
+          style={{
+            backgroundColor: 'rgba(239, 68, 68, 0.08)',
+            borderColor: token.colorErrorBorder,
+            color: token.colorErrorText,
+          }}
         >
-          <div
-            className="mt-1.5 rounded-[5px] border px-1.5 py-1 text-[10px] font-mono leading-tight line-clamp-2 break-all"
-            style={{
-              backgroundColor: 'rgba(239, 68, 68, 0.08)',
-              borderColor: token.colorErrorBorder,
-              color: token.colorErrorText,
-            }}
-          >
-            {testStatus.error}
-          </div>
-        </Tooltip>
+          {rawError}
+        </div>
       )}
       <Handle type="source" position={sourcePosition} />
     </div>
   );
+
+  if (rawError) {
+    return <Tooltip title={renderNodeErrorTooltip(rawError, t)}>{cardBody}</Tooltip>;
+  }
+  return cardBody;
 };
 
 const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = ({
@@ -587,8 +612,13 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
     : undefined;
 
   const lat = isPassedNode && (testStatus?.latency || 0) > 0 ? testStatus!.latency! : subState?.latency ?? 0;
+  const rawError = isFailedNode
+    ? (testStatus?.error || subState?.error || '').trim()
+    : isTimedOut
+    ? (subState?.error || '').trim()
+    : '';
 
-  return (
+  const cardBody = (
     <div
       className={`w-[248px] rounded-[10px] border-2 px-3 py-2.5 transition-all ${
         isTestingNode ? 'graph-node-testing' : isFailedRed ? 'graph-node-failed' : ''
@@ -686,25 +716,17 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
         )}
       </div>
 
-      {isFailedNode && testStatus?.error && (
-        <Tooltip
-          title={
-            <div className="max-w-[360px] break-all font-mono text-[11px]">
-              {testStatus.error}
-            </div>
-          }
+      {isFailedNode && rawError && (
+        <div
+          className="mt-1.5 rounded-[5px] border px-1.5 py-1 text-[10px] font-mono leading-tight line-clamp-2 break-all"
+          style={{
+            backgroundColor: 'rgba(239, 68, 68, 0.08)',
+            borderColor: token.colorErrorBorder,
+            color: token.colorErrorText,
+          }}
         >
-          <div
-            className="mt-1.5 rounded-[5px] border px-1.5 py-1 text-[10px] font-mono leading-tight line-clamp-2 break-all"
-            style={{
-              backgroundColor: 'rgba(239, 68, 68, 0.08)',
-              borderColor: token.colorErrorBorder,
-              color: token.colorErrorText,
-            }}
-          >
-            {testStatus.error}
-          </div>
-        </Tooltip>
+          {rawError}
+        </div>
       )}
 
       <div
@@ -713,7 +735,7 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
       >
         <span className="tabular-nums truncate">
           {subGraph ? t('proxies.nodeCount', { n: subGraph.nodes.length }) : '—'}
-          {lat > 0 ? ` · ${lat}ms` : lat < 0 ? ` · ${t('common.timeout')}` : ''}
+          {lat > 0 ? ` · ${lat}ms` : lat < 0 ? ` · ${rawError ? latencyErrorLabel(rawError, t) : t('common.timeout')}` : ''}
         </span>
         {!missing && subGraph && (
           <div className="flex items-center gap-2 shrink-0">
@@ -750,6 +772,11 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
       <Handle type="source" position={sourcePosition} style={{ backgroundColor: isFailedNode ? token.colorError : accent }} />
     </div>
   );
+
+  if (rawError) {
+    return <Tooltip title={renderNodeErrorTooltip(rawError, t)}>{cardBody}</Tooltip>;
+  }
+  return cardBody;
 };
 
 const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
@@ -990,6 +1017,7 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
     subtitle,
     protocol,
     latency,
+    lastError,
     missing,
     isLBParent,
     isActiveBranch,
@@ -1015,6 +1043,12 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
     !isSpecialReject &&
     latency !== undefined &&
     latency < 0;
+  const rawError = isFailedNode
+    ? (testStatus?.error || lastError || '').trim()
+    : isTimedOut
+    ? (lastError || '').trim()
+    : '';
+  const errorShortLabel = rawError ? latencyErrorLabel(rawError, t) : t('common.timeout');
 
   const borderColor = isFailedNode
     ? token.colorError
@@ -1099,8 +1133,12 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
               {t('graph.statusFailed')}
             </span>
           ) : !missing && !isSpecialDirect && !isSpecialReject && latency !== undefined ? (
-            <span className={`font-mono text-[10px] tabular-nums ${latencyColorClass(latency)}`}>
-              {latency > 0 ? `${latency}ms` : latency < 0 ? t('common.timeout') : '—'}
+            <span
+              className={`font-mono text-[10px] tabular-nums ${latencyColorClass(latency)} ${
+                latency < 0 && rawError ? 'underline decoration-dotted underline-offset-2' : ''
+              }`}
+            >
+              {latency > 0 ? `${latency}ms` : latency < 0 ? errorShortLabel : '—'}
             </span>
           ) : null}
         </div>
@@ -1137,12 +1175,8 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
     </div>
   );
 
-  if (isFailedNode && testStatus?.error) {
-    return (
-      <Tooltip title={<div className="max-w-[320px] break-all font-mono text-[11px]">{testStatus.error}</div>}>
-        {cardBody}
-      </Tooltip>
-    );
+  if ((isFailedNode || isTimedOut) && rawError) {
+    return <Tooltip title={renderNodeErrorTooltip(rawError, t)}>{cardBody}</Tooltip>;
   }
   return cardBody;
 };
@@ -1777,6 +1811,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 : subInfo?.subtitle || t('graphUtil.missingNode'),
               protocol: isDirect ? 'DIRECT' : isReject ? 'REJECT' : p?.protocol || subInfo?.protocol,
               latency: p?.latency,
+              lastError: p?.lastError,
               missing,
               isLBParent: sgIsLB,
               isActiveBranch,
@@ -4469,7 +4504,19 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
                   {(() => {
                     const st = nodeTestMap[`${draft.id}:${selectedNode.id}`];
-                    if (st?.status !== 'failed' || !st.error) return null;
+                    const p = selectedNode.kind !== 'graph' ? proxyMap.get(selectedNode.targetId) : undefined;
+                    const sgState = selectedNode.kind === 'graph' ? runtimeStates[selectedNode.targetId] : undefined;
+                    const errText =
+                      st?.status === 'failed'
+                        ? (st.error || p?.lastError || sgState?.error || '').trim()
+                        : st?.status === 'passed' || st?.status === 'testing'
+                        ? ''
+                        : p && p.latency < 0
+                        ? (p.lastError || '').trim()
+                        : sgState && sgState.latency < 0
+                        ? (sgState.error || '').trim()
+                        : '';
+                    if (!errText) return null;
                     return (
                       <div
                         className="p-2.5 rounded-[8px] border space-y-2"
@@ -4482,12 +4529,12 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold inline-flex items-center gap-1">
                             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            {t('graph.troubleshoot')}
+                            {t('graph.troubleshoot')} · {latencyErrorLabel(errText, t)}
                           </span>
-                          <CopyButton text={st.error} label={t('graph.copyError')} />
+                          <CopyButton text={errText} label={t('graph.copyError')} />
                         </div>
                         <div className="font-mono text-[11px] break-all leading-relaxed select-text">
-                          {st.error}
+                          {errText}
                         </div>
                         <Button
                           size="small"

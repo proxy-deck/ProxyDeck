@@ -106,10 +106,29 @@ export const latencyErrorLabel = (errorText?: string, tr: TFunction = t): string
   const raw = (errorText || '').trim();
   if (!raw) return tr('error.failed');
   const s = raw.toLowerCase();
-  if (s.includes('timeout') || s.includes('deadline exceeded')) return tr('error.timeout');
-  if (s.includes('connection reset')) return tr('error.connectionReset');
-  if (s.includes('connection refused')) return tr('error.connectionRefused');
-  if (s.includes('broken pipe') || /\beof\b/.test(s)) return tr('error.connectionClosed');
+  if (
+    s.includes('timeout') ||
+    s.includes('timed out') ||
+    s.includes('deadline exceeded') ||
+    s.includes('did not properly respond') ||
+    raw.includes('超时')
+  ) {
+    return tr('error.timeout');
+  }
+  if (s.includes('connection reset') || s.includes('forcibly closed')) {
+    return tr('error.connectionReset');
+  }
+  if (s.includes('connection refused') || s.includes('actively refused')) {
+    return tr('error.connectionRefused');
+  }
+  if (
+    s.includes('broken pipe') ||
+    s.includes('connection was aborted') ||
+    s.includes('connection abort') ||
+    /\beof\b/.test(s)
+  ) {
+    return tr('error.connectionClosed');
+  }
   if (s.includes('no such host') || s.includes('lookup ')) return tr('error.dnsFailed');
   if (s.includes('x509') || s.includes('certificate') || s.includes('tls')) return tr('error.tlsError');
   if (
@@ -123,7 +142,14 @@ export const latencyErrorLabel = (errorText?: string, tr: TFunction = t): string
   if (s.includes('authentication failed') || s.includes('unauthorized') || s.includes('forbidden')) {
     return tr('error.authFailed');
   }
-  if (s.includes('unreachable')) return tr('error.unreachable');
+  if (
+    s.includes('unreachable') ||
+    s.includes('no route to host') ||
+    s.includes('host is down') ||
+    s.includes('network is down')
+  ) {
+    return tr('error.unreachable');
+  }
   const httpMatch = raw.match(/\bHTTP\s+(\d{3})\b/i);
   if (httpMatch) return `HTTP ${httpMatch[1]}`;
   return tr('error.failed');
