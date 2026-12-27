@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Tooltip } from './ui';
 import { Check, Copy } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 const copyTextFallback = (text: string) => {
   const textarea = document.createElement('textarea');
@@ -19,8 +20,10 @@ interface CopyButtonProps {
   label?: string;
 }
 
-export const CopyButton: React.FC<CopyButtonProps> = ({ text, label = '复制' }) => {
+export const CopyButton: React.FC<CopyButtonProps> = ({ text, label }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const resolvedLabel = label ?? t('common.copy');
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -38,11 +41,11 @@ export const CopyButton: React.FC<CopyButtonProps> = ({ text, label = '复制' }
   };
 
   return (
-    <Tooltip title={copied ? '已复制' : label}>
+    <Tooltip title={copied ? t('common.copied') : resolvedLabel}>
       <button
         type="button"
         onClick={handleCopy}
-        aria-label={label}
+        aria-label={resolvedLabel}
         className="inline-flex items-center justify-center rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer transition-opacity shrink-0"
         style={{ color: 'inherit', background: 'none', border: 0 }}
       >

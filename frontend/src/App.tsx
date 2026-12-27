@@ -10,6 +10,7 @@ import { RuleModal } from './views/RuleModal';
 import { buildDevMockData } from './constants/devMockData';
 import { flagFontFamily, flagFontStack } from './constants/flagFonts';
 import { useConfigStore, useProxiesWithLatency, useTelemetryStore, useUIStore } from './stores';
+import { useI18n } from './i18n';
 
 const RulesView = lazy(() =>
   import('./views/RulesView').then((m) => ({ default: m.RulesView }))
@@ -24,11 +25,14 @@ const SettingsView = lazy(() =>
   import('./views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 
-const ViewLoadingFallback: React.FC = () => (
-  <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
-    正在加载页面...
-  </div>
-);
+const ViewLoadingFallback: React.FC = () => {
+  const { t } = useI18n();
+  return (
+    <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
+      {t('common.loadView')}
+    </div>
+  );
+};
 import type {
   ConnectionsSubTab,
   DnsSubTab,
@@ -109,6 +113,7 @@ const TelemetryLogPoller: React.FC = () => {
 
 /** Sub-nav bar isolated from ProxyDeckShell so telemetry count ticks never re-render the shell. */
 const AppSubNavBar: React.FC = () => {
+  const { t } = useI18n();
   const activeNav = useUIStore((s) => s.activeNav);
   const proxySubTab = useUIStore((s) => s.proxySubTab);
   const connSubTab = useUIStore((s) => s.connSubTab);
@@ -148,9 +153,9 @@ const AppSubNavBar: React.FC = () => {
     if (activeNav === 'proxies') {
       return {
         items: [
-          { key: 'subs', label: 'Clash 订阅源', count: subscriptions.length },
-          { key: 'nodes', label: '代理节点', count: proxiesCount },
-          { key: 'groups', label: '代理编排', count: proxyGraphsCount },
+          { key: 'subs', label: t('subnav.subs'), count: subscriptions.length },
+          { key: 'nodes', label: t('subnav.nodes'), count: proxiesCount },
+          { key: 'groups', label: t('subnav.groups'), count: proxyGraphsCount },
         ],
         activeKey: proxySubTab,
         onSelect: (key) => {
@@ -164,7 +169,7 @@ const AppSubNavBar: React.FC = () => {
     }
     if (activeNav === 'rules') {
       return {
-        items: [{ key: 'rules', label: '分流规则引擎', count: rulesCount }],
+        items: [{ key: 'rules', label: t('subnav.rules'), count: rulesCount }],
         activeKey: 'rules',
         onSelect: () => {},
       };
@@ -172,8 +177,8 @@ const AppSubNavBar: React.FC = () => {
     if (activeNav === 'connections') {
       return {
         items: [
-          { key: 'active', label: '活跃连接', count: activeConnCount },
-          { key: 'logs', label: '连接日志', count: connLogAllTotal },
+          { key: 'active', label: t('subnav.connActive'), count: activeConnCount },
+          { key: 'logs', label: t('subnav.connLogs'), count: connLogAllTotal },
         ],
         activeKey: connSubTab,
         onSelect: (key) => setConnSubTab(key as ConnectionsSubTab),
@@ -182,10 +187,10 @@ const AppSubNavBar: React.FC = () => {
     if (activeNav === 'dns') {
       return {
         items: [
-          { key: 'logs', label: 'DNS 请求日志', count: dnsLogAllTotal },
-          { key: 'cache', label: '本地 DNS 缓存', count: dnsCacheCount },
-          { key: 'static', label: '固定 DNS 解析', count: staticDnsCount },
-          { key: 'exclude', label: '排除域名', count: excludedDomainsCount },
+          { key: 'logs', label: t('subnav.dnsLogs'), count: dnsLogAllTotal },
+          { key: 'cache', label: t('subnav.dnsCache'), count: dnsCacheCount },
+          { key: 'static', label: t('subnav.dnsStatic'), count: staticDnsCount },
+          { key: 'exclude', label: t('subnav.dnsExclude'), count: excludedDomainsCount },
         ],
         activeKey: dnsSubTab,
         onSelect: (key) => setDnsSubTab(key as DnsSubTab),
@@ -211,6 +216,7 @@ const AppSubNavBar: React.FC = () => {
     setProxySubTab,
     setConnSubTab,
     setDnsSubTab,
+    t,
   ]);
 
   if (!subNav) return null;
@@ -242,6 +248,7 @@ const ConnectedConnectionsView: React.FC<{
   resolveTargetColor: (id: string) => string;
 }> = ({ resolveTargetLabel, resolveTargetColor }) => {
   const { message } = useApp();
+  const { t } = useI18n();
   const activeTab = useUIStore((s) => s.connSubTab);
   const setPresetRuleDraft = useUIStore((s) => s.setPresetRuleDraft);
   const dnsMode = useConfigStore((s) => s.dnsConfig.mode);
@@ -313,9 +320,9 @@ const ConnectedConnectionsView: React.FC<{
             await api.conn.close(id);
             setConnections(await api.conn.listActive());
           }
-          message.info('已断开该连接');
+          message.info(t('app.connClosed'));
         } catch (err) {
-          message.error(`断开连接失败：${formatErr(err)}`);
+          message.error(t('app.connCloseFailed', { error: formatErr(err) }));
         }
       }}
       onCloseAll={async () => {
@@ -324,9 +331,9 @@ const ConnectedConnectionsView: React.FC<{
             await api.conn.closeAll();
             setConnections([]);
           }
-          message.info('已断开全部活跃连接');
+          message.info(t('app.connClosedAll'));
         } catch (err) {
-          message.error(`断开全部连接失败：${formatErr(err)}`);
+          message.error(t('app.connCloseAllFailed', { error: formatErr(err) }));
         }
       }}
       onKillProcess={async (conn) => {
@@ -334,9 +341,9 @@ const ConnectedConnectionsView: React.FC<{
           try {
             const closed = await api.conn.killProcess(conn.pid);
             setConnections(await api.conn.listActive());
-            message.info(`已结束 ${conn.process} (PID ${conn.pid})，断开 ${closed} 条连接`);
+            message.info(t('app.procKilled', { process: conn.process, pid: conn.pid, closed }));
           } catch (err) {
-            message.error(`结束进程失败：${String(err)}`);
+            message.error(t('app.procKillFailed', { error: String(err) }));
           }
         }
       }}
@@ -363,14 +370,14 @@ const ConnectedConnectionsView: React.FC<{
         try {
           if (isWailsRuntime()) await api.conn.clearLogs();
           clearConnLogs();
-          message.info('已清空连接日志');
+          message.info(t('app.connLogsCleared'));
         } catch (err) {
-          message.error(`清空连接日志失败：${formatErr(err)}`);
+          message.error(t('app.connLogsClearFailed', { error: formatErr(err) }));
         }
       }}
       onQuickAddLogRule={(log, mode) => {
         setPresetRuleDraft({
-          name: mode === 'DOMAIN' ? `${log.process} → ${log.domain}` : `${log.process} 放行`,
+          name: mode === 'DOMAIN' ? `${log.process} → ${log.domain}` : t('app.allowProcessRule', { process: log.process }),
           processes: [log.process],
           dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
           note: '',
@@ -383,6 +390,7 @@ const ConnectedConnectionsView: React.FC<{
 /** Connects DnsView to high-frequency DNS logs/cache without re-rendering ProxyDeckShell. */
 const ConnectedDnsView: React.FC = () => {
   const { message } = useApp();
+  const { t } = useI18n();
   const activeTab = useUIStore((s) => s.dnsSubTab);
   const dnsConfig = useConfigStore((s) => s.dnsConfig);
   const staticDns = useConfigStore((s) => s.staticDns);
@@ -417,18 +425,18 @@ const ConnectedDnsView: React.FC = () => {
           } else {
             setDnsConfig((prev) => ({ ...prev, mode }));
           }
-          message.success(mode === 'fake-ip' ? '已切换为 Fake-IP 模式' : '已切换为本地 DoH + 智能缓存模式');
+          message.success(mode === 'fake-ip' ? t('app.dnsModeFakeIp') : t('app.dnsModeLocalDoh'));
         } catch (err) {
-          message.error(`切换 DNS 模式失败：${formatErr(err)}`);
+          message.error(t('app.dnsModeSwitchFailed', { error: formatErr(err) }));
         }
       }}
       onClearLogs={async () => {
         try {
           if (isWailsRuntime()) await api.dns.clearLogs();
           clearDnsLogs();
-          message.info('已清空 DNS 请求日志');
+          message.info(t('app.dnsLogsCleared'));
         } catch (err) {
-          message.error(`清空 DNS 日志失败：${formatErr(err)}`);
+          message.error(t('app.dnsLogsClearFailed', { error: formatErr(err) }));
         }
       }}
       onEditCache={async (domain, ip, ttl) => {
@@ -437,9 +445,9 @@ const ConnectedDnsView: React.FC = () => {
             await api.dns.editCache(domain, ip, ttl);
             setDnsCache(await api.dns.listCache());
           }
-          message.success('已更新本地 DNS 缓存');
+          message.success(t('app.dnsCacheUpdated'));
         } catch (err) {
-          message.error(`更新 DNS 缓存失败：${formatErr(err)}`);
+          message.error(t('app.dnsCacheUpdateFailed', { error: formatErr(err) }));
           throw err;
         }
       }}
@@ -449,18 +457,26 @@ const ConnectedDnsView: React.FC = () => {
             await api.dns.deleteCache(domain);
             setDnsCache(await api.dns.listCache());
           }
-          message.info(dnsConfig.mode === 'fake-ip' ? `已移除 ${domain} 映射` : `已移除 ${domain} 缓存`);
+          message.info(
+            dnsConfig.mode === 'fake-ip'
+              ? t('app.dnsCacheRemovedFakeIp', { domain })
+              : t('app.dnsCacheRemoved', { domain })
+          );
         } catch (err) {
-          message.error(`移除 DNS 缓存失败：${formatErr(err)}`);
+          message.error(t('app.dnsCacheRemoveFailed', { error: formatErr(err) }));
         }
       }}
       onClearCache={async () => {
         try {
           if (isWailsRuntime()) await api.dns.clearCache();
           setDnsCache([]);
-          message.info(dnsConfig.mode === 'fake-ip' ? '已清空 Fake-IP 映射' : '已清空本地 DNS 缓存');
+          message.info(
+            dnsConfig.mode === 'fake-ip'
+              ? t('app.dnsCacheClearedFakeIp')
+              : t('app.dnsCacheCleared')
+          );
         } catch (err) {
-          message.error(`清空 DNS 缓存失败：${formatErr(err)}`);
+          message.error(t('app.dnsCacheClearFailed', { error: formatErr(err) }));
         }
       }}
       onAddStatic={async (rule) => {
@@ -468,9 +484,9 @@ const ConnectedDnsView: React.FC = () => {
           if (isWailsRuntime()) {
             setStaticDns(await api.dns.addStatic(rule));
           }
-          message.success('已添加固定 DNS 解析');
+          message.success(t('app.staticDnsAdded'));
         } catch (err) {
-          message.error(`添加固定 DNS 解析失败：${formatErr(err)}`);
+          message.error(t('app.staticDnsAddFailed', { error: formatErr(err) }));
           throw err;
         }
       }}
@@ -487,9 +503,9 @@ const ConnectedDnsView: React.FC = () => {
               )
             );
           }
-          message.success('已更新固定 DNS 解析');
+          message.success(t('app.staticDnsUpdated'));
         } catch (err) {
-          message.error(`更新固定 DNS 解析失败：${formatErr(err)}`);
+          message.error(t('app.staticDnsUpdateFailed', { error: formatErr(err) }));
           throw err;
         }
       }}
@@ -499,7 +515,7 @@ const ConnectedDnsView: React.FC = () => {
             setStaticDns(await api.dns.toggleStatic(id, enabled));
           }
         } catch (err) {
-          message.error(`切换固定 DNS 解析状态失败：${formatErr(err)}`);
+          message.error(t('app.staticDnsToggleFailed', { error: formatErr(err) }));
         }
       }}
       onDeleteStatic={async (id) => {
@@ -507,9 +523,9 @@ const ConnectedDnsView: React.FC = () => {
           if (isWailsRuntime()) {
             setStaticDns(await api.dns.deleteStatic(id));
           }
-          message.info('已删除固定解析记录');
+          message.info(t('app.staticDnsDeleted'));
         } catch (err) {
-          message.error(`删除固定 DNS 解析失败：${formatErr(err)}`);
+          message.error(t('app.staticDnsDeleteFailed', { error: formatErr(err) }));
         }
       }}
       onAddExcluded={async (pat) => {
@@ -517,9 +533,9 @@ const ConnectedDnsView: React.FC = () => {
           if (isWailsRuntime()) {
             setExcludedDomains(await api.dns.addExcluded(pat));
           }
-          message.success(`已排除域名模式「${pat}」`);
+          message.success(t('app.excludedAdded', { pattern: pat }));
         } catch (err) {
-          message.error(`添加排除域名失败：${formatErr(err)}`);
+          message.error(t('app.excludedAddFailed', { error: formatErr(err) }));
           throw err;
         }
       }}
@@ -528,9 +544,9 @@ const ConnectedDnsView: React.FC = () => {
           if (isWailsRuntime()) {
             setExcludedDomains(await api.dns.removeExcluded(pat));
           }
-          message.info(`已移除排除规则「${pat}」`);
+          message.info(t('app.excludedRemoved', { pattern: pat }));
         } catch (err) {
-          message.error(`移除排除域名失败：${formatErr(err)}`);
+          message.error(t('app.excludedRemoveFailed', { error: formatErr(err) }));
         }
       }}
     />
@@ -540,6 +556,7 @@ const ConnectedDnsView: React.FC = () => {
 const ProxyDeckShell: React.FC = () => {
   const { message, modal } = useApp();
   const { token } = useThemeToken();
+  const { t } = useI18n();
 
   const activeNav = useUIStore((s) => s.activeNav);
   const proxySubTab = useUIStore((s) => s.proxySubTab);
@@ -643,7 +660,7 @@ const ProxyDeckShell: React.FC = () => {
       setStaticDns(stDns);
       setExcludedDomains(excl);
     } catch (err) {
-      message.error(`初始化数据失败：${String(err)}`);
+      message.error(t('app.initFailed', { error: String(err) }));
     } finally {
       setRuntimeLoaded(true);
     }
@@ -659,6 +676,7 @@ const ProxyDeckShell: React.FC = () => {
     setSettings,
     setStaticDns,
     setSubscriptions,
+    t,
   ]);
 
   useEffect(() => {
@@ -735,17 +753,17 @@ const ProxyDeckShell: React.FC = () => {
 
   const resolveTargetLabel = useCallback(
     (targetId: string): string => {
-      if (targetId === 'DIRECT') return 'DIRECT · 直连';
-      if (targetId === 'REJECT') return 'REJECT · 阻断';
+      if (targetId === 'DIRECT') return t('common.direct');
+      if (targetId === 'REJECT') return t('common.reject');
       if (targetId.startsWith('sub-group:')) {
         const subId = targetId.slice('sub-group:'.length);
         const sub = subscriptions.find((s) => s.id === subId);
-        return sub ? `订阅节点池 · ${sub.name}` : '订阅节点池';
+        return sub ? t('target.subPoolNamed', { name: sub.name }) : t('target.subPool');
       }
       if (targetId.startsWith('sub-policy:')) {
         const subId = targetId.slice('sub-policy:'.length);
         const sub = subscriptions.find((s) => s.id === subId);
-        return sub ? `订阅策略 · ${sub.name}` : '订阅策略';
+        return sub ? t('target.subPolicyNamed', { name: sub.name }) : t('target.subPolicy');
       }
       if (targetId.startsWith('sub-pg:')) {
         const rest = targetId.slice('sub-pg:'.length);
@@ -763,7 +781,7 @@ const ProxyDeckShell: React.FC = () => {
       const found = proxies.find((p) => p.id === targetId);
       return found ? found.name : targetId;
     },
-    [proxies, proxyGraphs, subscriptions]
+    [proxies, proxyGraphs, subscriptions, t]
   );
 
   const resolveTargetColor = useCallback(
@@ -783,23 +801,23 @@ const ProxyDeckShell: React.FC = () => {
   const handleInstallHelper = async () => {
     if (helperAction) return;
     if (!isWailsRuntime()) {
-      message.info('请在 Wails 桌面客户端中安装特权后台服务');
+      message.info(t('app.installHelperDesktopOnly'));
       return;
     }
     setHelperAction('install');
-    const hide = message.loading('正在请求系统授权并安装后台守护服务...', 0);
+    const hide = message.loading(t('app.installingHelper'), 0);
     try {
       const info = await api.app.installHelper();
       setRuntimeInfo(info);
       hide();
       if (info.helperRunning) {
-        message.success('后台守护服务安装并启动成功，现在可免密开启 TUN！');
+        message.success(t('app.installHelperSuccess'));
       } else {
-        message.warning('后台服务已安装，正在等待启动');
+        message.warning(t('app.installHelperWaiting'));
       }
     } catch (err) {
       hide();
-      message.error(`安装后台服务失败：${String(err)}`);
+      message.error(t('app.installHelperFailed', { error: String(err) }));
     } finally {
       setHelperAction(null);
     }
@@ -809,19 +827,19 @@ const ProxyDeckShell: React.FC = () => {
     if (helperAction) return;
     if (!isWailsRuntime()) return;
     setHelperAction('uninstall');
-    const hide = message.loading('正在请求系统授权并卸载后台守护服务...', 0);
+    const hide = message.loading(t('app.uninstallingHelper'), 0);
     try {
       const info = await api.app.uninstallHelper();
       setRuntimeInfo(info);
       hide();
       if (!info.helperInstalled && !info.helperRunning) {
-        message.info('已卸载后台守护服务');
+        message.info(t('app.uninstallHelperSuccess'));
       } else {
-        message.warning('卸载命令已执行，但检测到服务或进程仍在运行，请稍后刷新或重试');
+        message.warning(t('app.uninstallHelperStillRunning'));
       }
     } catch (err) {
       hide();
-      message.error(`卸载后台服务失败：${String(err)}`);
+      message.error(t('app.uninstallHelperFailed', { error: String(err) }));
     } finally {
       setHelperAction(null);
     }
@@ -829,27 +847,26 @@ const ProxyDeckShell: React.FC = () => {
 
   const handleToggleTun = async (enable: boolean) => {
     if (!isWailsRuntime()) {
-      message.info('当前为浏览器预览模式，请在 Wails 桌面客户端中启用真实 TUN');
+      message.info(t('app.tunDesktopOnly'));
       return;
     }
     setTunLoading(true);
     try {
       const info = await api.app.toggleTUN(enable);
       setRuntimeInfo(info);
-      message.success(enable ? 'TUN 虚拟网卡已启动，gVisor 协议栈接管流量' : '已停止 TUN 流量拦截并恢复系统 DNS');
+      message.success(enable ? t('app.tunStarted') : t('app.tunStopped'));
     } catch (err) {
       const msg = String(err);
       if (msg.includes('HELPER_REQUIRED') || msg.includes('PRIVILEGE_REQUIRED')) {
         modal.confirm({
-          title: '需要安装特权后台服务（仅需一次授权）',
-          content:
-            '主程序本身不需要 root / 管理员权限运行。点击「立即安装」后，系统会请求一次管理员密码，将 proxydeck-helper 注册为开机自启的后台服务；之后开机与开关 TUN 均无需再输入密码。',
-          okText: '立即安装',
-          cancelText: '稍后再说',
+          title: t('app.helperRequiredTitle'),
+          content: t('app.helperRequiredContent'),
+          okText: t('app.helperInstallNow'),
+          cancelText: t('app.helperLater'),
           onOk: handleInstallHelper,
         });
       } else {
-        message.error(`TUN 操作失败：${msg}`);
+        message.error(t('app.tunOpFailed', { error: msg }));
       }
     } finally {
       setTunLoading(false);
@@ -868,11 +885,11 @@ const ProxyDeckShell: React.FC = () => {
           node.id ? prev.map((p) => (p.id === node.id ? node : p)) : [{ ...node, id: `p-${Date.now()}` }, ...prev]
         );
       }
-      message.success(node.id ? `已更新节点「${node.name}」` : `已添加节点「${node.name}」`);
+      message.success(node.id ? t('app.nodeUpdated', { name: node.name }) : t('app.nodeAdded', { name: node.name }));
     } catch (err) {
-      message.error(`保存节点失败：${String(err)}`);
+      message.error(t('app.nodeSaveFailed', { error: String(err) }));
     }
-  }, [message, setProxies]);
+  }, [message, setProxies, t]);
 
   const defaultTestUrl = settings.latencyTestUrl || 'http://cp.cloudflare.com/generate_204';
   const testUrls = useMemo(
@@ -897,51 +914,51 @@ const ProxyDeckShell: React.FC = () => {
       } else {
         setProxies((prev) => prev.filter((p) => p.id !== id));
       }
-      message.info(`已删除节点「${name}」`);
+      message.info(t('app.nodeDeleted', { name }));
     } catch (err) {
-      message.error(`删除节点失败：${formatErr(err)}`);
+      message.error(t('app.nodeDeleteFailed', { error: formatErr(err) }));
     }
-  }, [message, setProxies]);
+  }, [message, setProxies, t]);
 
   const handleTestOne = useCallback(async (id: string) => {
     if (!isWailsRuntime()) {
-      message.info('浏览器预览模式不支持真实代理测速');
+      message.info(t('app.latencyDesktopOnly'));
       return;
     }
     try {
       const res = await api.proxy.testOne(id);
       useTelemetryStore.getState().seedProxyLatencies(await api.proxy.list());
       if (res && res.latency < 0) {
-        message.warning(res.error ? `测速失败：${res.error}` : '节点测速超时');
+        message.warning(res.error ? t('app.latencyFailedDetail', { error: res.error }) : t('app.latencyTimeout'));
       } else {
-        message.success('单节点测速完成');
+        message.success(t('app.latencyDone'));
       }
     } catch (err) {
-      message.error(`测速失败：${formatErr(err)}`);
+      message.error(t('app.latencyFailedDetail', { error: formatErr(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleTestGroup = useCallback(async (source: string) => {
     if (!isWailsRuntime()) return;
     try {
       await api.proxy.testGroup(source);
       useTelemetryStore.getState().seedProxyLatencies(await api.proxy.list());
-      message.success(`已完成「${source}」分组测速`);
+      message.success(t('app.groupLatencyDone', { source }));
     } catch (err) {
-      message.error(`分组测速失败：${formatErr(err)}`);
+      message.error(t('app.groupLatencyFailed', { error: formatErr(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleTestAll = useCallback(async () => {
     if (!isWailsRuntime()) return;
     try {
       await api.proxy.testAll();
       useTelemetryStore.getState().seedProxyLatencies(await api.proxy.list());
-      message.success('已完成全部代理节点延迟测速');
+      message.success(t('app.allLatencyDone'));
     } catch (err) {
-      message.error(`全部测速失败：${formatErr(err)}`);
+      message.error(t('app.allLatencyFailed', { error: formatErr(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleAddSub = useCallback(async (req: Parameters<typeof api.proxy.addSub>[0]) => {
     try {
@@ -958,13 +975,13 @@ const ProxyDeckShell: React.FC = () => {
         useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
         useTelemetryStore.getState().setGraphRuntimeStates(gStates);
-        message.success(`订阅「${sub.name}」已拉取 ${sub.nodeCount} 个节点`);
+        message.success(t('app.subFetched', { name: sub.name, count: sub.nodeCount }));
       }
     } catch (err) {
-      message.error(`拉取订阅失败：${String(err)}`);
+      message.error(t('app.subFetchFailed', { error: String(err) }));
       throw err;
     }
-  }, [message, setProxies, setProxyGraphs, setSubscriptions]);
+  }, [message, setProxies, setProxyGraphs, setSubscriptions, t]);
 
   const handleUpdateSub = useCallback(async (sub: Subscription) => {
     try {
@@ -981,19 +998,19 @@ const ProxyDeckShell: React.FC = () => {
         useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
         useTelemetryStore.getState().setGraphRuntimeStates(gStates);
-        message.success(`订阅「${updated.name || sub.name}」已保存`);
+        message.success(t('app.subSaved', { name: updated.name || sub.name }));
       } else {
         setSubscriptions((prev) =>
           prev.map((s) => (s.id === sub.id ? { ...s, ...sub } : s))
         );
-        message.success(`订阅「${sub.name}」已保存`);
+        message.success(t('app.subSaved', { name: sub.name }));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      message.error(`保存订阅失败：${msg}`);
+      message.error(t('app.subSaveFailed', { error: msg }));
       throw err;
     }
-  }, [message, setProxies, setProxyGraphs, setSubscriptions]);
+  }, [message, setProxies, setProxyGraphs, setSubscriptions, t]);
 
   const handleSyncSub = useCallback(async (sub: Subscription) => {
     try {
@@ -1010,14 +1027,14 @@ const ProxyDeckShell: React.FC = () => {
         useTelemetryStore.getState().seedProxyLatencies(prx);
         setProxyGraphs(graphs);
         useTelemetryStore.getState().setGraphRuntimeStates(gStates);
-        message.success(`已同步「${updated.name}」(${updated.nodeCount} 个节点)`);
+        message.success(t('app.subSynced', { name: updated.name, count: updated.nodeCount }));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      message.error(`更新「${sub.name}」失败：${msg}`);
+      message.error(t('app.subSyncFailed', { name: sub.name, error: msg }));
       throw err;
     }
-  }, [message, setProxies, setProxyGraphs, setSubscriptions]);
+  }, [message, setProxies, setProxyGraphs, setSubscriptions, t]);
 
   const handleSyncSubs = useCallback(async (subs: Subscription[]) => {
     const failedMap: Record<string, string> = {};
@@ -1046,12 +1063,12 @@ const ProxyDeckShell: React.FC = () => {
     const failed = failedNames.length;
     const ok = results.length - failed;
     if (failed > 0) {
-      message.warning(`已完成 ${ok} 个订阅更新，${failed} 个失败：${failedNames.join('、')}`);
+      message.warning(t('app.subSyncAllPartial', { ok, failed, names: failedNames.join(', ') }));
     } else {
-      message.success(`已完成全部 ${ok} 个订阅更新`);
+      message.success(t('app.subSyncAllDone', { ok }));
     }
     return failedMap;
-  }, [message]);
+  }, [message, t]);
 
   const handleToggleSubAuto = useCallback(async (sub: Subscription, autoUpdate: boolean) => {
     const next = { ...sub, autoUpdate };
@@ -1063,9 +1080,9 @@ const ProxyDeckShell: React.FC = () => {
         setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? next : s)));
       }
     } catch (err) {
-      message.error(`切换自动更新失败：${formatErr(err)}`);
+      message.error(t('app.subAutoToggleFailed', { error: formatErr(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleDeleteSub = useCallback(async (sub: Subscription) => {
     try {
@@ -1088,11 +1105,11 @@ const ProxyDeckShell: React.FC = () => {
           prev.filter((p) => p.subscriptionId !== sub.id && p.source !== sub.name)
         );
       }
-      message.info(`已删除订阅「${sub.name}」`);
+      message.info(t('app.subDeleted', { name: sub.name }));
     } catch (err) {
-      message.error(`删除订阅失败：${formatErr(err)}`);
+      message.error(t('app.subDeleteFailed', { error: formatErr(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleSaveGraph = useCallback(async (graph: ProxyGraph): Promise<ProxyGraph> => {
     try {
@@ -1104,20 +1121,20 @@ const ProxyDeckShell: React.FC = () => {
         ]);
         setProxyGraphs(list);
         useTelemetryStore.getState().setGraphRuntimeStates(states);
-        message.success(`已保存代理编排「${saved.name}」`);
+        message.success(t('app.graphSaved', { name: saved.name }));
         return saved;
       }
       const saved = graph.id ? graph : { ...graph, id: `graph-${Date.now()}` };
       setProxyGraphs((prev) =>
         graph.id ? prev.map((g) => (g.id === graph.id ? saved : g)) : [saved, ...prev]
       );
-      message.success(`已保存代理编排「${saved.name}」`);
+      message.success(t('app.graphSaved', { name: saved.name }));
       return saved;
     } catch (err) {
-      message.error(`保存代理编排失败：${String(err)}`);
+      message.error(t('app.graphSaveFailed', { error: String(err) }));
       throw err;
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleDeleteGraph = useCallback(async (graph: ProxyGraph) => {
     try {
@@ -1132,11 +1149,11 @@ const ProxyDeckShell: React.FC = () => {
       } else {
         setProxyGraphs((prev) => prev.filter((g) => g.id !== graph.id));
       }
-      message.info(`已删除代理编排「${graph.name}」`);
+      message.info(t('app.graphDeleted', { name: graph.name }));
     } catch (err) {
-      message.error(`删除代理编排失败：${String(err)}`);
+      message.error(t('app.graphDeleteFailed', { error: String(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   const handleGetGraphReferences = useCallback(async (id: string) => {
     if (isWailsRuntime()) {
@@ -1147,21 +1164,21 @@ const ProxyDeckShell: React.FC = () => {
 
   const handleTestGraph = useCallback(async (id: string) => {
     if (!isWailsRuntime()) {
-      throw new Error('浏览器预览模式不支持真实链路测试');
+      throw new Error(t('app.graphTestDesktopOnly'));
     }
     const res = await api.proxy.testGraph(id);
     useTelemetryStore.getState().setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
     return res;
-  }, []);
+  }, [t]);
 
   const handleTestGraphWithOptions = useCallback(async (id: string, opts: GraphTestOptions) => {
     if (!isWailsRuntime()) {
-      throw new Error('浏览器预览模式不支持真实链路测试');
+      throw new Error(t('app.graphTestDesktopOnly'));
     }
     const res = await api.proxy.testGraphWithOptions(id, opts);
     useTelemetryStore.getState().setGraphRuntimeStates(await api.proxy.getGraphRuntimeStates());
     return res;
-  }, []);
+  }, [t]);
 
   const handleCancelGraphTest = useCallback(async (runId: string) => {
     if (!isWailsRuntime()) return;
@@ -1191,11 +1208,11 @@ const ProxyDeckShell: React.FC = () => {
           )
         );
       }
-      message.success(`已切换「${groupName}」→ ${member}`);
+      message.success(t('app.subGroupSwitched', { group: groupName, member }));
     } catch (err) {
-      message.error(`切换策略组成员失败：${formatErr(err)}`);
+      message.error(t('app.subGroupSwitchFailed', { error: formatErr(err) }));
     }
-  }, [message]);
+  }, [message, t]);
 
   return (
     <div
@@ -1214,9 +1231,9 @@ const ProxyDeckShell: React.FC = () => {
         tunRunning={runtimeInfo.tunRunning}
         tunLoading={tunLoading}
         onToggleTun={handleToggleTun}
-        onMinimize={() => (isWailsRuntime() ? api.app.minimize() : message.info('桌面窗口最小化'))}
-        onToggleMaximize={() => (isWailsRuntime() ? api.app.toggleMaximize() : message.info('桌面窗口最大化切换'))}
-        onClose={() => (isWailsRuntime() ? api.app.close() : message.info('关闭窗口'))}
+        onMinimize={() => (isWailsRuntime() ? api.app.minimize() : message.info(t('common.desktopOnlyMinimize')))}
+        onToggleMaximize={() => (isWailsRuntime() ? api.app.toggleMaximize() : message.info(t('common.desktopOnlyMaximize')))}
+        onClose={() => (isWailsRuntime() ? api.app.close() : message.info(t('common.desktopOnlyClose')))}
       />
 
       <AppSubNavBar />
@@ -1293,9 +1310,9 @@ const ProxyDeckShell: React.FC = () => {
                   setRules(next);
                   useTelemetryStore.getState().seedRuleHits(next);
                 }
-                message.success('规则已保存并实时热加载');
+                message.success(t('app.ruleSaved'));
               } catch (err) {
-                message.error(`保存规则失败：${formatErr(err)}`);
+                message.error(t('app.ruleSaveFailed', { error: formatErr(err) }));
                 throw err;
               }
             }}
@@ -1306,7 +1323,7 @@ const ProxyDeckShell: React.FC = () => {
                   setRules(next);
                   useTelemetryStore.getState().seedRuleHits(next);
                 }
-                message.info('已删除分流规则');
+                message.info(t('app.ruleDeleted'));
               } catch (err) {
                 message.error(String(err));
               }
@@ -1334,9 +1351,9 @@ const ProxyDeckShell: React.FC = () => {
                     return next;
                   });
                 }
-                message.success('规则优先级已更新');
+                message.success(t('app.ruleOrderUpdated'));
               } catch (err) {
-                message.error(`更新规则优先级失败：${formatErr(err)}`);
+                message.error(t('app.ruleOrderFailed', { error: formatErr(err) }));
               }
             }}
             onToggleRule={async (id, enabled) => {
@@ -1347,7 +1364,7 @@ const ProxyDeckShell: React.FC = () => {
                   useTelemetryStore.getState().seedRuleHits(next);
                 }
               } catch (err) {
-                message.error(`切换规则状态失败：${formatErr(err)}`);
+                message.error(t('app.ruleToggleFailed', { error: formatErr(err) }));
               }
             }}
             onUpdateTarget={async (id, target) => {
@@ -1357,9 +1374,9 @@ const ProxyDeckShell: React.FC = () => {
                   setRules(next);
                   useTelemetryStore.getState().seedRuleHits(next);
                 }
-                message.success(`已切换至 ${resolveTargetLabel(target)}`);
+                message.success(t('app.ruleTargetSwitched', { target: resolveTargetLabel(target) }));
               } catch (err) {
-                message.error(`切换规则目标失败：${formatErr(err)}`);
+                message.error(t('app.ruleTargetFailed', { error: formatErr(err) }));
               }
             }}
             onTestMatch={(proc, dom) => api.rule.testMatch(proc, dom)}
@@ -1403,10 +1420,10 @@ const ProxyDeckShell: React.FC = () => {
                 } else {
                   setSettings(next);
                 }
-                message.success('设置已保存');
+                message.success(t('app.settingsSaved'));
               } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
-                message.error(`保存设置失败：${msg}`);
+                message.error(t('app.settingsSaveFailed', { error: msg }));
                 throw err;
               }
             }}
@@ -1420,9 +1437,9 @@ const ProxyDeckShell: React.FC = () => {
                 } else {
                   setDnsConfig(next);
                 }
-                message.success('已保存 DNS 引擎配置');
+                message.success(t('app.dnsConfigSaved'));
               } catch (err) {
-                message.error(`保存 DNS 配置失败：${formatErr(err)}`);
+                message.error(t('app.dnsConfigFailed', { error: formatErr(err) }));
               }
             }}
             onAddDoh={async (name, url) => {
@@ -1430,7 +1447,7 @@ const ProxyDeckShell: React.FC = () => {
                 if (isWailsRuntime()) {
                   setDnsConfig(await api.dns.addDoh(name, url));
                 }
-                message.success('已添加并选中自定义 DoH 上游');
+                message.success(t('app.dohAdded'));
               } catch (err) {
                 message.error(String(err));
               }
@@ -1440,7 +1457,7 @@ const ProxyDeckShell: React.FC = () => {
                 if (isWailsRuntime()) {
                   setDnsConfig(await api.dns.deleteDoh(id));
                 }
-                message.success('已删除自定义 DoH 上游');
+                message.success(t('app.dohDeleted'));
               } catch (err) {
                 message.error(String(err));
               }
@@ -1470,11 +1487,11 @@ const ProxyDeckShell: React.FC = () => {
               const added = nextRules.find((r) => !prevIds.has(r.id));
               setHighlightedRuleId(added?.id || null);
             }
-            message.success('规则已保存并实时热加载');
+            message.success(t('app.ruleSaved'));
             setPresetRuleDraft(null);
             setActiveNav('rules');
           } catch (err) {
-            message.error(`保存规则失败：${formatErr(err)}`);
+            message.error(t('app.ruleSaveFailed', { error: formatErr(err) }));
           }
         }}
       />
@@ -1483,12 +1500,17 @@ const ProxyDeckShell: React.FC = () => {
 };
 
 export default function App() {
+  const { locale } = useI18n();
   const themeMode = useConfigStore((s) => s.settings.themeMode);
   const flagFont = useConfigStore((s) => s.settings.flagFont);
   const primaryColor = useConfigStore((s) => s.settings.primaryColor);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false
   );
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');

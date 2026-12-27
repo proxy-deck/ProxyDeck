@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Input, InputNumber, Modal, Select, Switch } from '../components/ui';
 import { api } from '../api/client';
 import type { ProxyNode } from '../types';
+import { useI18n } from '../i18n';
 
 interface ProxyModalProps {
   open: boolean;
@@ -11,6 +12,7 @@ interface ProxyModalProps {
 }
 
 export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel, onSave }) => {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [protocol, setProtocol] = useState('SOCKS5');
   const [host, setHost] = useState('');
@@ -91,10 +93,10 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
 
   const handleOk = async () => {
     const nextErr: Record<string, string> = {};
-    if (!name.trim()) nextErr.name = '请填写节点名称';
-    if (!host.trim()) nextErr.host = '请填写服务器地址';
-    if (protocol === 'VMess' && !uuid.trim()) nextErr.uuid = '请填写 UUID';
-    if ((protocol === 'SS' || protocol === 'Trojan') && !password) nextErr.password = '请填写密码';
+    if (!name.trim()) nextErr.name = t('proxyModal.errName');
+    if (!host.trim()) nextErr.host = t('proxyModal.errHost');
+    if (protocol === 'VMess' && !uuid.trim()) nextErr.uuid = t('proxyModal.errUuid');
+    if ((protocol === 'SS' || protocol === 'Trojan') && !password) nextErr.password = t('proxyModal.errPassword');
     if (Object.keys(nextErr).length > 0) {
       setErrors(nextErr);
       return;
@@ -137,9 +139,9 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
   return (
     <Modal
       open={open}
-      title={editing ? '编辑代理节点' : '手动添加代理节点'}
-      okText="保存节点"
-      cancelText="取消"
+      title={editing ? t('proxyModal.titleEdit') : t('proxyModal.titleAdd')}
+      okText={t('proxyModal.save')}
+      cancelText={t('common.cancel')}
       confirmLoading={saving}
       onCancel={onCancel}
       onOk={handleOk}
@@ -150,17 +152,17 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-2">
             <label className="block text-[13px] font-medium mb-1">
-              <span className="text-[var(--destructive)] mr-1">*</span>节点名称
+              <span className="text-[var(--destructive)] mr-1">*</span>{t('proxyModal.name')}
             </label>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：代理 D · 首尔高速"
+              placeholder={t('proxyModal.namePlaceholder')}
             />
             {errors.name && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.name}</div>}
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">协议类型</label>
+            <label className="block text-[13px] font-medium mb-1">{t('proxyModal.protocol')}</label>
             <Select
               className="w-full"
               value={protocol}
@@ -185,18 +187,18 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-2">
             <label className="block text-[13px] font-medium mb-1">
-              <span className="text-[var(--destructive)] mr-1">*</span>服务器地址
+              <span className="text-[var(--destructive)] mr-1">*</span>{t('proxyModal.host')}
             </label>
             <Input
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              placeholder="1.2.3.4 或 proxy.example.com"
+              placeholder={t('proxyModal.hostPlaceholder')}
               className="font-mono"
             />
             {errors.host && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.host}</div>}
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">端口</label>
+            <label className="block text-[13px] font-medium mb-1">{t('proxyModal.port')}</label>
             <InputNumber
               min={1}
               max={65535}
@@ -223,13 +225,13 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
             </div>
             <div>
               <label className="block text-[13px] font-medium mb-1">SNI (TLS)</label>
-              <Input value={sni} onChange={(e) => setSni(e.target.value)} className="font-mono" placeholder="可选" />
+              <Input value={sni} onChange={(e) => setSni(e.target.value)} className="font-mono" placeholder={t('common.optional')} />
             </div>
           </div>
         ) : protocol === 'SS' ? (
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[13px] font-medium mb-1">加密方式</label>
+              <label className="block text-[13px] font-medium mb-1">{t('proxyModal.cipher')}</label>
               <Select
                 className="w-full"
                 value={cipher}
@@ -245,7 +247,7 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
             </div>
             <div>
               <label className="block text-[13px] font-medium mb-1">
-                <span className="text-[var(--destructive)] mr-1">*</span>密码
+                <span className="text-[var(--destructive)] mr-1">*</span>{t('proxyModal.password')}
               </label>
               <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
               {errors.password && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.password}</div>}
@@ -255,20 +257,20 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[13px] font-medium mb-1">
-                <span className="text-[var(--destructive)] mr-1">*</span>密码
+                <span className="text-[var(--destructive)] mr-1">*</span>{t('proxyModal.password')}
               </label>
               <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
               {errors.password && <div className="text-[12px] text-[var(--destructive)] mt-1">{errors.password}</div>}
             </div>
             <div>
               <label className="block text-[13px] font-medium mb-1">SNI</label>
-              <Input value={sni} onChange={(e) => setSni(e.target.value)} className="font-mono" placeholder="可选" />
+              <Input value={sni} onChange={(e) => setSni(e.target.value)} className="font-mono" placeholder={t('common.optional')} />
             </div>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[13px] font-medium mb-1">用户名（可选）</label>
+              <label className="block text-[13px] font-medium mb-1">{t('proxyModal.usernameOptional')}</label>
               <Input
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -279,20 +281,20 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
             </div>
             {protocol === 'SSH' ? (
               <div>
-                <label className="block text-[13px] font-medium mb-1">认证方式</label>
+                <label className="block text-[13px] font-medium mb-1">{t('proxyModal.authType')}</label>
                 <Select
                   className="w-full"
                   value={authType}
                   onChange={setAuthType}
                   options={[
-                    { value: 'PrivateKey', label: 'SSH 私钥' },
-                    { value: 'Password', label: '密码认证' },
+                    { value: 'PrivateKey', label: t('proxyModal.authPrivateKey') },
+                    { value: 'Password', label: t('proxyModal.authPassword') },
                   ]}
                 />
               </div>
             ) : (
               <div>
-                <label className="block text-[13px] font-medium mb-1">密码（可选）</label>
+                <label className="block text-[13px] font-medium mb-1">{t('proxyModal.passwordOptional')}</label>
                 <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
               </div>
             )}
@@ -303,13 +305,13 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
           <>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[13px] font-medium mb-1">私钥路径</label>
+                <label className="block text-[13px] font-medium mb-1">{t('proxyModal.privateKeyPath')}</label>
                 <Input
                   list="ssh-key-options"
                   value={privateKeyPath}
                   onChange={(e) => setPrivateKeyPath(e.target.value)}
                   className="font-mono"
-                  placeholder={sshKeys[0] || '未检测到 ~/.ssh 私钥，可输入绝对路径'}
+                  placeholder={sshKeys[0] || t('proxyModal.privateKeyPlaceholder')}
                 />
                 {sshKeys.length > 0 && (
                   <datalist id="ssh-key-options">
@@ -320,13 +322,13 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
                 )}
               </div>
               <div>
-                <label className="block text-[13px] font-medium mb-1">密码 / 私钥口令</label>
+                <label className="block text-[13px] font-medium mb-1">{t('proxyModal.passphrase')}</label>
                 <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[13px] font-medium mb-1">超时时间（秒）</label>
+                <label className="block text-[13px] font-medium mb-1">{t('proxyModal.timeoutSec')}</label>
                 <InputNumber
                   min={1}
                   max={300}
@@ -342,19 +344,19 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({ open, editing, onCancel,
 
         {(protocol === 'Trojan' || protocol === 'VMess' || protocol === 'HTTPS') && (
           <div className="flex items-center justify-between">
-            <span className="text-xs opacity-75">跳过 TLS 证书校验（skip-cert-verify）</span>
+            <span className="text-xs opacity-75">{t('proxyModal.skipCertVerify')}</span>
             <Switch size="small" checked={skipCertVerify} onChange={setSkipCertVerify} />
           </div>
         )}
 
         <div className="flex items-center justify-between">
-          <span className="text-xs opacity-75">启用 UDP 转发（适用于 SOCKS5 / QUIC / Trojan / SS）</span>
+          <span className="text-xs opacity-75">{t('proxyModal.enableUdp')}</span>
           <Switch size="small" checked={udp} onChange={setUdp} />
         </div>
 
         <div>
-          <label className="block text-[13px] font-medium mb-1">备注</label>
-          <Input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="用途说明" />
+          <label className="block text-[13px] font-medium mb-1">{t('proxyModal.remark')}</label>
+          <Input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={t('proxyModal.remarkPlaceholder')} />
         </div>
       </div>
     </Modal>

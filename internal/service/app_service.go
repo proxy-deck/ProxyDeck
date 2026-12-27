@@ -30,9 +30,10 @@ type AppService struct {
 	tracker *tracker.Tracker
 	helper  *daemon.Client
 	app     *application.App
-	window        *application.WebviewWindow
-	taskbarWidget *sys.TaskbarWidget
-	lastErr       string
+	window           *application.WebviewWindow
+	taskbarWidget    *sys.TaskbarWidget
+	onLanguageChange func(string)
+	lastErr          string
 }
 
 func NewAppService(store *config.Store, tunEng *tun.Engine, dnsEng *dns.Engine, trk *tracker.Tracker, helper *daemon.Client) *AppService {
@@ -58,6 +59,13 @@ func (s *AppService) SetTaskbarWidget(w *sys.TaskbarWidget) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.taskbarWidget = w
+}
+
+// SetOnLanguageChange registers a callback invoked after settings change the UI language.
+func (s *AppService) SetOnLanguageChange(fn func(string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onLanguageChange = fn
 }
 
 func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
@@ -171,6 +179,11 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	if settings.LatencyTestTimeoutSec > 60 {
 		settings.LatencyTestTimeoutSec = 60
 	}
+	switch settings.Language {
+	case "system", "zh-CN", "en", "ja", "ko", "fr", "ru":
+	default:
+		settings.Language = "system"
+	}
 	switch settings.FlagFont {
 	case "system", "twemoji", "noto", "openmoji":
 	default:
@@ -194,10 +207,14 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	s.tracker.SetLogRetention(settings.LogRetention)
 	s.mu.Lock()
 	tw := s.taskbarWidget
+	onLang := s.onLanguageChange
 	s.mu.Unlock()
 	if tw != nil {
 		tw.SetPrimaryColor(settings.PrimaryColor)
 		tw.SetVisible(settings.ShowTaskbarSpeed)
+	}
+	if onLang != nil {
+		onLang(settings.Language)
 	}
 	s.SyncHelperConfig()
 	return settings, nil

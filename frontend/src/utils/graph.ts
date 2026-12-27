@@ -6,6 +6,7 @@ import {
   type GraphEdge,
   type ProxyGraph,
 } from '../types';
+import { t } from '../i18n';
 
 /**
  * Returns true if adding a reference edge currentGraphId -> candidateId
@@ -60,14 +61,14 @@ export function inspectGraphWiring(graph: ProxyGraph): {
     if (wired.length === 0) {
       return {
         ready: false,
-        reason: '尚未将任何节点同时连接到「本机」和「检测节点」',
+        reason: t('graphUtil.lbNotWired'),
         wiredIds: [],
       };
     }
     if (!wired.some((n) => !n.disabled)) {
       return {
         ready: false,
-        reason: '负载均衡画布中没有已启用的分支节点',
+        reason: t('graphUtil.lbNoEnabled'),
         wiredIds: wired.map((n) => n.id),
       };
     }
@@ -87,18 +88,18 @@ export function inspectGraphWiring(graph: ProxyGraph): {
   }
   for (const [, dsts] of outMap) {
     if (dsts.length > 1) {
-      return { ready: false, reason: '链式画布不支持分叉连线', wiredIds: [] };
+      return { ready: false, reason: t('graphUtil.chainNoBranch'), wiredIds: [] };
     }
   }
   for (const [, cnt] of inCount) {
     if (cnt > 1) {
-      return { ready: false, reason: '链式画布不支持汇合连线', wiredIds: [] };
+      return { ready: false, reason: t('graphUtil.chainNoMerge'), wiredIds: [] };
     }
   }
 
   const starts = outMap.get(GRAPH_ENTRY_NODE_ID) || [];
   if (starts.length === 0) {
-    return { ready: false, reason: '尚未从「本机」连出任何节点', wiredIds: [] };
+    return { ready: false, reason: t('graphUtil.chainNoEntry'), wiredIds: [] };
   }
 
   const visited = new Set<string>();
@@ -106,19 +107,19 @@ export function inspectGraphWiring(graph: ProxyGraph): {
   let cur = starts[0];
   while (cur !== GRAPH_EXIT_NODE_ID) {
     if (visited.has(cur)) {
-      return { ready: false, reason: '链式画布内部存在循环连线', wiredIds: [] };
+      return { ready: false, reason: t('graphUtil.chainCycle'), wiredIds: [] };
     }
     visited.add(cur);
     const node = nodeById.get(cur);
     if (!node) {
-      return { ready: false, reason: '连线指向不存在的节点', wiredIds: [] };
+      return { ready: false, reason: t('graphUtil.missingTarget'), wiredIds: [] };
     }
     ordered.push(node);
     const nexts = outMap.get(cur) || [];
     if (nexts.length === 0) {
       return {
         ready: false,
-        reason: '尚未完成从「本机」到「检测节点」的连线',
+        reason: t('graphUtil.chainIncomplete'),
         wiredIds: ordered.map((n) => n.id),
       };
     }
@@ -127,7 +128,7 @@ export function inspectGraphWiring(graph: ProxyGraph): {
   if (!ordered.some((n) => !n.disabled)) {
     return {
       ready: false,
-      reason: '链路中没有已启用的节点',
+      reason: t('graphUtil.chainNoEnabled'),
       wiredIds: ordered.map((n) => n.id),
     };
   }
@@ -484,12 +485,12 @@ function resolveCanvasNodeName(
   graphMap: Map<string, ProxyGraph>
 ): string {
   if (n.label) return n.label;
-  if (n.kind === 'graph') return graphMap.get(n.targetId)?.name || '已删除子图';
+  if (n.kind === 'graph') return graphMap.get(n.targetId)?.name || t('graphUtil.deletedSubGraph');
   if (n.targetId === 'DIRECT') return 'DIRECT';
   if (n.targetId === 'REJECT') return 'REJECT';
-  if (n.targetId.startsWith('sub-pg:')) return n.targetId.split(':').slice(2).join(':') || '订阅策略组';
-  if (n.targetId.startsWith('sub-group:')) return '订阅节点池';
-  return proxyMap.get(n.targetId)?.name || '已失效节点';
+  if (n.targetId.startsWith('sub-pg:')) return n.targetId.split(':').slice(2).join(':') || t('graphUtil.subPolicyGroup');
+  if (n.targetId.startsWith('sub-group:')) return t('graphUtil.subNodePool');
+  return proxyMap.get(n.targetId)?.name || t('graphUtil.missingNode');
 }
 
 /**
@@ -508,14 +509,14 @@ export function summarizeGraphTopology(
     .map((id) => byId.get(id))
     .filter((n): n is GraphCanvasNode => Boolean(n));
 
-  if (items.length === 0) return '草稿（尚未连线）';
+  if (items.length === 0) return t('graphUtil.draftNotWired');
   if (graph.kind === 'chain') {
-    const labels = items.map((n) => (n.disabled ? `[跳过 ${nameOf(n)}]` : nameOf(n)));
-    return `本机 → ${labels.join(' → ')} → 检测节点`;
+    const labels = items.map((n) => (n.disabled ? t('graphUtil.skipPrefix', { name: nameOf(n) }) : nameOf(n)));
+    return `${t('graphUtil.localEntry')} → ${labels.join(' → ')} → ${t('graphUtil.probeExit')}`;
   }
   const preview = items.slice(0, 3).map(nameOf).join(' | ');
-  const suffix = items.length > 3 ? ` …共${items.length}` : '';
-  return `本机 ⇉ [${preview}${suffix}] ⇉ 检测节点`;
+  const suffix = items.length > 3 ? t('graphUtil.totalSuffix', { n: items.length }) : '';
+  return `${t('graphUtil.localEntry')} ⇉ [${preview}${suffix}] ⇉ ${t('graphUtil.probeExit')}`;
 }
 
 /**

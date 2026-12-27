@@ -38,8 +38,8 @@ import type {
   Subscription,
 } from '../types';
 import {
-  LB_STRATEGY_LABELS,
   formatRelativeAgo,
+  getLbStrategyLabel,
   isSupportedProtocol,
   latencyColorClass,
   latencyDotClass,
@@ -59,6 +59,7 @@ import { SubscriptionModal } from './SubscriptionModal';
 import { SubscriptionPolicyDrawer } from './SubscriptionPolicyDrawer';
 import { enNumericCollator, sortRows, useTableSort, zhCollator } from '../utils/sort';
 import { useTelemetryStore } from '../stores';
+import { useI18n } from '../i18n';
 
 type NodeSortKey = 'name' | 'protocol' | 'server' | 'features' | 'latency';
 
@@ -79,6 +80,7 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
       inJobScope ? !s.completedTestIds[p.id] : false
     );
     const { token } = useThemeToken();
+    const { t } = useI18n();
     const supported = isSupportedProtocol(p.protocol);
     const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
     const hasCustomRemark = Boolean(p.remark && p.remark.trim() && p.remark.trim() !== 'Clash 订阅自动同步');
@@ -86,9 +88,9 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
     const latencyEl = !supported ? (
       <span
         className="text-[12px] text-[var(--text-tertiary)] cursor-not-allowed whitespace-nowrap shrink-0"
-        title={`当前暂不支持 ${p.protocol} 协议`}
+        title={t('proxies.unsupportedTitle', { protocol: p.protocol })}
       >
-        不支持
+        {t('proxies.unsupported')}
       </span>
     ) : (
       <button
@@ -97,12 +99,12 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
         onClick={() => onTestOne(p.id)}
         title={
           isNodePending
-            ? '正在测速...'
+            ? t('proxies.testingHint')
             : isTesting
-            ? '测速任务进行中，结果会实时更新'
+            ? t('proxies.testingLiveHint')
             : errorText
             ? undefined
-            : '点击重新测速'
+            : t('proxies.clickRetest')
         }
         className={`inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap shrink-0 bg-transparent border-0 p-0 leading-none ${
           isNodePending
@@ -117,7 +119,7 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
         {isNodePending ? (
           <>
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--muted-foreground)]" />
-            <span className="text-[12px] font-medium text-[var(--muted-foreground)]">测速中</span>
+            <span className="text-[12px] font-medium text-[var(--muted-foreground)]">{t('common.testing')}</span>
           </>
         ) : p.latency > 0 ? (
           <>
@@ -134,12 +136,12 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
                 errorText ? 'underline decoration-dotted underline-offset-2' : ''
               }`}
             >
-              {errorText ? latencyErrorLabel(errorText) : '失败'}
+              {errorText ? latencyErrorLabel(errorText, t) : t('common.failed')}
             </span>
           </>
         ) : (
           <span className="text-[12px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
-            测速
+            {t('proxies.testLatency')}
           </span>
         )}
       </button>
@@ -162,7 +164,7 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
               title={
                 <div className="max-w-[360px] break-all font-mono text-[11px]">
                   <div>{errorText}</div>
-                  <div className="mt-1 opacity-70 font-sans">点击重新测速</div>
+                  <div className="mt-1 opacity-70 font-sans">{t('proxies.clickRetest')}</div>
                 </div>
               }
             >
@@ -198,7 +200,7 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
             {!supported && (
               <>
                 <span className="opacity-35 select-none">·</span>
-                <span className="text-amber-600 dark:text-amber-400 shrink-0">不支持</span>
+                <span className="text-amber-600 dark:text-amber-400 shrink-0">{t('proxies.unsupported')}</span>
               </>
             )}
             {p.udp && (
@@ -217,8 +219,8 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
           <div className="flex items-center gap-0.5 shrink-0 opacity-55 group-hover:opacity-100 transition-opacity -mr-1">
             <button
               type="button"
-              aria-label="编辑"
-              title="编辑"
+              aria-label={t('common.edit')}
+              title={t('common.edit')}
               onClick={() => onEdit(p)}
               className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] transition-colors"
             >
@@ -226,8 +228,8 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
             </button>
             <button
               type="button"
-              aria-label="删除"
-              title="删除"
+              aria-label={t('common.delete')}
+              title={t('common.delete')}
               onClick={() => onDelete(p)}
               className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
             >
@@ -299,6 +301,7 @@ interface GroupElapsedLabelProps {
 }
 
 const GroupElapsedLabel: React.FC<GroupElapsedLabelProps> = React.memo(({ lastTestedAt }) => {
+  const { t } = useI18n();
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
@@ -307,11 +310,11 @@ const GroupElapsedLabel: React.FC<GroupElapsedLabelProps> = React.memo(({ lastTe
     return subscribeSharedSecondTick(() => setNowSec(sharedNowSec));
   }, [lastTestedAt]);
 
-  if (lastTestedAt <= 0) return <>尚未测试</>;
+  if (lastTestedAt <= 0) return <>{t('common.notTested')}</>;
   const diff = Math.max(0, nowSec - lastTestedAt);
-  if (diff < 3600) return <>{diff}s 前</>;
-  if (diff < 86400) return <>{Math.floor(diff / 60)}m 前</>;
-  return <>{Math.floor(diff / 3600)}h 前</>;
+  if (diff < 3600) return <>{t('proxies.lastTestedSeconds', { n: diff })}</>;
+  if (diff < 86400) return <>{t('proxies.lastTestedMinutes', { n: Math.floor(diff / 60) })}</>;
+  return <>{t('proxies.lastTestedHours', { n: Math.floor(diff / 3600) })}</>;
 });
 
 export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
@@ -347,6 +350,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
 }) => {
   const { token } = useThemeToken();
   const { modal, message } = useApp();
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
@@ -639,7 +643,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
       const copy = await onSaveGraph({
         ...g,
         id: '',
-        name: g.subscriptionId ? `${g.name} (自定义)` : `${g.name} 副本`,
+        name: g.subscriptionId ? `${g.name} ${t('proxies.customCopySuffix')}` : `${g.name} ${t('proxies.copySuffix')}`,
         source: '',
         subscriptionId: '',
         remark: g.subscriptionId ? '' : g.remark,
@@ -658,12 +662,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
     try {
       const res = await onTestGraph(g.id);
       if (res.latency > 0) {
-        message.success(`「${g.name}」测速成功：${res.latency} ms`);
+        message.success(t('proxies.graphTestOk', { name: g.name, latency: res.latency }));
       } else {
-        message.warning(res.error ? `「${g.name}」测速失败：${res.error}` : `「${g.name}」测速超时`);
+        message.warning(res.error ? t('proxies.graphTestFail', { name: g.name, error: res.error }) : t('proxies.graphTestTimeout', { name: g.name }));
       }
     } catch (err) {
-      message.error(`测速失败：${String(err)}`);
+      message.error(t('app.latencyFailedDetail', { error: String(err) }));
     } finally {
       setTestingGraphIds((prev) => {
         const next = { ...prev };
@@ -683,46 +687,46 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         refs.usedByDns;
       if (hasRefs) {
         modal.confirm({
-          title: `无法删除代理编排「${g.name}」`,
+          title: t('proxies.graphDeleteBlockedTitle', { name: g.name }),
           content: (
             <div className="space-y-2 text-xs mt-1">
-              <div>该代理编排当前正被以下项目引用，请先解除引用后再删除：</div>
+              <div>{t('proxies.graphDeleteBlockedDesc')}</div>
               {refs.graphNames.length > 0 && (
                 <div>
-                  <span className="font-medium">代理编排：</span>
-                  {refs.graphNames.join('、')}
+                  <span className="font-medium">{t('proxies.graphDeleteRefGraphs')}</span>
+                  {refs.graphNames.join(', ')}
                 </div>
               )}
               {refs.ruleNames.length > 0 && (
                 <div>
-                  <span className="font-medium">分流规则：</span>
-                  {refs.ruleNames.join('、')}
+                  <span className="font-medium">{t('proxies.graphDeleteRefRules')}</span>
+                  {refs.ruleNames.join(', ')}
                 </div>
               )}
               {refs.subscriptionNames.length > 0 && (
                 <div>
-                  <span className="font-medium">订阅更新代理：</span>
-                  {refs.subscriptionNames.join('、')}
+                  <span className="font-medium">{t('proxies.graphDeleteRefSubs')}</span>
+                  {refs.subscriptionNames.join(', ')}
                 </div>
               )}
-              {refs.usedByDns && <div className="font-medium">DNS DoH 代理设置</div>}
+              {refs.usedByDns && <div className="font-medium">{t('proxies.graphDeleteRefDns')}</div>}
             </div>
           ),
-          okText: '知道了',
-          cancelText: '关闭',
+          okText: t('common.gotIt'),
+          cancelText: t('common.close'),
         });
         return;
       }
       modal.confirm({
-        title: `确认删除代理编排「${g.name}」？`,
-        content: '该代理编排未被其他代理编排、分流规则或 DNS 设置引用，删除后无法恢复。',
-        okText: '删除',
+        title: t('proxies.graphDeleteConfirmTitle', { name: g.name }),
+        content: t('proxies.graphDeleteConfirmDesc'),
+        okText: t('common.delete'),
         okButtonProps: { danger: true },
-        cancelText: '取消',
+        cancelText: t('common.cancel'),
         onOk: () => onDeleteGraph(g),
       });
     } catch (err) {
-      message.error(`检查引用失败：${String(err)}`);
+      message.error(t('proxies.checkRefsFailed', { error: String(err) }));
     }
   };
 
@@ -913,14 +917,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   const handleDeleteProxyCard = useCallback(
     (p: ProxyNode) => {
       modal.confirm({
-        title: `确认删除节点「${p.name}」？`,
-        okText: '删除',
+        title: t('proxies.deleteNodeTitle', { name: p.name }),
+        okText: t('common.delete'),
         okButtonProps: { danger: true },
-        cancelText: '取消',
+        cancelText: t('common.cancel'),
         onOk: () => onDeleteProxy(p.id, p.name),
       });
     },
-    [modal, onDeleteProxy]
+    [modal, onDeleteProxy, t]
   );
 
   const handleSync = async (sub: Subscription) => {
@@ -967,17 +971,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   const pageHeader =
     activeTab === 'subs'
       ? {
-          title: 'Clash 订阅源',
-          subtitle: '通过 Clash 订阅链接自动拉取并定时更新代理节点、策略组与分流规则',
+          title: t('proxies.subsTitle'),
+          subtitle: t('proxies.subsSubtitle'),
         }
       : activeTab === 'nodes'
         ? {
-            title: '代理节点',
-            subtitle: '支持手动录入 SOCKS5 / HTTP / HTTPS / SSH / Trojan / VMess / SS 节点，按来源分组展示并测速',
+            title: t('proxies.nodesTitle'),
+            subtitle: t('proxies.nodesSubtitle'),
           }
         : {
-            title: '代理编排',
-            subtitle: '可视化编排负载均衡（LB）与多跳链式代理（Chain）拓扑，支持嵌套引用与逐跳检测',
+            title: t('proxies.groupsTitle'),
+            subtitle: t('proxies.groupsSubtitle'),
           };
 
   const isCanvasOpen = Boolean(activeTab === 'groups' && activeWorkspaceGraph);
@@ -1002,7 +1006,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 disabled={subscriptions.length === 0 || syncingAllSubs}
                 onClick={handleSyncAll}
               >
-                全部更新
+                {t('proxies.updateAll')}
               </Button>
               <Button
                 type="primary"
@@ -1012,7 +1016,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   setSubModalOpen(true);
                 }}
               >
-                导入 Clash 订阅
+                {t('proxies.importSub')}
               </Button>
             </div>
           )}
@@ -1024,7 +1028,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 disabled={isTesting || proxies.length === 0}
                 onClick={handleTestAll}
               >
-                {testingAll ? '测速中...' : '一键测速'}
+                {testingAll ? t('common.testingDots') : t('proxies.testAll')}
               </Button>
               <Button
                 type="primary"
@@ -1034,7 +1038,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   setProxyModalOpen(true);
                 }}
               >
-                手动添加代理
+                {t('proxies.addManual')}
               </Button>
             </div>
           )}
@@ -1050,7 +1054,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   setNewGraphOpen(true);
                 }}
               >
-                新建代理编排
+                {t('proxies.newGraph')}
               </Button>
             </div>
           )}
@@ -1102,7 +1106,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           }`}
                         />
                         <span className="text-[13.5px] font-semibold truncate flex-1 text-[var(--foreground)]">
-                          全部节点
+                          {t('proxies.allNodes')}
                         </span>
                         <span className="text-[12px] font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">
                           {allNodeStats.total}
@@ -1117,15 +1121,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 : 'text-rose-600 dark:text-rose-400'
                             }
                           >
-                            {allNodeStats.available} 可用
+                            {t('proxies.availableCount', { n: allNodeStats.available })}
                           </span>
                         ) : (
-                          <span>未测速</span>
+                          <span>{t('common.untested')}</span>
                         )}
                         {allNodeStats.bestLatency !== null && (
                           <>
                             <span className="opacity-35 select-none">·</span>
-                            <span className="font-mono">最快 {allNodeStats.bestLatency} ms</span>
+                            <span className="font-mono">{t('proxies.fastest', { ms: allNodeStats.bestLatency })}</span>
                           </>
                         )}
                       </div>
@@ -1146,7 +1150,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 })()}
 
                 <div className="flex items-center justify-between px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-[var(--text-tertiary)]">
-                  <span>来源分组</span>
+                  <span>{t('proxies.sourceGroups')}</span>
                   <span className="tabular-nums">{sourceStats.length}</span>
                 </div>
 
@@ -1197,17 +1201,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               ? 'font-semibold text-[var(--foreground)]'
                               : 'font-medium text-[var(--foreground)]/90'
                           }`}
-                          title={item.name}
+                          title={item.isManual ? t('proxies.sourceManual') : item.name}
                         >
-                          {item.name}
+                          {item.isManual ? t('proxies.sourceManual') : item.name}
                         </span>
                         <span className="text-[12px] font-mono tabular-nums text-[var(--muted-foreground)] shrink-0 group-hover/src:hidden">
                           {item.total}
                         </span>
-                        <Tooltip title="测速本组">
+                        <Tooltip title={t('proxies.testGroup')}>
                           <button
                             type="button"
-                            aria-label={`测速 ${item.name}`}
+                            aria-label={t('proxies.testGroupAria', { name: item.isManual ? t('proxies.sourceManual') : item.name })}
                             disabled={isTesting}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1232,16 +1236,16 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 : 'text-rose-600 dark:text-rose-400'
                             }
                           >
-                            {item.available} 可用
+                            {t('proxies.availableCount', { n: item.available })}
                           </span>
                         ) : (
-                          <span>未测速</span>
+                          <span>{t('common.untested')}</span>
                         )}
                         {item.lastUpdatedSec > 0 && (
                           <>
                             <span className="opacity-35 select-none">·</span>
-                            <span className="truncate" title={`上次更新：${item.lastUpdated}`}>
-                              {formatRelativeAgo(item.lastUpdatedSec, nowSec)}
+                            <span className="truncate" title={t('proxies.lastUpdated', { time: item.lastUpdated || '' })}>
+                              {formatRelativeAgo(item.lastUpdatedSec, nowSec, t)}
                             </span>
                           </>
                         )}
@@ -1273,7 +1277,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                     prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="搜索节点名、主机或协议..."
+                    placeholder={t('proxies.searchNodes')}
                     allowClear
                     style={{ width: 240 }}
                   />
@@ -1292,7 +1296,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                         onlyAvailable ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-500'
                       }`}
                     />
-                    仅看可用
+                    {t('proxies.onlyAvailable')}
                   </button>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -1302,17 +1306,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                       onChange={(val) => onNodeSort(val as NodeSortKey)}
                       className="w-[104px]"
                       options={[
-                        { value: 'name', label: '按名称' },
-                        { value: 'latency', label: '按延迟' },
-                        { value: 'protocol', label: '按协议' },
-                        { value: 'server', label: '按地址' },
+                        { value: 'name', label: t('common.sortByName') },
+                        { value: 'latency', label: t('common.sortByLatency') },
+                        { value: 'protocol', label: t('common.sortByProtocol') },
+                        { value: 'server', label: t('common.sortByServer') },
                       ]}
                     />
                     <Tooltip
                       title={
                         nodeSort.dir === 'asc'
-                          ? '当前升序，点击切换为降序'
-                          : '当前降序，点击切换为升序'
+                          ? t('common.sortAscHint')
+                          : t('common.sortDescHint')
                       }
                     >
                       <Button
@@ -1323,7 +1327,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             <ArrowDown className="w-3.5 h-3.5" />
                           )
                         }
-                        aria-label="切换排序方向"
+                        aria-label={t('common.toggleSortDir')}
                         onClick={() => onNodeSort(nodeSort.key)}
                       />
                     </Tooltip>
@@ -1331,7 +1335,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   <span className="text-[12.5px] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap pl-1">
                     {activeSourceStat
                       ? `${visibleNodeCount} / ${activeSourceStat.total}`
-                      : `显示 ${visibleNodeCount} 个`}
+                      : t('common.showCount', { n: visibleNodeCount })}
                   </span>
                 </div>
               </div>
@@ -1341,7 +1345,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 rounded-[10px] border border-zinc-200/90 dark:border-zinc-800 bg-[var(--card)] dark:bg-zinc-900/75">
                   <div className="min-w-0">
                     <div className="text-[15px] font-semibold text-[var(--foreground)] truncate">
-                      {activeSourceStat.name}
+                      {activeSourceStat.isManual ? t('proxies.sourceManual') : activeSourceStat.name}
                     </div>
                     <div className="text-[12.5px] text-[var(--muted-foreground)] tabular-nums flex items-center gap-2 flex-wrap mt-0.5">
                       <span
@@ -1353,12 +1357,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             : undefined
                         }
                       >
-                        {activeSourceStat.available} / {activeSourceStat.total} 可用
+                        {t('proxies.availableOf', { available: activeSourceStat.available, total: activeSourceStat.total })}
                       </span>
                       {activeSourceStat.bestLatency !== null && (
                         <>
                           <span className="opacity-35 select-none">·</span>
-                          <span className="font-mono">最快 {activeSourceStat.bestLatency} ms</span>
+                          <span className="font-mono">{t('proxies.fastest', { ms: activeSourceStat.bestLatency })}</span>
                         </>
                       )}
                       {activeSourceStat.lastUpdatedSec > 0 && (
@@ -1366,10 +1370,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           <span className="opacity-35 select-none">·</span>
                           <span
                             className="inline-flex items-center gap-1"
-                            title={`上次更新：${activeSourceStat.lastUpdated}`}
+                            title={t('proxies.lastUpdated', { time: activeSourceStat.lastUpdated || '' })}
                           >
                             <Clock className="w-3.5 h-3.5 opacity-70" />
-                            更新于 {formatRelativeAgo(activeSourceStat.lastUpdatedSec, nowSec)}
+                            {t('proxies.updatedAgo', { time: formatRelativeAgo(activeSourceStat.lastUpdatedSec, nowSec, t) })}
                           </span>
                         </>
                       )}
@@ -1386,7 +1390,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                     onClick={() => handleTestGroup(activeSourceStat.name)}
                     className="shrink-0"
                   >
-                    测速本组
+                    {t('proxies.testGroup')}
                   </Button>
                 </div>
               )}
@@ -1397,10 +1401,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   <Empty
                     description={
                       onlyAvailable && !search.trim()
-                        ? '当前没有可用的已测速节点，可关闭「仅看可用」或先执行测速'
+                        ? t('proxies.emptyOnlyAvailable')
                         : search.trim() || onlyAvailable || sourceFilter !== 'ALL'
-                        ? '未找到匹配的代理节点，可尝试清空搜索或切换筛选条件'
-                        : '暂无代理节点，请点击「手动添加代理」，或在「Clash 订阅源」中导入订阅'
+                        ? t('proxies.emptyFilteredNodes')
+                        : t('proxies.emptyNoNodes')
                     }
                     className="py-16"
                   />
@@ -1476,12 +1480,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               )}
                               <span
                                 className="font-semibold text-[15px] text-[var(--foreground)] truncate"
-                                title={group.source}
+                                title={group.source === '手动添加' ? t('proxies.sourceManual') : group.source}
                               >
-                                {group.source}
+                                {group.source === '手动添加' ? t('proxies.sourceManual') : group.source}
                               </span>
                               <div className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--muted-foreground)] tabular-nums">
-                                <span>{group.items.length} 节点</span>
+                                <span>{t('proxies.nodeCount', { n: group.items.length })}</span>
                                 <span className="opacity-35 select-none">·</span>
                                 {testedCount > 0 ? (
                                   <span
@@ -1491,15 +1495,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                         : 'text-rose-600 dark:text-rose-400'
                                     }
                                   >
-                                    {availableCount} 可用
+                                    {t('proxies.availableCount', { n: availableCount })}
                                   </span>
                                 ) : (
-                                  <span>未测速</span>
+                                  <span>{t('common.untested')}</span>
                                 )}
                                 {bestLatency !== null && (
                                   <>
                                     <span className="opacity-35 select-none">·</span>
-                                    <span className="font-mono">最快 {bestLatency} ms</span>
+                                    <span className="font-mono">{t('proxies.fastest', { ms: bestLatency })}</span>
                                   </>
                                 )}
                                 {lastUpdatedSec > 0 && (
@@ -1507,10 +1511,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                     <span className="opacity-35 select-none">·</span>
                                     <span
                                       className="inline-flex items-center gap-1 whitespace-nowrap"
-                                      title={`上次更新：${lastUpdated}`}
+                                      title={t('proxies.lastUpdated', { time: lastUpdated || '' })}
                                     >
                                       <Clock className="w-3.5 h-3.5 opacity-70" />
-                                      {formatRelativeAgo(lastUpdatedSec, nowSec)}
+                                      {formatRelativeAgo(lastUpdatedSec, nowSec, t)}
                                     </span>
                                   </>
                                 )}
@@ -1525,7 +1529,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 disabled={isTesting}
                                 onClick={() => handleTestGroup(group.source)}
                               >
-                                {groupTesting ? '测速中...' : '测速本组'}
+                                {groupTesting ? t('common.testingDots') : t('proxies.testGroup')}
                               </Button>
                             </div>
                           </div>
@@ -1600,22 +1604,22 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           }`}
                         />
                         <span className="text-[13.5px] font-semibold truncate flex-1 text-[var(--foreground)]">
-                          全部订阅
+                          {t('proxies.allSubs')}
                         </span>
                         <span className="text-[12px] font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">
                           {subStats.total}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 text-[12px] tabular-nums pl-6 text-[var(--muted-foreground)] truncate">
-                        <span>{subStats.totalNodes} 节点</span>
+                        <span>{t('proxies.nodeCount', { n: subStats.totalNodes })}</span>
                         <span className="opacity-35 select-none">·</span>
                         {subStats.errorCount > 0 ? (
                           <span className="text-rose-600 dark:text-rose-400">
-                            {subStats.errorCount} 失败
+                            {t('proxies.failCount', { n: subStats.errorCount })}
                           </span>
                         ) : (
                           <span>
-                            自动 {subStats.autoCount}/{subStats.total}
+                            {t('proxies.autoCount', { auto: subStats.autoCount, total: subStats.total })}
                           </span>
                         )}
                       </div>
@@ -1636,28 +1640,28 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 })()}
 
                 <div className="flex items-center justify-between px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-[var(--text-tertiary)]">
-                  <span>状态筛选</span>
+                  <span>{t('proxies.statusFilter')}</span>
                 </div>
 
                 {(
                   [
                     {
                       key: 'auto' as const,
-                      label: '自动更新',
+                      label: t('proxies.filterAutoUpdate'),
                       count: subStats.autoCount,
                       icon: <RefreshCw className="w-4 h-4 shrink-0" />,
                       danger: false,
                     },
                     {
                       key: 'manual' as const,
-                      label: '手动更新',
+                      label: t('proxies.filterManualUpdate'),
                       count: subStats.manualCount,
                       icon: <Clock className="w-4 h-4 shrink-0" />,
                       danger: false,
                     },
                     {
                       key: 'policy' as const,
-                      label: '含策略 / 规则',
+                      label: t('proxies.filterWithPolicy'),
                       count: subStats.policyCount,
                       icon: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
                       danger: false,
@@ -1666,7 +1670,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                       ? [
                           {
                             key: 'error' as const,
-                            label: '更新失败',
+                            label: t('proxies.filterError'),
                             count: subStats.errorCount,
                             icon: <AlertCircle className="w-4 h-4 shrink-0" />,
                             danger: true,
@@ -1721,20 +1725,20 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
 
                 <div className="border-t border-black/[0.05] dark:border-white/[0.06] mt-2 pt-2.5 px-2.5 pb-1 space-y-1.5 text-[12px]">
                   <div className="flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
-                    <span>总节点</span>
+                    <span>{t('proxies.totalNodes')}</span>
                     <span className="font-mono tabular-nums text-[var(--foreground)]">
                       {subStats.totalNodes}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
-                    <span>策略组 / 规则</span>
+                    <span>{t('proxies.groupsAndRules')}</span>
                     <span className="font-mono tabular-nums text-[var(--foreground)]">
                       {subStats.totalGroups} / {subStats.totalRules}
                     </span>
                   </div>
                   {subStats.totalGb > 0 && (
                     <div className="flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
-                      <span>总已用流量</span>
+                      <span>{t('proxies.totalUsedTraffic')}</span>
                       <span className="font-mono tabular-nums text-[var(--foreground)]">
                         {subStats.usedGb.toFixed(1)} / {subStats.totalGb.toFixed(0)} GB
                       </span>
@@ -1751,7 +1755,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                   prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                   value={subSearch}
                   onChange={(e) => setSubSearch(e.target.value)}
-                  placeholder="搜索订阅名称或链接..."
+                  placeholder={t('proxies.searchSubs')}
                   allowClear
                   style={{ width: 240 }}
                 />
@@ -1763,25 +1767,25 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                     }
                     className="w-[116px]"
                     options={[
-                      { value: 'name', label: '按名称' },
-                      { value: 'nodes', label: '按节点数' },
-                      { value: 'traffic', label: '按流量' },
-                      { value: 'updated', label: '按更新时间' },
+                      { value: 'name', label: t('common.sortByName') },
+                      { value: 'nodes', label: t('common.sortByNodes') },
+                      { value: 'traffic', label: t('common.sortByTraffic') },
+                      { value: 'updated', label: t('common.sortByUpdated') },
                     ]}
                   />
                   <span className="text-[12.5px] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap pl-1">
                     {subFilter !== 'all' || subSearch.trim()
                       ? `${filteredSubscriptions.length} / ${subscriptions.length}`
-                      : `显示 ${filteredSubscriptions.length} 个`}
+                      : t('common.showCount', { n: filteredSubscriptions.length })}
                   </span>
                 </div>
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2">
                 {subscriptions.length === 0 ? (
-                  <Empty description="暂无订阅源，点击右上角「导入 Clash 订阅」" className="py-16" />
+                  <Empty description={t('proxies.emptySubs')} className="py-16" />
                 ) : filteredSubscriptions.length === 0 ? (
-                  <Empty description="没有匹配的订阅源，可尝试清空搜索或切换筛选条件" className="py-16" />
+                  <Empty description={t('proxies.emptyFilteredSubs')} className="py-16" />
                 ) : (
                   <div
                     className="grid gap-3 items-stretch"
@@ -1798,7 +1802,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                       const lastUpdatedSec = parseLocalDateTimeSec(sub.lastUpdated);
                       const lastUpdatedText =
                         lastUpdatedSec > 0
-                          ? formatRelativeAgo(lastUpdatedSec, nowSec)
+                          ? formatRelativeAgo(lastUpdatedSec, nowSec, t)
                           : sub.lastUpdated || '—';
                       const sepEl = <span className="opacity-35 select-none">·</span>;
                       const actionBtnCls =
@@ -1811,7 +1815,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               ? 'border-rose-500/40 hover:border-rose-500/55 dark:border-rose-400/35 dark:hover:border-rose-400/50'
                               : 'border-zinc-200/90 hover:border-zinc-300 dark:border-zinc-800/90 dark:hover:border-zinc-700'
                           }`}
-                          title="双击编辑订阅"
+                          title={t('proxies.doubleClickEditSub')}
                           onDoubleClick={() => {
                             setEditingSub(sub);
                             setSubModalOpen(true);
@@ -1829,20 +1833,20 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5 opacity-60 group-hover:opacity-100 transition-opacity"
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
-                              <Tooltip title="查看订阅策略">
+                              <Tooltip title={t('proxies.viewSubPolicy')}>
                                 <button
                                   type="button"
-                                  aria-label="查看订阅策略"
+                                  aria-label={t('proxies.viewSubPolicy')}
                                   className={actionBtnCls}
                                   onClick={() => setPolicyDrawerSubId(sub.id)}
                                 >
                                   <SlidersHorizontal className="w-3.5 h-3.5" />
                                 </button>
                               </Tooltip>
-                              <Tooltip title="编辑订阅">
+                              <Tooltip title={t('proxies.editSub')}>
                                 <button
                                   type="button"
-                                  aria-label="编辑订阅"
+                                  aria-label={t('proxies.editSub')}
                                   className={actionBtnCls}
                                   onClick={() => {
                                     setEditingSub(sub);
@@ -1852,10 +1856,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
                               </Tooltip>
-                              <Tooltip title="查看节点">
+                              <Tooltip title={t('proxies.viewNodes')}>
                                 <button
                                   type="button"
-                                  aria-label="查看节点"
+                                  aria-label={t('proxies.viewNodes')}
                                   className={actionBtnCls}
                                   onClick={() => {
                                     setSourceFilter(sub.name);
@@ -1865,10 +1869,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
                               </Tooltip>
-                              <Tooltip title="更新订阅">
+                              <Tooltip title={t('proxies.updateSub')}>
                                 <button
                                   type="button"
-                                  aria-label="更新订阅"
+                                  aria-label={t('proxies.updateSub')}
                                   className={actionBtnCls}
                                   disabled={syncingAllSubs || Boolean(syncingSubIds[sub.id])}
                                   onClick={() => handleSync(sub)}
@@ -1881,7 +1885,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 </button>
                               </Tooltip>
                               <Popconfirm
-                                title={`删除订阅「${sub.name}」及其节点？`}
+                                title={t('proxies.deleteSubConfirm', { name: sub.name })}
                                 onConfirm={() => {
                                   setSyncErrors((prev) => {
                                     if (!prev[sub.id]) return prev;
@@ -1892,10 +1896,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   return onDeleteSub(sub);
                                 }}
                               >
-                                <Tooltip title="删除订阅">
+                                <Tooltip title={t('proxies.deleteSub')}>
                                   <button
                                     type="button"
-                                    aria-label="删除订阅"
+                                    aria-label={t('proxies.deleteSub')}
                                     className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -1906,27 +1910,27 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           </div>
 
                           <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--muted-foreground)] -mt-1.5">
-                            <span className="tabular-nums">{sub.nodeCount} 节点</span>
+                            <span className="tabular-nums">{t('proxies.nodeCount', { n: sub.nodeCount })}</span>
                             {(sub.proxyGroups?.length || 0) > 0 && (
                               <>
                                 {sepEl}
                                 <span className="tabular-nums">
-                                  {sub.proxyGroups?.length} 策略组
+                                  {t('proxies.groupCount', { n: sub.proxyGroups?.length || 0 })}
                                 </span>
                               </>
                             )}
                             {(sub.rules?.length || 0) > 0 && (
                               <>
                                 {sepEl}
-                                <span className="tabular-nums">{sub.rules?.length} 规则</span>
+                                <span className="tabular-nums">{t('proxies.ruleCount', { n: sub.rules?.length || 0 })}</span>
                               </>
                             )}
                             {sub.proxyId && sub.proxyId !== 'DIRECT' && (
                               <>
                                 {sepEl}
-                                <Tooltip title={`通过代理更新：${resolveTargetLabel(sub.proxyId)}`}>
+                                <Tooltip title={t('proxies.updateViaProxyTitle', { proxy: resolveTargetLabel(sub.proxyId) })}>
                                   <span className="truncate max-w-[180px]">
-                                    代理：{resolveTargetLabel(sub.proxyId)}
+                                    {t('proxies.updateViaProxy', { proxy: resolveTargetLabel(sub.proxyId) })}
                                   </span>
                                 </Tooltip>
                               </>
@@ -1935,7 +1939,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               <>
                                 {sepEl}
                                 <span className="text-rose-600 dark:text-rose-400 font-medium">
-                                  更新失败
+                                  {t('proxies.syncFailed')}
                                 </span>
                               </>
                             )}
@@ -1951,7 +1955,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           {syncError && (
                             <div className="rounded-[6px] px-2.5 py-2 text-xs flex items-start gap-2 select-text bg-rose-500/10 text-rose-600 dark:text-rose-400">
                               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                              <span className="break-words min-w-0">更新失败：{syncError}</span>
+                              <span className="break-words min-w-0">{t('proxies.syncFailedDetail', { error: syncError })}</span>
                             </div>
                           )}
 
@@ -1959,9 +1963,9 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             <div>
                               <div className="flex justify-between gap-2 text-[12px] opacity-80 tabular-nums mb-1.5">
                                 <span className="truncate">
-                                  流量：{sub.usedGb} / {sub.totalGb} GB
+                                  {t('proxies.trafficLabel', { used: sub.usedGb, total: sub.totalGb })}
                                 </span>
-                                <span className="shrink-0">到期：{sub.expireDate || '—'}</span>
+                                <span className="shrink-0">{t('proxies.expireLabel', { date: sub.expireDate || '—' })}</span>
                               </div>
                               <Progress
                                 percent={pct}
@@ -1976,7 +1980,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           <div className="mt-auto pt-1 text-[12px] flex items-center justify-between gap-2 text-[var(--text-tertiary)]">
                             <span
                               className="truncate tabular-nums"
-                              title={`上次更新：${sub.lastUpdated || '—'}`}
+                              title={t('proxies.lastUpdated', { time: sub.lastUpdated || '—' })}
                             >
                               {lastUpdatedText}
                             </span>
@@ -1984,7 +1988,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               className="flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
-                              <span>自动 ({sub.intervalHours}h)</span>
+                              <span>{t('proxies.autoInterval', { hours: sub.intervalHours })}</span>
                               <Switch
                                 size="small"
                                 checked={sub.autoUpdate}
@@ -2008,7 +2012,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
             <Suspense
               fallback={
                 <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
-                  正在加载代理编排画布...
+                  {t('proxies.loadingCanvas')}
                 </div>
               }
             >
@@ -2068,7 +2072,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           }`}
                         />
                         <span className="text-[13.5px] font-semibold truncate flex-1 text-[var(--foreground)]">
-                          全部代理编排
+                          {t('proxies.allGraphs')}
                         </span>
                         <span className="text-[12px] font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">
                           {graphStats.total}
@@ -2082,13 +2086,13 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               : undefined
                           }
                         >
-                          {graphStats.readyCount} 已就绪
+                          {t('proxies.readyCount', { n: graphStats.readyCount })}
                         </span>
                         {graphStats.draftCount > 0 && (
                           <>
                             <span className="opacity-35 select-none">·</span>
                             <span className="text-amber-600 dark:text-amber-400">
-                              {graphStats.draftCount} 草稿
+                              {t('proxies.draftCount', { n: graphStats.draftCount })}
                             </span>
                           </>
                         )}
@@ -2108,32 +2112,32 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 })()}
 
                 <div className="flex items-center justify-between px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-[var(--text-tertiary)]">
-                  <span>来源与层级</span>
+                  <span>{t('proxies.sourceAndLevel')}</span>
                 </div>
 
                 {(
                   [
                     {
                       key: 'custom' as const,
-                      label: '自定义代理编排',
+                      label: t('proxies.filterCustomGraph'),
                       count: graphStats.customCount,
                       icon: <Layers className="w-4 h-4 shrink-0" />,
                     },
                     {
                       key: 'sub-source' as const,
-                      label: '订阅同步',
+                      label: t('proxies.filterSubGraph'),
                       count: graphStats.subCount,
                       icon: <Globe className="w-4 h-4 shrink-0" />,
                     },
                     {
                       key: 'root' as const,
-                      label: '顶层入口图',
+                      label: t('proxies.filterTopGraph'),
                       count: graphStats.rootCount,
                       icon: <Play className="w-4 h-4 shrink-0" />,
                     },
                     {
                       key: 'sub' as const,
-                      label: '被引用子图',
+                      label: t('proxies.filterReferencedGraph'),
                       count: graphStats.referencedCount,
                       icon: <Link2 className="w-4 h-4 shrink-0" />,
                     },
@@ -2178,21 +2182,21 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                 })}
 
                 <div className="flex items-center justify-between px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-[var(--text-tertiary)]">
-                  <span>画布类型</span>
+                  <span>{t('proxies.canvasType')}</span>
                 </div>
 
                 {(
                   [
                     {
                       key: 'lb' as const,
-                      label: '负载均衡 (LB)',
+                      label: t('proxies.lbFull'),
                       count: graphStats.lbCount,
                       icon: <Scale className="w-4 h-4 shrink-0" />,
                       accent: 'text-sky-600 dark:text-sky-400',
                     },
                     {
                       key: 'chain' as const,
-                      label: '链式代理 (Chain)',
+                      label: t('proxies.chainFull'),
                       count: graphStats.chainCount,
                       icon: <GitBranch className="w-4 h-4 shrink-0" />,
                       accent: 'text-violet-600 dark:text-violet-400',
@@ -2241,7 +2245,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                     prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                     value={graphSearch}
                     onChange={(e) => setGraphSearch(e.target.value)}
-                    placeholder="搜索代理编排名称、备注或来源..."
+                    placeholder={t('proxies.searchGraphs')}
                     allowClear
                     style={{ width: 240 }}
                   />
@@ -2260,25 +2264,25 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                         onlyReadyGraphs ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-500'
                       }`}
                     />
-                    仅看已就绪
+                    {t('proxies.onlyReady')}
                   </button>
                 </div>
                 <span className="text-[12.5px] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap pl-1 shrink-0">
                   {graphFilter !== 'all' || onlyReadyGraphs || graphSearch.trim()
                     ? `${filteredProxyGraphs.length} / ${proxyGraphs.length}`
-                    : `显示 ${filteredProxyGraphs.length} 个`}
+                    : t('common.showCount', { n: filteredProxyGraphs.length })}
                 </span>
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2 space-y-5">
                 {proxyGraphs.length === 0 ? (
                   <Empty
-                    description="暂无代理编排，点击右上角「新建代理编排」创建负载均衡或链式画布，或导入含自动优选/均衡/链式组的 Clash 订阅"
+                    description={t('proxies.emptyGraphs')}
                     className="py-16"
                   />
                 ) : filteredProxyGraphs.length === 0 ? (
                   <Empty
-                    description="当前筛选条件下没有代理编排，可尝试清空搜索或切换筛选条件"
+                    description={t('proxies.emptyFilteredGraphs')}
                     className="py-16"
                   />
                 ) : (
@@ -2301,12 +2305,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                       const strategy = g.loadBalance?.strategy || 'lowest-latency';
                       const shortStrategy =
                         strategy === 'lowest-latency'
-                          ? '最低延迟'
+                          ? t('lb.lowestLatencyShort')
                           : strategy === 'least-conn'
-                          ? '最少连接'
+                          ? t('lb.leastConnShort')
                           : strategy === 'random'
-                          ? '随机'
-                          : '轮询';
+                          ? t('lb.randomShort')
+                          : t('lb.roundRobinShort');
                       const intervalSec =
                         g.probe?.intervalSec ?? g.loadBalance?.probeIntervalSec ?? 0;
                       const customUrl = g.probe?.url || g.loadBalance?.probeUrl || '';
@@ -2348,7 +2352,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 <span className={statusReadoutCls}>
                                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--muted-foreground)]" />
                                   <span className="font-sans text-[12px] font-medium text-[var(--muted-foreground)]">
-                                    测速中
+                                    {t('common.testing')}
                                   </span>
                                 </span>
                               ) : !ready ? (
@@ -2356,7 +2360,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   <span className={statusReadoutCls}>
                                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                                     <span className="font-sans text-[12px] font-medium text-amber-600 dark:text-amber-400">
-                                      草稿
+                                      {t('common.draft')}
                                     </span>
                                   </span>
                                 </Tooltip>
@@ -2364,10 +2368,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 <Tooltip
                                   title={
                                     st?.latency && st.latency > 0
-                                      ? '点击重新测速'
+                                      ? t('proxies.clickRetest')
                                       : st?.latency === -1
-                                      ? '上次检测超时，点击重新测速'
-                                      : '点击测速'
+                                      ? t('proxies.lastTimeoutRetest')
+                                      : t('proxies.clickTest')
                                   }
                                 >
                                   <button
@@ -2388,14 +2392,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                       <>
                                         <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
                                         <span className="font-sans text-[12px] font-medium text-rose-600 dark:text-rose-400">
-                                          超时
+                                          {t('common.timeout')}
                                         </span>
                                       </>
                                     ) : (
                                       <>
                                         <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 shrink-0" />
                                         <span className="font-sans text-[12px] font-medium text-[var(--muted-foreground)]">
-                                          未测速
+                                          {t('common.untested')}
                                         </span>
                                       </>
                                     )}
@@ -2408,18 +2412,18 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           {/* Row 2: Inline Metadata Line */}
                           <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[12px] leading-relaxed text-[var(--muted-foreground)] -mt-1.5">
                             {isChain ? (
-                              <span>链式代理</span>
+                              <span>{t('proxies.chainProxy')}</span>
                             ) : (
                               <>
-                                <span>负载均衡</span>
+                                <span>{t('proxies.loadBalance')}</span>
                                 {sepEl}
-                                <Tooltip title={LB_STRATEGY_LABELS[strategy] || strategy}>
+                                <Tooltip title={getLbStrategyLabel(strategy, t)}>
                                   <span>{shortStrategy}</span>
                                 </Tooltip>
                               </>
                             )}
                             {sepEl}
-                            <span className="tabular-nums">{g.nodes.length} 节点</span>
+                            <span className="tabular-nums">{t('proxies.nodeCount', { n: g.nodes.length })}</span>
                             {(intervalSec > 0 || customUrl) && (
                               <>
                                 {sepEl}
@@ -2427,7 +2431,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   title={
                                     <div className="text-[11px] space-y-0.5">
                                       <div>
-                                        检测方式：
+                                        {t('proxies.probeMethodLabel')}
                                         {(
                                           g.probe?.method ||
                                           g.loadBalance?.probeMethod ||
@@ -2435,17 +2439,17 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                         ).toUpperCase()}
                                       </div>
                                       <div>
-                                        检测地址：{customUrl || `跟随全局 (${defaultTestUrl})`}
+                                        {t('proxies.probeUrlLabel', { url: customUrl || t('proxies.followGlobalUrl', { url: defaultTestUrl }) })}
                                       </div>
                                       <div>
-                                        自动检测：
-                                        {intervalSec > 0 ? `每 ${intervalSec}s` : '仅手动'}
+                                        {t('proxies.autoProbeLabel')}
+                                        {intervalSec > 0 ? t('proxies.everySeconds', { sec: intervalSec }) : t('proxies.manualOnly')}
                                       </div>
                                     </div>
                                   }
                                 >
                                   <span>
-                                    {intervalSec > 0 ? `${intervalSec}s 自动` : '自定义 URL'}
+                                    {intervalSec > 0 ? t('proxies.autoSecondsBadge', { sec: intervalSec }) : t('proxies.customUrlBadge')}
                                   </span>
                                 </Tooltip>
                               </>
@@ -2453,14 +2457,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             {isSub && (
                               <>
                                 {sepEl}
-                                <span>只读</span>
+                                <span>{t('common.readOnly')}</span>
                               </>
                             )}
                             {refCount > 0 && (
                               <>
                                 {sepEl}
                                 <span className="text-[var(--info-text)] font-medium tabular-nums">
-                                  被引用 {refCount}
+                                  {t('proxies.referencedCount', { n: refCount })}
                                 </span>
                               </>
                             )}
@@ -2482,7 +2486,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             {!ready ? (
                               <>
                                 <span className="text-[12.5px] font-medium text-amber-600 dark:text-amber-400">
-                                  未完成连线
+                                  {t('proxies.incompleteWiring')}
                                 </span>
                                 <div className="text-[12px] truncate text-[var(--muted-foreground)]">
                                   {st?.error || wiring.reason}
@@ -2494,7 +2498,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   {activeNode ? (
                                     <>
                                       <span className="text-[11.5px] text-[var(--text-tertiary)] shrink-0">
-                                        生效
+                                        {t('common.active')}
                                       </span>
                                       <span
                                         className="text-[12.5px] font-medium truncate text-[var(--foreground)]"
@@ -2505,7 +2509,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                     </>
                                   ) : (
                                     <span className="text-[12.5px] text-[var(--muted-foreground)] truncate">
-                                      已连线 {preview.wiredCount} 个分支
+                                      {t('proxies.wiredBranches', { n: preview.wiredCount })}
                                     </span>
                                   )}
                                 </div>
@@ -2552,8 +2556,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 </div>
                                 <div className="text-[12px] text-[var(--muted-foreground)] tabular-nums truncate">
                                   {preview.subGraphCount > 0
-                                    ? `${preview.wiredCount} 跳链路 · 含 ${preview.subGraphCount} 个子图`
-                                    : `${preview.wiredCount} 跳链路`}
+                                    ? t('proxies.hopsWithSub', { hops: preview.wiredCount, subs: preview.subGraphCount })
+                                    : t('proxies.hopsOnly', { hops: preview.wiredCount })}
                                 </div>
                               </>
                             )}
@@ -2566,7 +2570,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               {st?.lastTestedAt ? (
                                 <GroupElapsedLabel lastTestedAt={st.lastTestedAt} />
                               ) : (
-                                <span>尚未测速</span>
+                                <span>{t('common.notTested')}</span>
                               )}
                             </div>
                             <div
@@ -2575,10 +2579,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
                               <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                                <Tooltip title="测速">
+                                <Tooltip title={t('proxies.testLatency')}>
                                   <button
                                     type="button"
-                                    aria-label="测速"
+                                    aria-label={t('proxies.testLatency')}
                                     disabled={!ready || isTestingGraph}
                                     onClick={() => handleTestGraphCard(g)}
                                     className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
@@ -2590,10 +2594,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                     )}
                                   </button>
                                 </Tooltip>
-                                <Tooltip title={isSub ? '复制为自定义画布' : '复制画布'}>
+                                <Tooltip title={isSub ? t('proxies.duplicateAsCustom') : t('proxies.duplicateCanvas')}>
                                   <button
                                     type="button"
-                                    aria-label={isSub ? '复制为自定义画布' : '复制画布'}
+                                    aria-label={isSub ? t('proxies.duplicateAsCustom') : t('proxies.duplicateCanvas')}
                                     onClick={() => handleDuplicateGraph(g)}
                                     className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
                                   >
@@ -2601,10 +2605,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   </button>
                                 </Tooltip>
                                 {!isSub && (
-                                  <Tooltip title="删除">
+                                  <Tooltip title={t('common.delete')}>
                                     <button
                                       type="button"
-                                      aria-label="删除"
+                                      aria-label={t('common.delete')}
                                       onClick={() => handleRequestDeleteGraph(g)}
                                       className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                                     >
@@ -2618,7 +2622,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 className="ml-1.5 inline-flex items-center gap-0.5 text-[12px] font-medium cursor-pointer bg-transparent border-0 px-1.5 py-0.5 -mr-1.5 rounded-[5px] text-[var(--muted-foreground)] group-hover:text-[var(--primary)] hover:bg-[var(--info-bg)] transition-colors"
                                 onClick={() => setGraphStack([g.id])}
                               >
-                                {isSub ? '查看画布' : '进入画布'}
+                                {isSub ? t('proxies.viewCanvas') : t('proxies.enterCanvas')}
                                 <ChevronRight className="w-3.5 h-3.5" />
                               </button>
                             </div>
@@ -2632,7 +2636,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                         {filteredCustomGraphs.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--foreground)]">
-                              <span>自定义代理编排</span>
+                              <span>{t('proxies.customGraphsSection')}</span>
                               <span className="text-[12.5px] font-normal text-[var(--muted-foreground)] tabular-nums">
                                 {filteredCustomGraphs.length}
                               </span>
@@ -2660,12 +2664,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               ) : (
                                 <ChevronDown className="w-4 h-4 text-[var(--muted-foreground)]" />
                               )}
-                              <span>订阅的代理编排</span>
+                              <span>{t('proxies.subGraphsSection')}</span>
                               <span className="text-[12.5px] font-normal text-[var(--muted-foreground)] tabular-nums">
                                 {filteredSubGraphs.length}
                               </span>
                               <span className="text-[12px] text-[var(--text-tertiary)] font-normal ml-0.5">
-                                自动同步 url-test / load-balance / relay
+                                {t('proxies.subGraphsHint')}
                               </span>
                             </button>
                             {!subGraphsCollapsed && (
@@ -2732,9 +2736,9 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
 
       <Modal
         open={newGraphOpen}
-        title="新建代理编排"
-        okText="创建并进入画布"
-        cancelText="取消"
+        title={t('proxies.newGraph')}
+        okText={t('proxies.createGraphOk')}
+        cancelText={t('common.cancel')}
         confirmLoading={creatingGraph}
         okButtonProps={{ disabled: !newGraphName.trim() }}
         onCancel={() => setNewGraphOpen(false)}
@@ -2745,25 +2749,25 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         <div className="space-y-4 mt-3 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <div className="mb-1 opacity-75">代理编排名称 *</div>
+              <div className="mb-1 opacity-75">{t('proxies.graphNameLabel')}</div>
               <Input
                 autoFocus
                 value={newGraphName}
                 onChange={(e) => setNewGraphName(e.target.value)}
-                placeholder="例如：全球出口链 / 香港集群"
+                placeholder={t('proxies.graphNamePlaceholder')}
               />
             </div>
             <div>
-              <div className="mb-1 opacity-75">备注说明</div>
+              <div className="mb-1 opacity-75">{t('proxies.graphRemarkLabel')}</div>
               <Input
                 value={newGraphRemark}
                 onChange={(e) => setNewGraphRemark(e.target.value)}
-                placeholder="可选"
+                placeholder={t('common.optional')}
               />
             </div>
           </div>
           <div>
-            <div className="mb-1.5 opacity-75">画布类型 *</div>
+            <div className="mb-1.5 opacity-75">{t('proxies.graphTypeLabel')}</div>
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -2776,10 +2780,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
               >
                 <div className="flex items-center gap-1.5 font-medium text-[var(--foreground)]">
                   <Scale className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                  负载均衡 (LB)
+                  {t('proxies.lbFull')}
                 </div>
                 <div className="text-[11px] opacity-65 mt-1">
-                  并联分支容灾与加权分发，自动接入本机与检测节点
+                  {t('proxies.lbDesc')}
                 </div>
               </button>
               <button
@@ -2793,10 +2797,10 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
               >
                 <div className="flex items-center gap-1.5 font-medium text-[var(--foreground)]">
                   <GitBranch className="w-4 h-4 text-violet-600 dark:text-violet-400" />
-                  链式代理 (Chain)
+                  {t('proxies.chainFull')}
                 </div>
                 <div className="text-[11px] opacity-65 mt-1">
-                  串联多跳中转，每跳可放单节点或引用其他代理编排
+                  {t('proxies.chainDesc')}
                 </div>
               </button>
             </div>

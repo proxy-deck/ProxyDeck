@@ -451,6 +451,7 @@ export interface StaticDNSRule {
 }
 
 export interface AppSettings {
+  language: 'system' | 'zh-CN' | 'en' | 'ja' | 'ko' | 'fr' | 'ru' | string;
   themeMode: 'light' | 'dark' | 'system' | string;
   primaryColor: string;
   windowPlatform: 'auto' | 'mac' | 'win' | string;

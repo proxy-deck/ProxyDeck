@@ -17,6 +17,7 @@ import appIcon from '../assets/appicon.png';
 import type { NavKey } from '../types';
 import { formatBytes } from '../utils/format';
 import { useTelemetryStore } from '../stores';
+import { useI18n } from '../i18n';
 
 const TitleBarSpeedPill: React.FC<{ primaryColor: string }> = ({ primaryColor }) => {
   const { token } = useThemeToken();
@@ -59,11 +60,11 @@ interface TitleBarProps {
   onClose: () => void;
 }
 
-const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { key: 'proxies', label: '代理池', icon: Server },
-  { key: 'rules', label: '分流规则', icon: GitBranch },
-  { key: 'connections', label: '连接监控', icon: Activity },
-  { key: 'dns', label: 'DNS 引擎', icon: Globe },
+const NAV_ITEMS: { key: NavKey; labelKey: 'nav.proxies' | 'nav.rules' | 'nav.connections' | 'nav.dns'; icon: React.ComponentType<{ className?: string }> }[] = [
+  { key: 'proxies', labelKey: 'nav.proxies', icon: Server },
+  { key: 'rules', labelKey: 'nav.rules', icon: GitBranch },
+  { key: 'connections', labelKey: 'nav.connections', icon: Activity },
+  { key: 'dns', labelKey: 'nav.dns', icon: Globe },
 ];
 
 export const TitleBar: React.FC<TitleBarProps> = ({
@@ -81,6 +82,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onClose,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const navRef = useRef<HTMLElement | null>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasMeasuredRef = useRef(false);
@@ -151,7 +153,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         <div className="flex items-center gap-4 min-w-0 h-full">
           {!nativeMacTitleBar && platform === 'mac' && (
             <div className="wails-no-drag group flex items-center gap-2 shrink-0 pr-1">
-              <Tooltip title="关闭" placement="bottom">
+              <Tooltip title={t('common.close')} placement="bottom">
                 <button
                   type="button"
                   onClick={onClose}
@@ -160,7 +162,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   <X className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
                 </button>
               </Tooltip>
-              <Tooltip title="最小化" placement="bottom">
+              <Tooltip title={t('common.minimize')} placement="bottom">
                 <button
                   type="button"
                   onClick={onMinimize}
@@ -169,7 +171,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   <Minus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
                 </button>
               </Tooltip>
-              <Tooltip title="全屏 / 最大化" placement="bottom">
+              <Tooltip title={t('common.fullscreenOrMaximize')} placement="bottom">
                 <button
                   type="button"
                   onClick={onToggleMaximize}
@@ -215,7 +217,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </button>
               );
             })}
@@ -254,12 +256,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     : 'bg-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.22)]'
                 }`}
               />
-              <span className="hidden sm:inline">{tunRunning ? 'TUN 运行中' : '已停用'}</span>
+              <span className="hidden sm:inline">{tunRunning ? t('nav.tunRunning') : t('nav.tunStopped')}</span>
             </span>
             <Switch checked={tunRunning} loading={tunLoading} onChange={onToggleTun} />
           </div>
 
-          <Tooltip title="应用设置">
+          <Tooltip title={t('nav.settings')}>
             <button
               type="button"
               onClick={() => onSelectNav('settings')}
@@ -283,7 +285,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               className="wails-no-drag flex items-center h-full ml-1 border-l"
               style={{ borderColor: token.colorBorderSecondary }}
             >
-              <Tooltip title="最小化" placement="bottom">
+              <Tooltip title={t('common.minimize')} placement="bottom">
                 <button
                   type="button"
                   onClick={onMinimize}
@@ -293,7 +295,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   <Minus className="w-3.5 h-3.5" />
                 </button>
               </Tooltip>
-              <Tooltip title="最大化" placement="bottom">
+              <Tooltip title={t('common.maximize')} placement="bottom">
                 <button
                   type="button"
                   onClick={onToggleMaximize}
@@ -303,7 +305,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   <Square className="w-3 h-3" />
                 </button>
               </Tooltip>
-              <Tooltip title="关闭" placement="bottom">
+              <Tooltip title={t('common.close')} placement="bottom">
                 <button
                   type="button"
                   onClick={onClose}

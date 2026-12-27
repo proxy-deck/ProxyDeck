@@ -2,6 +2,27 @@ import type { AppSettings, DNSConfig, RuntimeInfo } from '../types';
 import { DEFAULT_FLAG_FONT_ID } from './flagFonts';
 
 export const THEME_MODE_STORAGE_KEY = 'proxydeck:themeMode';
+export const LANGUAGE_STORAGE_KEY = 'proxydeck:language';
+
+function readCachedLanguage(): AppSettings['language'] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LANGUAGE_STORAGE_KEY) : null;
+    if (
+      raw === 'system' ||
+      raw === 'zh-CN' ||
+      raw === 'en' ||
+      raw === 'ja' ||
+      raw === 'ko' ||
+      raw === 'fr' ||
+      raw === 'ru'
+    ) {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return 'system';
+}
 
 function readCachedThemeMode(): AppSettings['themeMode'] {
   try {
@@ -16,6 +37,7 @@ function readCachedThemeMode(): AppSettings['themeMode'] {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  language: readCachedLanguage(),
   themeMode: readCachedThemeMode(),
   primaryColor: '#1677ff',
   windowPlatform: 'auto',

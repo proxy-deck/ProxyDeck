@@ -39,6 +39,7 @@ import { formatBytes, formatDuration } from '../utils/format';
 import { enNumericCollator, sortRows, useTableSort } from '../utils/sort';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 import { CopyButton } from '../components/CopyButton';
+import { useI18n } from '../i18n';
 
 type ConnectionSortKey = 'process' | 'destination' | 'rule' | 'target' | 'duration' | 'traffic';
 type LogSortKey = 'time' | 'process' | 'destination' | 'action' | 'reason';
@@ -74,13 +75,14 @@ const logGroupKey = (log: ConnectionLog) =>
   `${log.process}\u0000${log.action}\u0000${log.reasonType}\u0000${log.reason}`;
 
 const ActionTag: React.FC<{ action: string }> = ({ action }) => {
+  const { t } = useI18n();
   if (action === 'REJECT') {
-    return <Tag color="red" style={{ margin: 0 }}>REJECT · 阻断</Tag>;
+    return <Tag color="red" style={{ margin: 0 }}>{t('conn.tagReject')}</Tag>;
   }
   if (action === 'DIRECT') {
-    return <Tag color="green" style={{ margin: 0 }}>DIRECT · 直连</Tag>;
+    return <Tag color="green" style={{ margin: 0 }}>{t('conn.tagDirect')}</Tag>;
   }
-  return <Tag color="blue" style={{ margin: 0 }}>PROXY · 代理</Tag>;
+  return <Tag color="blue" style={{ margin: 0 }}>{t('conn.tagProxy')}</Tag>;
 };
 
 interface ConnectionsViewProps {
@@ -148,6 +150,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { modal } = useApp();
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ActiveConnection | null>(null);
   const [hiddenProcesses, setHiddenProcesses] = useState<Set<string>>(() => new Set());
@@ -401,7 +404,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     () => [
       {
         id: 'process',
-        header: '进程 / PID',
+        header: t('conn.colProcess'),
         size: 200,
         minSize: 120,
         enableSorting: true,
@@ -427,7 +430,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       className="text-[11px] opacity-60 tabular-nums truncate"
                       title={`PID ${pidLabel}`}
                     >
-                      {g.items.length} 个连接 · PID {pidLabel}
+                      {t('conn.groupConnCount', { n: g.items.length, pid: pidLabel })}
                     </span>
                     <span className="inline-flex items-center gap-1 shrink-0">
                       {g.protocols.map((p) => (
@@ -444,12 +447,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  title={`隐藏进程「${g.process}」`}
+                  title={t('conn.hideProcess', { process: g.process })}
                   onClick={(e) => {
                     e.stopPropagation();
                     hideProcess(g.process);
                   }}
-                  aria-label={`隐藏进程 ${g.process}`}
+                  aria-label={t('conn.hideProcessAria', { process: g.process })}
                   className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
                   style={{ color: 'inherit', background: 'none', border: 0 }}
                 >
@@ -481,12 +484,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               </div>
               <button
                 type="button"
-                title={`隐藏进程「${c.process}」`}
+                title={t('conn.hideProcess', { process: c.process })}
                 onClick={(e) => {
                   e.stopPropagation();
                   hideProcess(c.process);
                 }}
-                aria-label={`隐藏进程 ${c.process}`}
+                aria-label={t('conn.hideProcessAria', { process: c.process })}
                 className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
                 style={{ color: 'inherit', background: 'none', border: 0 }}
               >
@@ -498,7 +501,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'destination',
-        header: '目标域名与解析',
+        header: t('conn.colDest'),
         size: 240,
         minSize: 140,
         enableSorting: true,
@@ -510,13 +513,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             return (
               <div className="min-w-0 w-full">
                 <div className="flex items-center gap-1.5 min-w-0 text-xs">
-                  <span className="font-medium whitespace-nowrap shrink-0">{g.destinations.length} 个目标</span>
+                  <span className="font-medium whitespace-nowrap shrink-0">{t('conn.destCount', { n: g.destinations.length })}</span>
                   <span className="font-mono text-[11px] opacity-60 truncate" title={`${top.domain}:${top.port}`}>
                     {top.domain}:{top.port}
                   </span>
                 </div>
                 <div className="text-[11px] opacity-50 mt-0.5 truncate">
-                  {item.expanded ? '点击收起各连接明细' : `点击展开查看每个连接（共 ${g.items.length} 个）`}
+                  {item.expanded ? t('conn.collapseConns') : t('conn.expandConns', { n: g.items.length })}
                 </div>
               </div>
             );
@@ -531,7 +534,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 className="text-[11px] opacity-60 font-mono mt-0.5 truncate"
                 title={c.fakeIp || c.realIp || undefined}
               >
-                {c.fakeIp ? `Fake-IP ${c.fakeIp} → 远端解析` : dnsMode === 'local-doh' ? `DoH → ${c.realIp}` : c.realIp}
+                {c.fakeIp
+                  ? t('conn.fakeIpRemote', { ip: c.fakeIp })
+                  : dnsMode === 'local-doh'
+                    ? t('conn.dohResolved', { ip: c.realIp })
+                    : c.realIp}
               </div>
             </div>
           );
@@ -539,7 +546,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'rule',
-        header: '命中规则',
+        header: t('conn.colRule'),
         size: 140,
         minSize: 80,
         enableSorting: true,
@@ -548,7 +555,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           if (item.kind === 'group') {
             const g = item.group;
             const label =
-              g.ruleLabels.length > 1 ? `${g.ruleLabels[0]} 等 ${g.ruleLabels.length} 个规则` : g.ruleLabels[0] || '—';
+              g.ruleLabels.length > 1
+                ? t('conn.multiRules', { first: g.ruleLabels[0], n: g.ruleLabels.length })
+                : g.ruleLabels[0] || '—';
             return (
               <div className="min-w-0 w-full">
                 <div
@@ -580,7 +589,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'target',
-        header: '出口代理',
+        header: t('conn.colTarget'),
         size: 140,
         minSize: 80,
         enableSorting: true,
@@ -611,7 +620,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'duration',
-        header: '连接时长',
+        header: t('conn.colDuration'),
         size: 96,
         minSize: 72,
         enableSorting: true,
@@ -622,10 +631,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             return (
               <span
                 className="inline-flex items-center gap-1 font-mono text-xs opacity-75 tabular-nums whitespace-nowrap"
-                title={`最长 ${formatDuration(g.maxDuration)} / 最短 ${formatDuration(g.minDuration)}`}
+                title={t('conn.durationRange', { max: formatDuration(g.maxDuration), min: formatDuration(g.minDuration) })}
               >
                 <Clock className="w-3 h-3 opacity-60" />
-                最长 {formatDuration(g.maxDuration)}
+                {t('conn.durationMax', { max: formatDuration(g.maxDuration) })}
               </span>
             );
           }
@@ -640,7 +649,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'traffic',
-        header: '上行 / 下行流量',
+        header: t('conn.colTraffic'),
         size: 120,
         minSize: 90,
         enableSorting: true,
@@ -652,7 +661,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           return (
             <div
               className="tabular-nums text-xs whitespace-nowrap text-right"
-              title={item.kind === 'group' ? `${item.group.items.length} 个连接合计` : undefined}
+              title={item.kind === 'group' ? t('conn.trafficSumTip', { n: item.group.items.length }) : undefined}
             >
               <div style={{ color: primaryColor }}>↑ {formatBytes(up)}</div>
               <div className="text-[#389e0d]">↓ {formatBytes(down)}</div>
@@ -662,7 +671,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'actions',
-        header: '操作',
+        header: t('conn.colActions'),
         size: 84,
         minSize: 76,
         enableSorting: false,
@@ -675,14 +684,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             if (g.pids.length !== 1) {
               return (
                 <div className="inline-flex items-center justify-end w-full text-[10px] opacity-45 whitespace-nowrap">
-                  {g.pids.length} 个 PID
+                  {t('conn.pidCount', { n: g.pids.length })}
                 </div>
               );
             }
             const pid = g.pids[0];
             return (
               <div className="inline-flex items-center justify-end w-full" onClick={(e) => e.stopPropagation()}>
-                <Tooltip title={`结束进程 ${g.process} (PID ${pid})`}>
+                <Tooltip title={t('conn.killProcessTip', { process: g.process, pid })}>
                   <Button
                     type="text"
                     danger
@@ -690,11 +699,11 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     icon={<Power className="w-4 h-4" />}
                     onClick={() => {
                       modal.confirm({
-                        title: `结束进程 ${g.process} (PID ${pid})？`,
-                        content: `将断开该进程的 ${g.items.length} 个活跃连接`,
-                        okText: '结束进程',
+                        title: t('conn.killProcessTitle', { process: g.process, pid }),
+                        content: t('conn.killProcessDesc', { n: g.items.length }),
+                        okText: t('conn.killProcessOk'),
                         okButtonProps: { danger: true },
-                        cancelText: '取消',
+                        cancelText: t('common.cancel'),
                         onOk: () => onKillProcessRef.current(g.items[0]),
                       });
                     }}
@@ -706,10 +715,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           const c = item.conn;
           return (
             <div className="inline-flex items-center gap-1 pl-2" onClick={(e) => e.stopPropagation()}>
-              <Tooltip title="断开此连接">
+              <Tooltip title={t('conn.closeConnTip')}>
                 <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConnRef.current(c.id)} />
               </Tooltip>
-              <Tooltip title="结束进程">
+              <Tooltip title={t('conn.killProcessShort')}>
                 <Button
                   type="text"
                   danger
@@ -717,10 +726,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   icon={<Power className="w-4 h-4" />}
                   onClick={() => {
                     modal.confirm({
-                      title: `结束进程 ${c.process} (PID ${c.pid})？`,
-                      okText: '结束进程',
+                      title: t('conn.killProcessTitle', { process: c.process, pid: c.pid }),
+                      okText: t('conn.killProcessOk'),
                       okButtonProps: { danger: true },
-                      cancelText: '取消',
+                      cancelText: t('common.cancel'),
                       onOk: () => onKillProcessRef.current(c),
                     });
                   }}
@@ -732,7 +741,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dnsMode, modal, primaryColor, resolveTargetColor, resolveTargetLabel]
+    [dnsMode, modal, primaryColor, resolveTargetColor, resolveTargetLabel, t]
   );
 
   const getConnRowStyle = useCallback(
@@ -816,7 +825,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     () => [
       {
         id: 'time',
-        header: '时间',
+        header: t('conn.colTime'),
         size: 112,
         minSize: 96,
         enableSorting: true,
@@ -829,14 +838,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 <span className="opacity-30 select-none text-[11px] leading-none shrink-0">└</span>
                 <div
                   className="flex flex-col min-w-0"
-                  title={`该目标地址共 ${d.count} 次，首次出现 ${d.firstTime || d.time || ''}`}
+                  title={t('conn.destRepeatTip', { count: d.count, first: d.firstTime || d.time || '' })}
                 >
                   <span className="font-mono text-xs opacity-70 tabular-nums whitespace-nowrap">{d.time}</span>
                   <span
                     className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
                     style={{ color: token.colorPrimary }}
                   >
-                    ×{d.count} 次
+                    {t('conn.timesCount', { n: d.count })}
                   </span>
                 </div>
               </div>
@@ -848,7 +857,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           return (
             <div
               className="flex items-center gap-1 min-w-0"
-              title={count > 1 ? `已合并 ${count} 条同进程、同命中规则日志，首次出现 ${firstTime}` : '点击展开/收起各域名次数'}
+              title={count > 1 ? t('conn.mergedTip', { count, first: firstTime }) : t('conn.toggleDestTip')}
             >
               <span className="inline-flex items-center justify-center shrink-0 opacity-55" aria-hidden>
                 {item.expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
@@ -860,7 +869,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     className="text-[10px] font-medium tabular-nums leading-tight whitespace-nowrap"
                     style={{ color: token.colorPrimary }}
                   >
-                    ×{count} 次
+                    {t('conn.timesCount', { n: count })}
                   </span>
                 )}
               </div>
@@ -870,7 +879,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'process',
-        header: '进程 / PID',
+        header: t('conn.colProcess'),
         size: 170,
         minSize: 100,
         enableSorting: true,
@@ -900,9 +909,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 </span>
                 <button
                   type="button"
-                  title={`隐藏进程「${log.process}」`}
+                  title={t('conn.hideProcess', { process: log.process })}
                   onClick={() => hideLogProcess(log.process)}
-                  aria-label={`隐藏进程 ${log.process}`}
+                  aria-label={t('conn.hideProcessAria', { process: log.process })}
                   className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
                   style={{ color: 'inherit', background: 'none', border: 0 }}
                 >
@@ -924,7 +933,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'destination',
-        header: '目标地址',
+        header: t('conn.colDestAddr'),
         size: 220,
         minSize: 120,
         enableSorting: true,
@@ -962,16 +971,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           return (
             <div className="min-w-0 w-full">
               <div className="flex items-center gap-1.5 min-w-0 text-xs">
-                <span className="font-medium whitespace-nowrap shrink-0">{dests.length} 个目标</span>
+                <span className="font-medium whitespace-nowrap shrink-0">{t('conn.destCount', { n: dests.length })}</span>
                 <span
                   className="font-mono text-[11px] opacity-60 truncate"
-                  title={`${top.domain}:${top.port}（×${top.count}）`}
+                  title={`${top.domain}:${top.port} (×${top.count})`}
                 >
                   {top.domain}:{top.port} ×{top.count}
                 </span>
               </div>
               <div className="text-[11px] opacity-50 mt-0.5 truncate">
-                {item.expanded ? '点击收起域名明细' : `点击展开查看各域名次数（共 ${total} 次）`}
+                {item.expanded ? t('conn.collapseDests') : t('conn.expandDests', { n: total })}
               </div>
             </div>
           );
@@ -979,7 +988,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'action',
-        header: '动作',
+        header: t('conn.colAction'),
         size: 118,
         minSize: 84,
         enableSorting: true,
@@ -991,7 +1000,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'reason',
-        header: '原因 / 命中规则',
+        header: t('conn.colReason'),
         size: 200,
         minSize: 120,
         enableSorting: true,
@@ -1020,7 +1029,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       },
       {
         id: 'quickAdd',
-        header: '一键加规则',
+        header: t('conn.colQuickRule'),
         size: 132,
         minSize: 120,
         enableSorting: false,
@@ -1039,7 +1048,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   onMouseDown={handleQuickAddMouseDown(destLog, 'DOMAIN')}
                   onClick={handleQuickAddClick(destLog, 'DOMAIN')}
                 >
-                  按域名
+                  {t('conn.byDomain')}
                 </Button>
               </div>
             );
@@ -1053,14 +1062,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 onMouseDown={handleQuickAddMouseDown(log, 'PROCESS')}
                 onClick={handleQuickAddClick(log, 'PROCESS')}
               >
-                添加规则
+                {t('conn.addRule')}
               </Button>
             </div>
           );
         },
       },
     ],
-    [handleQuickAddClick, handleQuickAddMouseDown, token.colorPrimary, token.colorTextSecondary]
+    [handleQuickAddClick, handleQuickAddMouseDown, t, token.colorPrimary, token.colorTextSecondary]
   );
 
   const getLogRowStyle = useCallback(
@@ -1078,29 +1087,29 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       <div className="shrink-0 flex items-center justify-between gap-4 flex-wrap">
         <div className="min-w-0">
           <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-            {activeTab === 'active' ? '活跃连接' : '连接日志'}
+            {activeTab === 'active' ? t('conn.titleActive') : t('conn.titleLogs')}
           </h1>
           <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
             {activeTab === 'active'
-              ? '实时观测 TUN + gVisor 拦截的活跃连接与上下行流量吞吐趋势'
-              : '追踪历史放行与阻断（REJECT）记录，同进程同命中规则自动合并，支持一键创建规则'}
+              ? t('conn.subtitleActive')
+              : t('conn.subtitleLogs')}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {activeTab === 'active' ? (
             <>
               <Button icon={livePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />} onClick={onTogglePause}>
-                {livePaused ? '恢复刷新' : '暂停刷新'}
+                {livePaused ? t('conn.resume') : t('conn.pause')}
               </Button>
-              <Popconfirm title="确认断开全部活跃连接？" onConfirm={onCloseAll} disabled={connections.length === 0}>
+              <Popconfirm title={t('conn.closeAllConfirm')} onConfirm={onCloseAll} disabled={connections.length === 0}>
                 <Button danger icon={<XCircle className="w-3.5 h-3.5" />} disabled={connections.length === 0}>
-                  断开全部
+                  {t('conn.closeAll')}
                 </Button>
               </Popconfirm>
             </>
           ) : (
             <Button danger icon={<Trash2 className="w-3.5 h-3.5" />} disabled={allTotalLogCount === 0} onClick={onClearLogs}>
-              清空日志
+              {t('conn.clearLogs')}
             </Button>
           )}
         </div>
@@ -1112,7 +1121,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 grid grid-cols-2 gap-x-5 gap-y-3 content-between">
           <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
-              当前活跃连接
+              {t('conn.kpiActive')}
             </div>
             <div className="text-2xl font-semibold mt-1 tabular-nums leading-tight" style={{ color: token.colorText }}>
               {connections.length}
@@ -1121,7 +1130,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           </div>
           <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
-              实时总速率
+              {t('conn.kpiTotalRate')}
             </div>
             <div className="text-sm font-semibold mt-1.5 tabular-nums flex items-center gap-1" style={{ color: primaryColor }}>
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -1134,7 +1143,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           </div>
           <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
-              累计上行流量
+              {t('conn.kpiTotalUp')}
             </div>
             <div className="text-lg font-semibold mt-1 tabular-nums leading-tight" style={{ color: token.colorText }}>
               {formatBytes(totalUpBytes)}
@@ -1142,7 +1151,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           </div>
           <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
-              累计下行流量
+              {t('conn.kpiTotalDown')}
             </div>
             <div className="text-lg font-semibold mt-1 tabular-nums leading-tight" style={{ color: token.colorText }}>
               {formatBytes(totalDownBytes)}
@@ -1153,33 +1162,33 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         <div className="lg:col-span-2 h-full flex flex-col rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-3.5 gap-2">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <span className="text-[13px] font-semibold" style={{ color: token.colorText }}>
-              实时吞吐趋势 (KB/s)
+              {t('conn.chartTitle')}
             </span>
             <div className="flex items-center gap-3 text-xs flex-wrap">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: primaryColor }} />
-                上行
+                {t('conn.up')}
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
-                下行
+                {t('conn.down')}
               </span>
               <Segmented
                 size="small"
                 value={trafficRange}
                 onChange={(v) => onChangeRange(String(v))}
                 options={[
-                  { value: '1m', label: '1分钟' },
-                  { value: '5m', label: '5分钟' },
-                  { value: '15m', label: '15分钟' },
-                  { value: '1h', label: '1小时' },
+                  { value: '1m', label: t('conn.range1m') },
+                  { value: '5m', label: t('conn.range5m') },
+                  { value: '15m', label: t('conn.range15m') },
+                  { value: '1h', label: t('conn.range1h') },
                 ]}
               />
             </div>
           </div>
           {trafficHistory.length === 0 ? (
             <div className="flex-1 min-h-[112px] w-full flex items-center justify-center text-xs text-[var(--text-tertiary)]">
-              开启 TUN 后将实时绘制上下行吞吐趋势
+              {t('conn.chartEmpty')}
             </div>
           ) : (
             <div className="flex-1 min-h-[112px] w-full">
@@ -1200,7 +1209,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   <Area
                     type="monotone"
                     dataKey="down"
-                    name="下行 (KB/s)"
+                    name={t('conn.downRateUnit')}
                     stroke="#52c41a"
                     fill="#52c41a"
                     fillOpacity={0.14}
@@ -1210,7 +1219,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   <Area
                     type="monotone"
                     dataKey="up"
-                    name="上行 (KB/s)"
+                    name={t('conn.upRateUnit')}
                     stroke={primaryColor}
                     fill={primaryColor}
                     fillOpacity={0.16}
@@ -1234,25 +1243,25 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索进程、域名、Fake-IP..."
+                placeholder={t('conn.searchActive')}
                 allowClear
                 style={{ width: 220 }}
               />
               {hiddenProcesses.size > 0 && (
-                <Tooltip title={`取消隐藏 ${hiddenProcesses.size} 个进程`}>
+                <Tooltip title={t('conn.unhideTip', { n: hiddenProcesses.size })}>
                   <Button
                     type="link"
                     size="small"
                     onClick={clearHiddenProcesses}
                     style={{ paddingInline: 2 }}
                   >
-                    取消隐藏 ({hiddenProcesses.size})
+                    {t('conn.unhideBtn', { n: hiddenProcesses.size })}
                   </Button>
                 </Tooltip>
               )}
             </div>
             <span className="text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
-              {filtered.length} 个活跃连接
+              {t('conn.activeCount', { n: filtered.length })}
             </span>
           </>
         ) : (
@@ -1262,7 +1271,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="搜索进程、域名或阻断原因..."
+                placeholder={t('conn.searchLogs')}
                 allowClear
                 style={{ width: 250 }}
               />
@@ -1271,21 +1280,21 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 onChange={setLogActionFilter}
                 style={{ width: 200 }}
                 options={[
-                  { value: 'ALL', label: `全部状态 (${allTotalLogCount})` },
-                  { value: 'REJECT', label: `仅阻断 / REJECT (${blockedCount})` },
-                  { value: 'PROXY', label: `仅代理 / PROXY (${proxyCount})` },
-                  { value: 'DIRECT', label: `仅直连 / DIRECT (${directCount})` },
+                  { value: 'ALL', label: t('conn.filterAll', { n: allTotalLogCount }) },
+                  { value: 'REJECT', label: t('conn.filterReject', { n: blockedCount }) },
+                  { value: 'PROXY', label: t('conn.filterProxy', { n: proxyCount }) },
+                  { value: 'DIRECT', label: t('conn.filterDirect', { n: directCount }) },
                 ]}
               />
               {hiddenLogProcesses.size > 0 && (
-                <Tooltip title={`取消隐藏 ${hiddenLogProcesses.size} 个进程`}>
+                <Tooltip title={t('conn.unhideTip', { n: hiddenLogProcesses.size })}>
                   <Button
                     type="link"
                     size="small"
                     onClick={clearHiddenLogProcesses}
                     style={{ paddingInline: 2 }}
                   >
-                    取消隐藏 ({hiddenLogProcesses.size})
+                    {t('conn.unhideBtn', { n: hiddenLogProcesses.size })}
                   </Button>
                 </Tooltip>
               )}
@@ -1294,15 +1303,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               {blockedCount > 0 && (
                 <>
                   <span className="text-rose-600 dark:text-rose-400 font-medium">
-                    阻断 {blockedCount}
+                    {t('conn.blockedCount', { n: blockedCount })}
                   </span>
                   <span className="opacity-35 select-none">·</span>
                 </>
               )}
               <span>
                 {groupTotal > MAX_VISIBLE_LOGS
-                  ? `显示 ${visibleLogs.length} / ${groupTotal} 组 · ${totalLogCount} 条`
-                  : `${groupTotal} 组 · ${totalLogCount} 条`}
+                  ? t('conn.logsShowing', { visible: visibleLogs.length, groups: groupTotal, total: totalLogCount })
+                  : t('conn.logsTotal', { groups: groupTotal, total: totalLogCount })}
               </span>
             </div>
           </>
@@ -1328,7 +1337,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 else setSelected(row.conn);
               }}
               getRowStyle={getConnRowStyle}
-              emptyContent={<Empty description="当前没有活跃连接（开启 TUN 后将自动实时采集）" />}
+              emptyContent={<Empty description={t('conn.emptyActive')} />}
             />
           </div>
         )}
@@ -1350,12 +1359,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               }}
               getRowProps={(row) => (row.kind === 'dest' ? { style: { cursor: 'default' } } : undefined)}
               getRowStyle={getLogRowStyle}
-              emptyContent={<Empty description="当前没有符合筛选条件的连接日志" />}
+              emptyContent={<Empty description={t('conn.emptyLogs')} />}
               footer={
                 groupTotal > MAX_VISIBLE_LOGS
-                  ? `仅显示前 ${MAX_VISIBLE_LOGS} 组（共匹配 ${groupTotal} 组 / ${totalLogCount} 条日志），同进程同命中规则已合并，可通过搜索或筛选缩小范围`
+                  ? t('conn.logsLimitNote', { max: MAX_VISIBLE_LOGS, groups: groupTotal, total: totalLogCount })
                   : totalLogCount > 0
-                    ? `同进程同命中规则的日志已合并为组（共 ${groupTotal} 组 / ${totalLogCount} 条），点击组行可展开查看各目标域名次数`
+                    ? t('conn.logsGroupNote', { groups: groupTotal, total: totalLogCount })
                     : undefined
               }
             />
@@ -1368,7 +1377,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         title={
           selected ? (
             <div>
-              <div className="text-[15px] font-semibold">连接链路详情</div>
+              <div className="text-[15px] font-semibold">{t('conn.drawerTitle')}</div>
               <div className="text-xs font-mono opacity-60 font-normal inline-flex items-center gap-1.5">
                 <Cpu className="w-3.5 h-3.5 shrink-0" />
                 <span>
@@ -1385,54 +1394,54 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           <div className="space-y-4 text-xs">
             <div className="p-3 rounded-[8px] space-y-2 font-mono bg-zinc-50/90 dark:bg-white/[0.03]">
               <div className="flex justify-between items-center gap-2">
-                <span className="opacity-60 shrink-0">进程名</span>
+                <span className="opacity-60 shrink-0">{t('conn.fieldProcess')}</span>
                 <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
                   <Cpu className="w-3.5 h-3.5 opacity-60 shrink-0" />
                   <span className="truncate">{selected.process}</span>
-                  <CopyButton text={selected.process} label="复制进程名" />
+                  <CopyButton text={selected.process} label={t('conn.copyProcess')} />
                 </span>
               </div>
               <div className="flex justify-between items-center gap-2">
-                <span className="opacity-60 shrink-0">目标域名</span>
+                <span className="opacity-60 shrink-0">{t('conn.fieldDomain')}</span>
                 <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
                   <Tooltip title={`${selected.domain}:${selected.port}`}>
                     <span className="truncate">
                       {selected.domain}:{selected.port}
                     </span>
                   </Tooltip>
-                  <CopyButton text={selected.domain} label="复制域名" />
+                  <CopyButton text={selected.domain} label={t('conn.copyDomain')} />
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="opacity-60">传输协议</span>
+                <span className="opacity-60">{t('conn.fieldProto')}</span>
                 <span>{selected.protocol} (gVisor)</span>
               </div>
               <div className="flex justify-between">
-                <span className="opacity-60">Fake-IP 映射</span>
+                <span className="opacity-60">{t('conn.fieldFakeIp')}</span>
                 <span style={{ color: primaryColor }}>{selected.fakeIp || '—'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="opacity-60">真实 IP</span>
-                <span>{selected.realIp || '远端解析'}</span>
+                <span className="opacity-60">{t('conn.fieldRealIp')}</span>
+                <span>{selected.realIp || t('conn.remoteResolve')}</span>
               </div>
               <div className="flex justify-between">
-                <span className="opacity-60">命中规则</span>
+                <span className="opacity-60">{t('conn.fieldRule')}</span>
                 <span>{selected.ruleLabel}</span>
               </div>
               {selected.subRule && (
                 <div className="flex justify-between gap-2">
-                  <span className="opacity-60 shrink-0">订阅规则</span>
+                  <span className="opacity-60 shrink-0">{t('conn.fieldSubRule')}</span>
                   <span className="font-mono text-right break-all">{selected.subRule}</span>
                 </div>
               )}
               {selected.resolutionPath && (
                 <div className="flex justify-between gap-2">
-                  <span className="opacity-60 shrink-0">决策路径</span>
+                  <span className="opacity-60 shrink-0">{t('conn.fieldPath')}</span>
                   <span className="text-right break-all">{selected.resolutionPath}</span>
                 </div>
               )}
               <div className="flex justify-between items-center">
-                <span className="opacity-60">出口代理</span>
+                <span className="opacity-60">{t('conn.fieldTarget')}</span>
                 <Tag color={resolveTargetColor(selected.target)} style={{ margin: 0 }}>
                   {resolveTargetLabel(selected.target)}
                 </Tag>
@@ -1440,25 +1449,25 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </div>
 
             <div className="space-y-2">
-              <div className="font-medium opacity-85">TUN + gVisor 处理路径</div>
+              <div className="font-medium opacity-85">{t('conn.pipelineTitle')}</div>
               <div className="space-y-1.5 text-[11px] font-mono">
                 <div className="p-2 rounded bg-zinc-50/90 dark:bg-white/[0.03]">
-                  1. {selected.process} 发起 Socket 连接
+                  {t('conn.step1', { process: selected.process })}
                 </div>
                 <div className="p-2 rounded bg-zinc-50/90 dark:bg-white/[0.03]">
-                  2. TUN 虚拟网卡拦截 L3 数据包 → gVisor Netstack
+                  {t('conn.step2')}
                 </div>
                 <div className="p-2 rounded" style={{ backgroundColor: `${token.colorPrimary}18`, color: primaryColor }}>
                   3.{' '}
                   {selected.fakeIp
-                    ? `查 Fake-IP 表 (${selected.fakeIp} → ${selected.domain})`
-                    : `直连 / DoH 地址 (${selected.realIp || selected.domain})`}
+                    ? t('conn.step3FakeIp', { ip: selected.fakeIp, domain: selected.domain })
+                    : t('conn.step3Direct', { addr: selected.realIp || selected.domain })}
                 </div>
                 <div className="p-2 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  4. 命中 {selected.ruleLabel}
+                  {t('conn.step4', { rule: selected.ruleLabel })}
                   {selected.subRule ? ` → ${selected.subRule}` : ''}
                   {' → '}
-                  经 {selected.resolutionPath || resolveTargetLabel(selected.target)} 转发
+                  {t('conn.step5', { path: selected.resolutionPath || resolveTargetLabel(selected.target) })}
                 </div>
               </div>
             </div>
@@ -1472,7 +1481,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   onQuickAddRule(c);
                 }}
               >
-                新建规则
+                {t('conn.newRuleBtn')}
               </Button>
               <Button
                 danger
@@ -1482,7 +1491,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   setSelected(null);
                 }}
               >
-                断开此连接
+                {t('conn.closeThisConn')}
               </Button>
             </div>
           </div>

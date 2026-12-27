@@ -4,6 +4,7 @@ import { ArrowRight, Ban, Globe, Layers, Lock, Sparkles, Zap } from 'lucide-reac
 import type { ProxyGraph, ProxyNode, RoutingRule, Subscription } from '../types';
 import { isCatchAllRule } from '../utils/format';
 import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
+import { useI18n, type TFunction } from '../i18n';
 
 const LAST_RULE_TARGET_KEY = 'proxydeck:last-rule-target';
 
@@ -76,10 +77,15 @@ const TARGET_DOT_COLORS: Record<string, string> = {
   blue: 'bg-blue-500',
 };
 
-const summarizeItems = (items: string[], emptyLabel: string, unit: string): string => {
+const summarizeItems = (
+  items: string[],
+  emptyLabel: string,
+  unit: string,
+  t: TFunction
+): string => {
   if (items.length === 0) return emptyLabel;
   if (items.length === 1) return items[0];
-  return `${items[0]} 等 ${items.length} ${unit}`;
+  return t('ruleModal.summaryMore', { first: items[0], count: items.length, unit });
 };
 
 interface RuleModalProps {
@@ -110,6 +116,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
   onSave,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const [formName, setFormName] = useState('');
   const [formProcessesText, setFormProcessesText] = useState('');
   const [formDestsText, setFormDestsText] = useState('');
@@ -233,9 +240,9 @@ export const RuleModal: React.FC<RuleModalProps> = ({
       <Modal
         open={open}
         width={560}
-        title={isCatchAll ? '编辑默认兜底规则' : editing ? '编辑分流规则' : '新建分流规则'}
-        okText="保存规则"
-        cancelText="取消"
+        title={isCatchAll ? t('ruleModal.titleCatchAll') : editing ? t('ruleModal.titleEdit') : t('ruleModal.titleAdd')}
+        okText={t('ruleModal.save')}
+        cancelText={t('common.cancel')}
         confirmLoading={saving}
         okButtonProps={{ disabled: saveDisabled }}
         onCancel={onCancel}
@@ -252,12 +259,12 @@ export const RuleModal: React.FC<RuleModalProps> = ({
             >
               <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-60" />
               <div className="text-[11.5px] leading-relaxed opacity-80">
-                默认兜底规则会匹配所有未被上方规则命中的流量。匹配条件固定为「全部进程 + 全部目标」，可指定固定出站或使用 Clash 订阅规则集兜底。
+                {t('ruleModal.catchAllBanner')}
               </div>
             </div>
           )}
 
-          {/* B. Step 1 — 适用进程 */}
+          {/* B. Step 1 */}
           {!isCatchAll && (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -265,23 +272,23 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                   <span className="w-4 h-4 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-bold inline-flex items-center justify-center shrink-0">
                     1
                   </span>
-                  <span className="font-semibold text-[12.5px]">适用进程</span>
+                  <span className="font-semibold text-[12.5px]">{t('ruleModal.stepProcess')}</span>
                 </div>
                 <span className={statusBadgeClass(parsedProcesses.length > 0)}>
-                  {parsedProcesses.length === 0 ? '不限进程' : `已填 ${parsedProcesses.length} 个`}
+                  {parsedProcesses.length === 0 ? t('rules.anyProcess') : t('ruleModal.processCount', { n: parsedProcesses.length })}
                 </span>
               </div>
               <Input.TextArea
                 autoSize={{ minRows: 3, maxRows: 6 }}
                 value={formProcessesText}
                 onChange={(e) => setFormProcessesText(e.target.value)}
-                placeholder={'留空匹配全部进程；每行一个，支持 * 通配，例如：\nchrome.exe\nClaude Helper'}
+                placeholder={t('ruleModal.processPlaceholder')}
                 className="font-mono"
               />
             </section>
           )}
 
-          {/* C. Step 2 — 访问目标与出站 */}
+          {/* C. Step 2 */}
           <section
             className="border-t pt-4 space-y-3.5"
             style={{ borderColor: token.colorBorderSecondary }}
@@ -292,7 +299,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                   {isCatchAll ? '1' : '2'}
                 </span>
                 <span className="font-semibold text-[12.5px]">
-                  {isCatchAll ? '兜底出站策略' : '访问目标与出站'}
+                  {isCatchAll ? t('ruleModal.stepCatchAllTarget') : t('ruleModal.stepDestTarget')}
                 </span>
               </div>
 
@@ -308,7 +315,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                     }`}
                   >
                     <Zap className="w-3 h-3" />
-                    直连
+                    {t('common.directShort')}
                   </button>
                   <button
                     type="button"
@@ -320,12 +327,12 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                     }`}
                   >
                     <Ban className="w-3 h-3" />
-                    阻断
+                    {t('common.rejectShort')}
                   </button>
                 </div>
               ) : (
                 <span className="text-[11px] opacity-55">
-                  {destMode === 'custom' ? '留空匹配全部目标' : '按订阅规则自动分流'}
+                  {destMode === 'custom' ? t('ruleModal.destHintCustom') : t('ruleModal.destHintSub')}
                 </span>
               )}
             </div>
@@ -335,9 +342,9 @@ export const RuleModal: React.FC<RuleModalProps> = ({
               value={destMode}
               onChange={(v) => setDestMode(v as 'custom' | 'subscription')}
               options={[
-                { label: isCatchAll ? '固定出站' : '自定义目标', value: 'custom' },
+                { label: isCatchAll ? t('ruleModal.modeFixed') : t('ruleModal.modeCustom'), value: 'custom' },
                 {
-                  label: subscriptions.length === 0 ? '订阅规则集（暂无订阅）' : '订阅规则集',
+                  label: subscriptions.length === 0 ? t('ruleModal.modeSubNone') : t('ruleModal.modeSub'),
                   value: 'subscription',
                   disabled: subscriptions.length === 0,
                 },
@@ -348,7 +355,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
               <TargetPickerTrigger
                 label={resolveTargetLabel(formTarget)}
                 color={resolveTargetColor(formTarget)}
-                tooltip="点击切换代理方式"
+                tooltip={t('ruleModal.clickSwitchTarget')}
                 onClick={() => {
                   setPickerFor('target');
                   setTargetPickerOpen(true);
@@ -360,24 +367,24 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-medium opacity-85">
                       <Globe className="w-3.5 h-3.5 opacity-65" />
-                      访问目标
+                      {t('ruleModal.destLabel')}
                     </span>
                     <span className={statusBadgeClass(parsedDests.length > 0)}>
-                      {parsedDests.length === 0 ? '全部目标 (*)' : `已填 ${parsedDests.length} 项`}
+                      {parsedDests.length === 0 ? t('ruleModal.allDests') : t('ruleModal.destCount', { n: parsedDests.length })}
                     </span>
                   </div>
                   <Input.TextArea
                     autoSize={{ minRows: 4, maxRows: 7 }}
                     value={formDestsText}
                     onChange={(e) => setFormDestsText(e.target.value)}
-                    placeholder={'留空匹配全部目标；支持域名 / IP / CIDR，每行一个：\n*.anthropic.com\n*.cn\n192.168.0.0/16'}
+                    placeholder={t('ruleModal.destPlaceholder')}
                     className="font-mono"
                   />
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium opacity-85">出站策略</span>
+                    <span className="font-medium opacity-85">{t('ruleModal.outboundPolicy')}</span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -389,7 +396,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                         }`}
                       >
                         <Zap className="w-3 h-3" />
-                        直连
+                        {t('common.directShort')}
                       </button>
                       <button
                         type="button"
@@ -401,14 +408,14 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                         }`}
                       >
                         <Ban className="w-3 h-3" />
-                        阻断
+                        {t('common.rejectShort')}
                       </button>
                     </div>
                   </div>
                   <TargetPickerTrigger
                     label={resolveTargetLabel(formTarget)}
                     color={resolveTargetColor(formTarget)}
-                    tooltip="点击切换代理方式"
+                    tooltip={t('ruleModal.clickSwitchTarget')}
                     onClick={() => {
                       setPickerFor('target');
                       setTargetPickerOpen(true);
@@ -422,11 +429,11 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-medium opacity-85">
                       <Layers className="w-3.5 h-3.5 opacity-65" />
-                      订阅规则集
+                      {t('ruleModal.modeSub')}
                     </span>
                     {selectedSub && (
                       <span className={statusBadgeClass((selectedSub.rules?.length || 0) > 0)}>
-                        {selectedSub.rules?.length || 0} 条规则
+                        {t('proxies.ruleCount', { n: selectedSub.rules?.length || 0 })}
                       </span>
                     )}
                   </div>
@@ -434,21 +441,25 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                     className="w-full"
                     value={formSubId || undefined}
                     onChange={setFormSubId}
-                    placeholder="选择要使用的 Clash 订阅规则"
+                    placeholder={t('ruleModal.subSelectPlaceholder')}
                     options={subscriptions.map((sub) => ({
                       value: sub.id,
-                      label: `${sub.name}（${sub.rules?.length || 0} 条规则 · ${sub.proxyGroups?.length || 0} 个代理组）`,
+                      label: t('ruleModal.subOptionLabel', {
+                        name: sub.name,
+                        rules: sub.rules?.length || 0,
+                        groups: sub.proxyGroups?.length || 0,
+                      }),
                     }))}
                   />
                   {selectedSub && (selectedSub.rules?.length || 0) === 0 && (
                     <div className="pt-0.5 text-[11px]" style={{ color: token.colorWarning }}>
-                      该订阅暂无 Clash 规则，请先在代理池更新订阅或确认其为 Clash YAML 格式。
+                      {t('ruleModal.subNoRulesWarn')}
                     </div>
                   )}
                 </div>
 
                 <div className="space-y-2">
-                  <div className="font-medium opacity-85">出站策略</div>
+                  <div className="font-medium opacity-85">{t('ruleModal.outboundPolicy')}</div>
                   <div className="space-y-1.5">
                     <button
                       type="button"
@@ -463,8 +474,8 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                         {formSubMode === 'follow' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" />}
                       </span>
                       <span className="min-w-0">
-                        <span className="block font-medium text-[12px] leading-snug">跟随订阅策略</span>
-                        <span className="block text-[11px] opacity-60 mt-0.5">原样执行订阅规则中的代理组、直连与阻断</span>
+                        <span className="block font-medium text-[12px] leading-snug">{t('ruleModal.subFollowTitle')}</span>
+                        <span className="block text-[11px] opacity-60 mt-0.5">{t('ruleModal.subFollowDesc')}</span>
                       </span>
                     </button>
 
@@ -482,9 +493,9 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                           {formSubMode === 'override' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" />}
                         </span>
                         <span className="min-w-0">
-                          <span className="block font-medium text-[12px] leading-snug">统一指定代理</span>
+                          <span className="block font-medium text-[12px] leading-snug">{t('ruleModal.subOverrideTitle')}</span>
                           <span className="block text-[11px] opacity-60 mt-0.5">
-                            保留订阅中的 DIRECT / REJECT，其余流量走下方指定代理
+                            {t('ruleModal.subOverrideDesc')}
                           </span>
                         </span>
                       </button>
@@ -493,7 +504,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                           <TargetPickerTrigger
                             label={resolveTargetLabel(formOverrideTarget)}
                             color={resolveTargetColor(formOverrideTarget)}
-                            tooltip="点击切换出站策略"
+                            tooltip={t('ruleModal.clickSwitchOutbound')}
                             onClick={() => {
                               setPickerFor('override');
                               setTargetPickerOpen(true);
@@ -514,7 +525,7 @@ export const RuleModal: React.FC<RuleModalProps> = ({
               className="rounded-md px-3.5 py-2.5 text-[11px] leading-snug"
               style={{ backgroundColor: token.colorFillAlter, color: token.colorWarning }}
             >
-              请至少填写「适用进程」或「访问目标」中的一项；如需修改全量兜底策略，请直接编辑底部的「默认规则」。
+              {t('ruleModal.emptyMatcherWarn')}
             </div>
           ) : (
             <div
@@ -523,12 +534,12 @@ export const RuleModal: React.FC<RuleModalProps> = ({
             >
               <span className="inline-flex items-center gap-1 text-[10.5px] opacity-55 mr-0.5 shrink-0">
                 <Sparkles className="w-3 h-3" />
-                效果预览
+                {t('ruleModal.preview')}
               </span>
               {isCatchAll ? (
                 destMode === 'custom' ? (
                   <>
-                    <span className="font-medium">未命中上方规则的流量</span>
+                    <span className="font-medium">{t('ruleModal.unmatchedTraffic')}</span>
                     <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
@@ -537,34 +548,34 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                   </>
                 ) : (
                   <>
-                    <span className="font-medium">未命中上方规则的流量</span>
+                    <span className="font-medium">{t('ruleModal.unmatchedTraffic')}</span>
                     <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
-                    <span className="opacity-65">命中</span>
+                    <span className="opacity-65">{t('ruleModal.hits')}</span>
                     <span className="font-medium max-w-[160px] truncate">
-                      「{selectedSub?.name || '未选择订阅'}」
+                      {selectedSub?.name || t('ruleModal.noSubSelected')}
                     </span>
                     <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
                     {formSubMode === 'follow' ? (
-                      <span className="font-medium">按订阅策略分流</span>
+                      <span className="font-medium">{t('ruleModal.bySubPolicy')}</span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium">
-                        <span>统一走</span>
+                        <span>{t('ruleModal.unifiedVia')}</span>
                         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
                         <span className="max-w-[120px] truncate">{resolveTargetLabel(formOverrideTarget)}</span>
-                        <span className="opacity-60 font-normal">（保留直连/阻断）</span>
+                        <span className="opacity-60 font-normal">{t('ruleModal.keepDirectReject')}</span>
                       </span>
                     )}
                   </>
                 )
               ) : destMode === 'custom' ? (
                 <>
-                  <span className="opacity-65">当</span>
+                  <span className="opacity-65">{t('ruleModal.when')}</span>
                   <span className="font-mono font-medium max-w-[160px] truncate">
-                    {summarizeItems(parsedProcesses, '全部进程', '个')}
+                    {summarizeItems(parsedProcesses, t('ruleModal.allProcesses'), t('ruleModal.unitProcess'), t)}
                   </span>
-                  <span className="opacity-65">访问</span>
+                  <span className="opacity-65">{t('ruleModal.visits')}</span>
                   <span className="font-mono font-medium max-w-[180px] truncate">
-                    {summarizeItems(parsedDests, '全部目标', '项')}
+                    {summarizeItems(parsedDests, t('ruleModal.allTargets'), t('ruleModal.unitDest'), t)}
                   </span>
                   <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
                   <span className="inline-flex items-center gap-1.5 font-medium max-w-[180px] truncate">
@@ -574,23 +585,23 @@ export const RuleModal: React.FC<RuleModalProps> = ({
                 </>
               ) : (
                 <>
-                  <span className="opacity-65">当</span>
+                  <span className="opacity-65">{t('ruleModal.when')}</span>
                   <span className="font-mono font-medium max-w-[140px] truncate">
-                    {summarizeItems(parsedProcesses, '全部进程', '个')}
+                    {summarizeItems(parsedProcesses, t('ruleModal.allProcesses'), t('ruleModal.unitProcess'), t)}
                   </span>
-                  <span className="opacity-65">命中</span>
+                  <span className="opacity-65">{t('ruleModal.hits')}</span>
                   <span className="font-medium max-w-[160px] truncate">
-                    「{selectedSub?.name || '未选择订阅'}」
+                    {selectedSub?.name || t('ruleModal.noSubSelected')}
                   </span>
                   <ArrowRight className="w-3 h-3 opacity-45 shrink-0" />
                   {formSubMode === 'follow' ? (
-                    <span className="font-medium">按订阅策略分流</span>
+                    <span className="font-medium">{t('ruleModal.bySubPolicy')}</span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 font-medium">
-                      <span>统一走</span>
+                      <span>{t('ruleModal.unifiedVia')}</span>
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeTargetDot}`} />
                       <span className="max-w-[120px] truncate">{resolveTargetLabel(formOverrideTarget)}</span>
-                      <span className="opacity-60 font-normal">（保留直连/阻断）</span>
+                      <span className="opacity-60 font-normal">{t('ruleModal.keepDirectReject')}</span>
                     </span>
                   )}
                 </>
@@ -605,23 +616,23 @@ export const RuleModal: React.FC<RuleModalProps> = ({
           >
             <div>
               <div className="mb-1.5 opacity-75">
-                规则名称 <span className="opacity-55">（可选，留空自动生成）</span>
+                {t('ruleModal.nameLabel')} <span className="opacity-55">{t('ruleModal.nameHint')}</span>
               </div>
               <Input
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
-                placeholder="例如：Claude 走香港"
+                placeholder={t('ruleModal.namePlaceholder')}
                 maxLength={60}
               />
             </div>
             <div>
               <div className="mb-1.5 opacity-75">
-                备注说明 <span className="opacity-55">（可选）</span>
+                {t('ruleModal.noteLabel')} <span className="opacity-55">{t('ruleModal.noteHint')}</span>
               </div>
               <Input
                 value={formNote}
                 onChange={(e) => setFormNote(e.target.value)}
-                placeholder="例如：仅工作用"
+                placeholder={t('ruleModal.notePlaceholder')}
               />
             </div>
           </div>

@@ -3,6 +3,7 @@ import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { AlertCircle } from 'lucide-react';
 import { Button } from './button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../../i18n';
 
 export interface PopoverProps extends Omit<React.HTMLAttributes<HTMLElement>, 'content'> {
   open?: boolean;
@@ -74,8 +75,8 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
     {
       title,
       description,
-      okText = '确定',
-      cancelText = '取消',
+      okText,
+      cancelText,
       okButtonProps,
       onConfirm,
       onCancel,
@@ -86,9 +87,12 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
     },
     ref
   ) => {
+    const { t } = useI18n();
     const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const contentRef = React.useRef<HTMLDivElement>(null);
+    const resolvedOkText = okText ?? t('common.ok');
+    const resolvedCancelText = cancelText ?? t('common.cancel');
     const hasTriggerForwardProps = Boolean(ref) || Object.keys(triggerProps).length > 0;
 
     const handleConfirm = async () => {
@@ -177,7 +181,7 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
                   onCancel?.();
                 }}
               >
-                {cancelText}
+                {resolvedCancelText}
               </Button>
               <Button
                 size="small"
@@ -186,7 +190,7 @@ export const Popconfirm = React.forwardRef<HTMLElement, PopconfirmProps>(
                 loading={loading}
                 onClick={handleConfirm}
               >
-                {okText}
+                {resolvedOkText}
               </Button>
             </div>
             <PopoverPrimitive.Arrow className="fill-[var(--popover)]" />

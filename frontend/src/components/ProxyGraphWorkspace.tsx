@@ -110,6 +110,7 @@ import {
 } from '../utils/graph';
 import { zhCollator } from '../utils/sort';
 import { latencyColorClass, protocolColor } from '../utils/format';
+import { useI18n } from '../i18n';
 
 // ---------- Custom React Flow Node Data ----------
 
@@ -212,6 +213,7 @@ const SUB_GAP_Y = 10;
 
 const EntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   return (
     <>
       <div
@@ -232,7 +234,7 @@ const EntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
         >
           <Laptop className="w-[19px] h-[19px]" strokeWidth={2} />
         </span>
-        <span className="text-[11px] font-semibold leading-none whitespace-nowrap">本机</span>
+        <span className="text-[11px] font-semibold leading-none whitespace-nowrap">{t('graph.entry')}</span>
       </div>
       <Handle
         type="source"
@@ -245,6 +247,7 @@ const EntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
 
 const ExitPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const isTesting = data.testStatus === 'testing';
   const isPassed = data.testStatus === 'passed';
   const isFailed = data.testStatus === 'failed';
@@ -296,7 +299,7 @@ const ExitPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
         ) : (
           <Radar className="w-5 h-5 shrink-0" />
         )}
-        <span className="text-[11px] font-semibold leading-none whitespace-nowrap">检测节点</span>
+        <span className="text-[11px] font-semibold leading-none whitespace-nowrap">{t('graph.exit')}</span>
       </div>
     </>
   );
@@ -307,6 +310,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
   selected,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const {
     canvasNode,
     displayName,
@@ -410,31 +414,31 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
         style={{ color: missing || isFailedNode ? token.colorErrorText : token.colorTextSecondary }}
         title={subtitle}
       >
-        {missing ? '底层节点已删除，请替换或移除' : subtitle}
+        {missing ? t('graph.missingNodeDetail') : subtitle}
       </div>
 
       <div className="flex items-center justify-between gap-1.5 mt-2">
         <div className="flex items-center gap-1 min-w-0 flex-wrap">
           {isTestingNode ? (
             <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              测试中
+              {t('graph.statusTesting')}
             </Tag>
           ) : isPassedNode ? (
             <Tag color="success" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              通过
+              {t('graph.statusPassed')}
             </Tag>
           ) : isFailedNode ? (
             <Tag color="error" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              失败
+              {t('graph.statusFailed')}
             </Tag>
           ) : isSkippedNode ? (
             <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              跳过
+              {t('graph.statusSkipped')}
             </Tag>
           ) : null}
           {missing ? (
             <Tag color="error" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              节点已失效
+              {t('graph.nodeInvalid')}
             </Tag>
           ) : protocol ? (
             <Tag
@@ -446,12 +450,12 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
           ) : null}
           {canvasNode.disabled && (
             <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              已禁用
+              {t('common.disabled')}
             </Tag>
           )}
           {isActiveBranch && !canvasNode.disabled && !tState && (
             <Tag color="success" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              生效
+              {t('common.active')}
             </Tag>
           )}
         </div>
@@ -461,7 +465,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
           </span>
         ) : !missing && !isSpecialDirect && !isSpecialReject && latency !== undefined ? (
           <span className={`font-mono text-[11px] tabular-nums shrink-0 ${latencyColorClass(latency)}`}>
-            {latency > 0 ? `${latency}ms` : latency < 0 ? '超时' : '—'}
+            {latency > 0 ? `${latency}ms` : latency < 0 ? t('common.timeout') : '—'}
           </span>
         ) : null}
       </div>
@@ -496,6 +500,7 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
   selected,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const {
     canvasNode,
     subGraph,
@@ -599,24 +604,24 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
       <div className="flex items-center gap-1.5 mt-2 flex-wrap">
         {isTestingNode ? (
           <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-            测试中
+            {t('graph.statusTesting')}
           </Tag>
         ) : isPassedNode ? (
           <Tag color="success" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-            通过
+            {t('graph.statusPassed')}
           </Tag>
         ) : isFailedNode ? (
           <Tag color="error" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-            失败
+            {t('graph.statusFailed')}
           </Tag>
         ) : isSkippedNode ? (
           <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-            跳过
+            {t('graph.statusSkipped')}
           </Tag>
         ) : null}
         {missing ? (
           <Tag color="error" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-            子图不存在
+            {t('graph.subGraphMissing')}
           </Tag>
         ) : (
           <>
@@ -624,19 +629,19 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
               color={isChain ? 'purple' : 'cyan'}
               style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}
             >
-              {isChain ? '链式子图' : 'LB 子图'}
+              {isChain ? t('graph.chainSubGraph') : t('graph.lbSubGraph')}
             </Tag>
             <Tag
               color={subState?.ready ? 'success' : 'warning'}
               style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}
             >
-              {subState?.ready ? '已就绪' : '草稿'}
+              {subState?.ready ? t('common.ready') : t('common.draft')}
             </Tag>
           </>
         )}
         {canvasNode.disabled && (
           <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-            已禁用
+            {t('common.disabled')}
           </Tag>
         )}
       </div>
@@ -667,8 +672,8 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
         style={{ borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}
       >
         <span className="tabular-nums truncate">
-          {subGraph ? `${subGraph.nodes.length} 节点` : '—'}
-          {lat > 0 ? ` · ${lat}ms` : lat < 0 ? ' · 超时' : ''}
+          {subGraph ? t('proxies.nodeCount', { n: subGraph.nodes.length }) : '—'}
+          {lat > 0 ? ` · ${lat}ms` : lat < 0 ? ` · ${t('common.timeout')}` : ''}
         </span>
         {!missing && subGraph && (
           <div className="flex items-center gap-2 shrink-0">
@@ -677,14 +682,14 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
                 type="button"
                 className="nodrag inline-flex items-center gap-0.5 text-[11px] font-medium cursor-pointer hover:underline bg-transparent border-0 p-0 shrink-0"
                 style={{ color: token.colorTextSecondary }}
-                title="在当前画布展开内部节点"
+                title={t('graph.expandTitle')}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleExpand(instanceKey);
                 }}
               >
                 <Maximize2 className="w-3 h-3" />
-                展开
+                {t('graph.expand')}
               </button>
             )}
             <button
@@ -696,7 +701,7 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
                 onDrillIn(subGraph.id);
               }}
             >
-              进入画布
+              {t('graph.enterCanvas')}
               <ChevronRight className="w-3 h-3" />
             </button>
           </div>
@@ -712,6 +717,7 @@ const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
   selected,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const {
     canvasNode,
     subGraph,
@@ -822,13 +828,13 @@ const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
             color={isChain ? 'purple' : 'cyan'}
             style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}
           >
-            {isChain ? '链式' : 'LB'}
+            {isChain ? t('graph.chainShort') : t('graph.lbShort')}
           </Tag>
           <Tag
             color={subState?.ready ? 'success' : 'warning'}
             style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 4 }}
           >
-            {subState?.ready ? '就绪' : '草稿'}
+            {subState?.ready ? t('common.readyShort') : t('common.draft')}
           </Tag>
           {isLBParent && (canvasNode.weight || 1) > 1 && (
             <Tag color="geekblue" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 4 }}>
@@ -836,7 +842,7 @@ const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
             </Tag>
           )}
           <span className="text-[11px] font-mono tabular-nums opacity-75 shrink-0">
-            {subGraph.nodes.length} 节点{lat > 0 ? ` · ${lat}ms` : lat < 0 ? ' · 超时' : ''}
+            {t('proxies.nodeCount', { n: subGraph.nodes.length })}{lat > 0 ? ` · ${lat}ms` : lat < 0 ? ` · ${t('common.timeout')}` : ''}
           </span>
         </div>
 
@@ -851,7 +857,7 @@ const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
             }}
           >
             <Minimize2 className="w-3 h-3" />
-            收起
+            {t('graph.collapse')}
           </button>
           <button
             type="button"
@@ -862,7 +868,7 @@ const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
               onDrillIn(subGraph.id);
             }}
           >
-            进入画布
+            {t('graph.enterCanvas')}
             <ChevronRight className="w-3 h-3" />
           </button>
         </div>
@@ -879,6 +885,7 @@ const ExpandedSubGraphView: React.FC<NodeProps<Node<ExpandedSubGraphData>>> = ({
 
 const SubEntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   return (
     <div
       className="rounded-full border flex items-center justify-center text-[10px] font-semibold select-none"
@@ -890,7 +897,7 @@ const SubEntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => 
         color: token.colorSuccessText,
       }}
     >
-      入
+      {t('graph.in')}
       <Handle
         type="source"
         position={data.sourcePosition ?? Position.Right}
@@ -907,6 +914,7 @@ const SubEntryPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => 
 
 const SubExitPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   return (
     <div
       className="rounded-full border flex items-center justify-center text-[10px] font-semibold select-none"
@@ -928,13 +936,14 @@ const SubExitPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
           borderColor: token.colorBgContainer,
         }}
       />
-      出
+      {t('graph.out')}
     </div>
   );
 };
 
 const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ data }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const {
     canvasNode,
     displayName,
@@ -1025,11 +1034,11 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
             </span>
           ) : isFailedNode ? (
             <span className="font-mono text-[10px] font-semibold" style={{ color: token.colorError }}>
-              失败
+              {t('graph.statusFailed')}
             </span>
           ) : !missing && !isSpecialDirect && !isSpecialReject && latency !== undefined ? (
             <span className={`font-mono text-[10px] tabular-nums ${latencyColorClass(latency)}`}>
-              {latency > 0 ? `${latency}ms` : latency < 0 ? '超时' : '—'}
+              {latency > 0 ? `${latency}ms` : latency < 0 ? t('common.timeout') : '—'}
             </span>
           ) : null}
         </div>
@@ -1040,12 +1049,12 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
           style={{ color: missing || isFailedNode ? token.colorErrorText : token.colorTextSecondary }}
           title={isFailedNode && testStatus?.error ? testStatus.error : subtitle}
         >
-          {missing ? '节点已失效' : isFailedNode && testStatus?.error ? testStatus.error : subtitle}
+          {missing ? t('graph.nodeInvalid') : isFailedNode && testStatus?.error ? testStatus.error : subtitle}
         </span>
         <div className="flex items-center gap-1 shrink-0">
           {canvasNode.disabled && (
             <span className="text-[9px] px-1 rounded bg-black/5 dark:bg-white/10 opacity-75">
-              禁用
+              {t('graph.disableShort')}
             </span>
           )}
           {protocol && !missing && (
@@ -1130,6 +1139,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { message } = useApp();
+  const { t } = useI18n();
   const reactFlow = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1279,20 +1289,20 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     const m = new Map<string, { label: string; subtitle: string; protocol: string }>();
     subscriptions.forEach((sub) => {
       m.set(`sub-group:${sub.id}`, {
-        label: `订阅节点池 · ${sub.name}`,
-        subtitle: `${sub.nodeCount} 节点 (最低延迟)`,
+        label: t('target.subPoolNamed', { name: sub.name }),
+        subtitle: t('graph.subPoolSubtitle', { count: sub.nodeCount }),
         protocol: 'LB',
       });
       (sub.proxyGroups || []).forEach((g) => {
         m.set(`sub-pg:${sub.id}:${g.name}`, {
           label: `${sub.name} · ${g.name}`,
-          subtitle: `Clash ${g.type} · ${g.proxies.length} 成员`,
+          subtitle: t('graph.clashGroupSubtitle', { type: g.type, count: g.proxies.length }),
           protocol: g.type.toUpperCase(),
         });
       });
     });
     return m;
-  }, [subscriptions]);
+  }, [subscriptions, t]);
 
   const wiringStatus = useMemo(() => inspectGraphWiring(draft), [draft]);
   const tracedSet = useMemo(() => new Set(lastTest?.traceNodes || []), [lastTest]);
@@ -1581,7 +1591,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           connectable: false,
           zIndex: depth * 10 + 5,
           data: {
-            label: '入',
+            label: t('graph.in'),
             sourcePosition: subHandles?.get(GRAPH_ENTRY_NODE_ID)?.sourcePosition ?? Position.Right,
           },
         },
@@ -1596,7 +1606,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           connectable: false,
           zIndex: depth * 10 + 5,
           data: {
-            label: '出',
+            label: t('graph.out'),
             targetPosition: subHandles?.get(GRAPH_EXIT_NODE_ID)?.targetPosition ?? Position.Left,
           },
         }
@@ -1658,7 +1668,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 canvasNode: s.cn,
                 subGraph: s.nestedSub,
                 subState: s.nestedSub ? runtimeStates[s.nestedSub.id] : undefined,
-                displayName: s.cn.label || s.nestedSub?.name || '已删除子图',
+                displayName: s.cn.label || s.nestedSub?.name || t('graphUtil.deletedSubGraph'),
                 missing: !s.nestedSub,
                 isLBParent: sgIsLB,
                 isActiveBranch,
@@ -1694,17 +1704,17 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               displayName:
                 s.cn.label ||
                 (isDirect
-                  ? 'DIRECT · 直连'
+                  ? t('common.direct')
                   : isReject
-                  ? 'REJECT · 阻断'
+                  ? t('common.reject')
                   : p?.name || subInfo?.label || s.cn.targetId),
               subtitle: isDirect
-                ? '直连出口'
+                ? t('graph.directExit')
                 : isReject
-                ? '阻断连接'
+                ? t('graph.rejectConn')
                 : p
                 ? `${p.host}:${p.port}`
-                : subInfo?.subtitle || '已失效节点',
+                : subInfo?.subtitle || t('graphUtil.missingNode'),
               protocol: isDirect ? 'DIRECT' : isReject ? 'REJECT' : p?.protocol || subInfo?.protocol,
               latency: p?.latency,
               missing,
@@ -1756,9 +1766,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           : 'var(--border)';
 
         const edgeLabel = isEdgeTesting
-          ? '连接中...'
+          ? t('graph.connecting')
           : isEdgeFailed
-          ? '失败'
+          ? t('graph.statusFailed')
           : isEdgePassed && edgeStatus?.latency && edgeStatus.latency > 0
           ? `${edgeStatus.latency} ms`
           : undefined;
@@ -1986,7 +1996,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         selectable: false,
         deletable: false,
         data: {
-          label: '本机',
+          label: t('graph.entry'),
           sourcePosition: topHandles?.get(GRAPH_ENTRY_NODE_ID)?.sourcePosition ?? Position.Right,
         },
       },
@@ -1998,7 +2008,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         selectable: false,
         deletable: false,
         data: {
-          label: '检测节点',
+          label: t('graph.exit'),
           targetPosition: topHandles?.get(GRAPH_EXIT_NODE_ID)?.targetPosition ?? Position.Left,
           testStatus: (() => {
             const exitEdges = draft.edges
@@ -2067,7 +2077,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               canvasNode: cn,
               subGraph: sg,
               subState: st,
-              displayName: cn.label || sg?.name || '已删除子图',
+              displayName: cn.label || sg?.name || t('graphUtil.deletedSubGraph'),
               missing: !sg,
               isLBParent: isLB,
               isActiveBranch,
@@ -2100,17 +2110,17 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             displayName:
               cn.label ||
               (isDirect
-                ? 'DIRECT · 直连'
+                ? t('common.direct')
                 : isReject
-                ? 'REJECT · 阻断'
+                ? t('common.reject')
                 : p?.name || subInfo?.label || cn.targetId),
             subtitle: isDirect
-              ? '直连出口（链中透传）'
+              ? t('graph.directExitChain')
               : isReject
-              ? '阻断连接'
+              ? t('graph.rejectConn')
               : p
-              ? `${p.source} · ${p.host}:${p.port}`
-              : subInfo?.subtitle || '已失效节点',
+              ? `${p.source === '手动添加' ? t('proxies.sourceManual') : p.source} · ${p.host}:${p.port}`
+              : subInfo?.subtitle || t('graphUtil.missingNode'),
             protocol: isDirect ? 'DIRECT' : isReject ? 'REJECT' : p?.protocol || subInfo?.protocol,
             latency: p?.latency,
             missing,
@@ -2159,9 +2169,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         : 'var(--border)';
 
       const edgeLabel = isEdgeTesting
-        ? '连接中...'
+        ? t('graph.connecting')
         : isEdgeFailed
-        ? '连接失败'
+        ? t('graph.connFailed')
         : isEdgePassed && edgeStatus?.latency && edgeStatus.latency > 0
         ? `${edgeStatus.latency} ms`
         : undefined;
@@ -2363,7 +2373,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       setDraft((prev) => {
         if (prev.kind === 'chain') {
           if (chainEdgeCreatesLoop(prev.edges, conn.source!, conn.target!)) {
-            message.warning('链式画布不能形成内部循环连线');
+            message.warning(t('graph.chainCycleWarn'));
             return prev;
           }
           // Enforce single outgoing per source and single incoming per target
@@ -2520,11 +2530,11 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       try {
         const item = JSON.parse(raw) as { kind: 'proxy' | 'graph'; targetId: string; label?: string };
         if (item.kind === 'graph' && wouldCreateCycle(allGraphs, draft.id, item.targetId)) {
-          message.warning('引用此代理编排会导致循环依赖');
+          message.warning(t('graph.refCycleWarn'));
           return;
         }
         if (draft.nodes.some((n) => n.kind === item.kind && n.targetId === item.targetId)) {
-          message.info('该节点已在画布中，不能重复添加');
+          message.info(t('graph.alreadyInCanvas'));
           return;
         }
         const pos = reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
@@ -2533,12 +2543,12 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         // ignore invalid drag payload
       }
     },
-    [allGraphs, draft.id, draft.nodes, isReadOnly, message, reactFlow, addCanvasNodes]
+    [allGraphs, draft.id, draft.nodes, isReadOnly, message, reactFlow, addCanvasNodes, t]
   );
 
   const handleSave = useCallback(async () => {
     if (!draft.name.trim()) {
-      message.warning('请填写代理编排名称');
+      message.warning(t('graph.nameRequired'));
       return;
     }
     setSaving(true);
@@ -2551,7 +2561,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     } finally {
       setSaving(false);
     }
-  }, [draft, message, onSaveGraph]);
+  }, [draft, message, onSaveGraph, t]);
 
   const handleAutoLayout = useCallback(() => {
     const layout = computeAutoLayout(draft);
@@ -2571,18 +2581,18 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     const edges = buildSequentialChainEdges(draft.nodes);
     setDraft((prev) => ({ ...prev, edges }));
     setDirty(true);
-    message.success('已按节点从左到右顺序完成串联');
-  }, [draft.kind, draft.nodes, message]);
+    message.success(t('graph.autoChained'));
+  }, [draft.kind, draft.nodes, message, t]);
 
   const nodeDisplayLabel = useCallback(
     (cn: GraphCanvasNode) => {
       if (cn.label) return cn.label;
-      if (cn.kind === 'graph') return allGraphs.find((g) => g.id === cn.targetId)?.name || '已删除子图';
+      if (cn.kind === 'graph') return allGraphs.find((g) => g.id === cn.targetId)?.name || t('graphUtil.deletedSubGraph');
       if (cn.targetId === 'DIRECT') return 'DIRECT';
       if (cn.targetId === 'REJECT') return 'REJECT';
       return proxyMap.get(cn.targetId)?.name || subGroupLookup.get(cn.targetId)?.label || cn.targetId;
     },
-    [allGraphs, proxyMap, subGroupLookup]
+    [allGraphs, proxyMap, subGroupLookup, t]
   );
 
   const effectiveProbe = useMemo<GraphProbeConfig>(() => {
@@ -2716,12 +2726,12 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           setEdgeTestMap(eMap);
         }
         if (res.latency > 0) {
-          message.success(`链路测试通过：${res.latency} ms`);
+          message.success(t('graph.testPassed', { latency: res.latency }));
         } else {
-          message.warning(res.error ? `链路测试失败：${res.error}` : '链路测试超时');
+          message.warning(res.error ? t('graph.testFailed', { error: res.error }) : t('graph.testTimeout'));
         }
       } catch (err) {
-        message.error(`链路测试失败：${String(err)}`);
+        message.error(t('graph.testFailed', { error: String(err) }));
       } finally {
         setTesting(false);
         activeRunIdRef.current = null;
@@ -2741,6 +2751,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       onSaveGraph,
       onTestGraph,
       onTestGraphWithOptions,
+      t,
     ]
   );
 
@@ -2799,7 +2810,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       addCanvasNodes([{ kind: 'graph', targetId: created.id }]);
       setSubCreateOpen(false);
       setSubCreateName('');
-      message.success(`已创建子画布「${created.name}」并加入当前画布，双击即可进入编辑`);
+      message.success(t('graph.subCreated', { name: created.name }));
     } catch {
       // toast shown by parent
     } finally {
@@ -2942,9 +2953,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     clearSelection();
     setDirty(true);
     if (count > 1) {
-      message.success(`已从画布移除 ${count} 个节点`);
+      message.success(t('graph.nodesRemoved', { count }));
     }
-  }, [isReadOnly, selectedNodeIds, clearSelection, message]);
+  }, [isReadOnly, selectedNodeIds, clearSelection, message, t]);
 
   const setSelectedNodesDisabled = useCallback(
     (disabled: boolean) => {
@@ -2990,22 +3001,22 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       prev.map((n) => (n.selected && delIds.has(n.id) ? { ...n, selected: false } : n))
     );
     setDirty(true);
-    message.success(`已清理 ${count} 个无效节点`);
-  }, [isReadOnly, invalidNodeIds, setRfNodes, message]);
+    message.success(t('graph.invalidCleaned', { count }));
+  }, [isReadOnly, invalidNodeIds, setRfNodes, message, t]);
 
   const urlOptions = useMemo(() => {
     const list = Array.from(
       new Set([defaultTestUrl, ...testUrls, effectiveProbe.url || ''].filter(Boolean))
     );
     return [
-      { value: '', label: `跟随全局 (${defaultTestUrl})` },
+      { value: '', label: t('graph.followGlobal', { url: defaultTestUrl }) },
       ...list.map((u) => ({ value: u, label: u })),
     ];
-  }, [defaultTestUrl, testUrls, effectiveProbe.url]);
+  }, [defaultTestUrl, testUrls, effectiveProbe.url, t]);
 
   const openSubCreate = (kind: ProxyGraphKind) => {
     setSubCreateKind(kind);
-    const prefix = kind === 'chain' ? '链式代理' : '负载均衡';
+    const prefix = kind === 'chain' ? t('proxies.chainProxy') : t('proxies.loadBalance');
     const count = allGraphs.filter((g) => g.kind === kind).length + 1;
     setSubCreateName(`${prefix} ${count}`);
     setSubCreateOpen(true);
@@ -3029,10 +3040,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             icon={<ArrowLeft className="w-3.5 h-3.5" />}
             onClick={() => navigateWithAutoSave(breadcrumbs.length > 1 ? onNavigateBack : onExitWorkspace)}
           >
-            {breadcrumbs.length > 1 ? '返回上一级' : '返回列表'}
+            {breadcrumbs.length > 1 ? t('graph.backParent') : t('graph.backList')}
           </Button>
           {!isReadOnly && (
-            <Tooltip title={leftOpen ? '收起资产池' : '展开资产池'}>
+            <Tooltip title={leftOpen ? t('graph.collapsePool') : t('graph.expandPool')}>
               <Button
                 type="text"
                 size="small"
@@ -3052,7 +3063,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               style={{ color: token.colorText }}
               onClick={() => navigateWithAutoSave(onExitWorkspace)}
             >
-              代理编排
+              {t('graph.tabGraphs')}
             </button>
             {breadcrumbs.map((b, idx) => {
               const isLast = idx === breadcrumbs.length - 1;
@@ -3079,33 +3090,33 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               );
             })}
           </div>
-          <Tooltip title={wiringStatus.ready ? '本机到检测节点连线完整' : wiringStatus.reason}>
+          <Tooltip title={wiringStatus.ready ? t('graph.wiringReadyTip') : wiringStatus.reason}>
             <Tag color={wiringStatus.ready ? 'success' : 'warning'} style={{ margin: 0 }}>
-              {wiringStatus.ready ? '已就绪' : '草稿 · 未连线'}
+              {wiringStatus.ready ? t('common.ready') : t('graph.draftNotWired')}
             </Tag>
           </Tooltip>
           {isReadOnly && (
             <Tag color="geekblue" style={{ margin: 0 }}>
-              订阅 · {draft.source || '只读'}
+              {t('graph.subReadonly', { source: draft.source || t('common.readOnly') })}
             </Tag>
           )}
           {dirty && !isReadOnly && (
             <Tag color="processing" style={{ margin: 0 }}>
-              未保存
+              {t('graph.unsaved')}
             </Tag>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           {hasSubGraphsOnCanvas && (
-            <Tooltip title={anyExpanded ? '收起所有已展开的子图内部细节' : '在当前画布展开所有子图的内部节点与连线'}>
+            <Tooltip title={anyExpanded ? t('graph.collapseAllTip') : t('graph.expandAllTip')}>
               <Button
                 size="small"
                 type={anyExpanded ? 'primary' : 'default'}
                 icon={anyExpanded ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 onClick={handleToggleExpandAll}
               >
-                {anyExpanded ? '收起内部' : '显示内部节点'}
+                {anyExpanded ? t('graph.collapseInner') : t('graph.showInner')}
               </Button>
             </Tooltip>
           )}
@@ -3116,26 +3127,26 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               disabled={draft.nodes.length === 0}
               onClick={handleAutoConnectChain}
             >
-              一键顺连
+              {t('graph.autoChain')}
             </Button>
           )}
           {!isReadOnly && invalidNodeIds.length > 0 && (
-            <Tooltip title={`一键移除画布中 ${invalidNodeIds.length} 个已失效的节点及其连线`}>
+            <Tooltip title={t('graph.cleanInvalidTip', { count: invalidNodeIds.length })}>
               <Button
                 size="small"
                 danger
                 icon={<Trash2 className="w-3.5 h-3.5" />}
                 onClick={handleCleanInvalidNodes}
               >
-                清理无效 ({invalidNodeIds.length})
+                {t('graph.cleanInvalid', { count: invalidNodeIds.length })}
               </Button>
             </Tooltip>
           )}
           <Tooltip
             title={
               selectMode
-                ? '框选模式：左键拖拽框选节点，中键/右键拖动画布，按 Delete 批量删除（再次点击切回拖拽）'
-                : '切换为框选模式（也可随时按住 Shift + 左键拖拽框选）'
+                ? t('graph.boxSelectOnTip')
+                : t('graph.boxSelectOffTip')
             }
           >
             <Button
@@ -3144,7 +3155,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               icon={<BoxSelect className="w-3.5 h-3.5" />}
               onClick={() => setSelectMode((v) => !v)}
             >
-              框选
+              {t('graph.boxSelect')}
             </Button>
           </Tooltip>
           <Button
@@ -3152,7 +3163,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             icon={<LayoutGrid className="w-3.5 h-3.5" />}
             onClick={handleAutoLayout}
           >
-            自动排版
+            {t('graph.autoLayout')}
           </Button>
           {testing ? (
             <Button
@@ -3161,7 +3172,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               icon={<Square className="w-3 h-3 fill-current" />}
               onClick={handleCancelTest}
             >
-              停止测试
+              {t('graph.stopTest')}
             </Button>
           ) : (
             <div className="inline-flex items-center">
@@ -3174,15 +3185,15 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               >
                 {isLB
                   ? testMode === 'single'
-                    ? '测指定节点'
+                    ? t('graph.testSingleNode')
                     : testMode === 'all'
-                    ? '测全部节点'
-                    : '测试链路'
+                    ? t('graph.testAllNodes')
+                    : t('graph.testChain')
                   : testMode === 'stop-at'
-                  ? '测到指定跳'
+                  ? t('graph.testStopAt')
                   : testMode === 'custom'
-                  ? '测自选节点'
-                  : '测试链路'}
+                  ? t('graph.testCustomNodes')
+                  : t('graph.testChain')}
               </Button>
               <Popover
                 open={testPickerOpen}
@@ -3192,7 +3203,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 content={
                   <div className="space-y-3 text-xs">
                     <div className="font-semibold text-[12px]">
-                      {isLB ? '负载均衡测试选项' : '链路测试范围与节点选择'}
+                      {isLB ? t('graph.lbTestOptions') : t('graph.chainTestOptions')}
                     </div>
 
                     <Segmented
@@ -3203,21 +3214,21 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       options={
                         isLB
                           ? [
-                              { value: 'auto', label: '按策略容灾' },
-                              { value: 'single', label: '指定节点' },
-                              { value: 'all', label: '测全部' },
+                              { value: 'auto', label: t('graph.modeAuto') },
+                              { value: 'single', label: t('graph.modeSingle') },
+                              { value: 'all', label: t('graph.modeAll') },
                             ]
                           : [
-                              { value: 'full', label: '完整链路' },
-                              { value: 'stop-at', label: '测到某跳' },
-                              { value: 'custom', label: '自选节点' },
+                              { value: 'full', label: t('graph.modeFull') },
+                              { value: 'stop-at', label: t('graph.modeStopAt') },
+                              { value: 'custom', label: t('graph.modeCustom') },
                             ]
                       }
                     />
 
                     {!isLB && testMode === 'stop-at' && (
                       <div>
-                        <div className="mb-1 opacity-70">测试截止节点（逐跳检测至此）</div>
+                        <div className="mb-1 opacity-70">{t('graph.stopAtLabel')}</div>
                         <Select
                           size="small"
                           className="w-full"
@@ -3225,7 +3236,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                           onChange={setTestStopNodeId}
                           options={wiredEnabledNodes.map((n, idx) => ({
                             value: n.id,
-                            label: `第 ${idx + 1} 跳 · ${nodeDisplayLabel(n)}`,
+                            label: t('graph.hopLabel', { index: idx + 1, name: nodeDisplayLabel(n) }),
                           }))}
                         />
                       </div>
@@ -3233,7 +3244,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
                     {!isLB && testMode === 'custom' && (
                       <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1">
-                        <div className="opacity-70">勾选参与本次测试的节点：</div>
+                        <div className="opacity-70">{t('graph.customNodesLabel')}</div>
                         {wiredEnabledNodes.map((n, idx) => {
                           const checked = testSelectedNodeIds.includes(n.id);
                           return (
@@ -3261,7 +3272,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
                     {isLB && testMode === 'single' && (
                       <div>
-                        <div className="mb-1 opacity-70">选择要单独测试的分支节点</div>
+                        <div className="mb-1 opacity-70">{t('graph.singleBranchLabel')}</div>
                         <Select
                           size="small"
                           className="w-full"
@@ -3289,7 +3300,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                           return (
                             <div key={n.id} className="pt-2 border-t space-y-1" style={{ borderColor: token.colorBorderSecondary }}>
                               <div className="opacity-70 truncate">
-                                子图「{sg.name}」测试分支
+                                {t('graph.subBranchLabel', { name: sg.name })}
                               </div>
                               <Select
                                 size="small"
@@ -3299,7 +3310,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                   setTestBranchOverrides((prev) => ({ ...prev, [sg.id]: v }))
                                 }
                                 options={[
-                                  { value: '', label: '自动（按子图策略）' },
+                                  { value: '', label: t('graph.autoBySubStrategy') },
                                   ...lbChoices.map((sn) => ({
                                     value: sn.id,
                                     label: nodeDisplayLabel(sn),
@@ -3318,17 +3329,21 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       }}
                     >
                       <div>
-                        方式：{(effectiveProbe.method || 'http').toUpperCase()} · 超时：
-                        {effectiveProbe.timeoutSec ? `${effectiveProbe.timeoutSec}s` : '跟随全局'}
+                        {t('graph.testSummaryMethod', {
+                          method: (effectiveProbe.method || 'http').toUpperCase(),
+                          timeout: effectiveProbe.timeoutSec ? `${effectiveProbe.timeoutSec}s` : t('graph.followGlobalShort'),
+                        })}
                       </div>
                       <div className="font-mono truncate" title={effectiveProbe.url || defaultTestUrl}>
-                        URL：{effectiveProbe.url || `全局 (${defaultTestUrl})`}
+                        {t('graph.testSummaryUrl', {
+                          url: effectiveProbe.url || t('graph.globalUrl', { url: defaultTestUrl }),
+                        })}
                       </div>
                     </div>
 
                     <div className="flex justify-end gap-1.5">
                       <Button size="small" onClick={() => setTestPickerOpen(false)}>
-                        取消
+                        {t('common.cancel')}
                       </Button>
                       <Button
                         type="primary"
@@ -3337,7 +3352,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         disabled={!wiringStatus.ready || (testMode === 'custom' && testSelectedNodeIds.length === 0)}
                         onClick={() => void runGraphTest()}
                       >
-                        开始测试
+                        {t('graph.startTest')}
                       </Button>
                     </div>
                   </div>
@@ -3360,7 +3375,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 icon={<Copy className="w-3.5 h-3.5" />}
                 onClick={() => void onForkGraph(draft)}
               >
-                复制为自定义画布
+                {t('proxies.duplicateAsCustom')}
               </Button>
             )
           ) : (
@@ -3371,10 +3386,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               loading={saving}
               onClick={handleSave}
             >
-              保存
+              {t('common.save')}
             </Button>
           )}
-          <Tooltip title={rightOpen ? '收起属性面板' : '展开属性面板'}>
+          <Tooltip title={rightOpen ? t('graph.collapseProps') : t('graph.expandProps')}>
             <Button
               type="text"
               size="small"
@@ -3405,22 +3420,29 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                   const pair = colonIdx >= 0 ? testProgress.activeEdge.slice(colonIdx + 1) : testProgress.activeEdge;
                   const [srcId, dstId] = pair.split('->');
                   const labelOf = (id: string) => {
-                    if (id === GRAPH_ENTRY_NODE_ID) return '本机';
-                    if (id === GRAPH_EXIT_NODE_ID) return '检测节点';
+                    if (id === GRAPH_ENTRY_NODE_ID) return t('graph.entry');
+                    if (id === GRAPH_EXIT_NODE_ID) return t('graph.exit');
                     const found = draft.nodes.find((n) => n.id === id);
                     return found ? nodeDisplayLabel(found) : id;
                   };
                   if (srcId && dstId) {
-                    return `正在连接（${testProgress.stepIndex}/${testProgress.totalSteps}）：${labelOf(srcId)} → ${labelOf(dstId)}...`;
+                    return t('graph.progressConnecting', {
+                      step: testProgress.stepIndex,
+                      total: testProgress.totalSteps,
+                      src: labelOf(srcId),
+                      dst: labelOf(dstId),
+                    });
                   }
                 }
                 if (testProgress?.activeNodeId) {
                   const found = draft.nodes.find((n) => n.id === testProgress.activeNodeId);
-                  return `正在测试第 ${testProgress.stepIndex}/${testProgress.totalSteps} 跳：${
-                    found ? nodeDisplayLabel(found) : testProgress.activeNodeId
-                  }...`;
+                  return t('graph.progressHop', {
+                    step: testProgress.stepIndex,
+                    total: testProgress.totalSteps,
+                    name: found ? nodeDisplayLabel(found) : testProgress.activeNodeId,
+                  });
                 }
-                return '正在逐跳检测链路连通性...';
+                return t('graph.progressGeneric');
               })()}
             </span>
           </div>
@@ -3441,7 +3463,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             style={{ color: 'inherit' }}
             onClick={handleCancelTest}
           >
-            停止
+            {t('graph.stop')}
           </button>
         </div>
       ) : lastTest ? (
@@ -3457,7 +3479,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             {lastTest.latency > 0 ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="font-semibold">测试通过 · {lastTest.latency} ms</span>
+                <span className="font-semibold">{t('graph.bannerPassed', { latency: lastTest.latency })}</span>
                 {lastTest.tracePath && (
                   <span className="ml-1 font-mono opacity-90 truncate">{lastTest.tracePath}</span>
                 )}
@@ -3465,7 +3487,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             ) : (
               <>
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">测试失败：{lastTest.error || '超时'}</span>
+                <span className="truncate">{t('graph.bannerFailed', { error: lastTest.error || t('common.timeout') })}</span>
               </>
             )}
           </div>
@@ -3478,7 +3500,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 onClick={() => handleFocusNode(lastTest.failedNodeId!)}
               >
                 <Crosshair className="w-3 h-3" />
-                定位错误节点
+                {t('graph.locateFailed')}
               </button>
             )}
             <button
@@ -3492,7 +3514,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 setTestProgress(null);
               }}
             >
-              关闭
+              {t('common.close')}
             </button>
           </div>
         </div>
@@ -3518,7 +3540,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     value: 'graphs',
                     label: (
                       <span className="inline-flex items-center gap-1 text-[12px]">
-                        <span>代理编排</span>
+                        <span>{t('graph.tabGraphs')}</span>
                         <span className="text-[10px] opacity-60 font-mono">
                           {Math.max(0, allGraphs.length - 1)}
                         </span>
@@ -3529,7 +3551,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     value: 'proxies',
                     label: (
                       <span className="inline-flex items-center gap-1 text-[12px]">
-                        <span>节点库</span>
+                        <span>{t('graph.tabNodes')}</span>
                         <span className="text-[10px] opacity-60 font-mono">{proxies.length}</span>
                       </span>
                     ),
@@ -3542,30 +3564,30 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
                 value={assetSearch}
                 onChange={(e) => setAssetSearch(e.target.value)}
-                placeholder={assetTab === 'graphs' ? '搜索子画布名称或备注...' : '搜索节点名称、协议或地址...'}
+                placeholder={assetTab === 'graphs' ? t('graph.searchGraphs') : t('graph.searchNodes')}
                 allowClear
               />
 
               {assetTab === 'graphs' ? (
                 <div className="grid grid-cols-2 gap-1.5">
-                  <Tooltip title="原地新建负载均衡子画布并自动加入资产池">
+                  <Tooltip title={t('graph.newLbTip')}>
                     <Button
                       size="small"
                       className="w-full"
                       icon={<Scale className="w-3 h-3 text-[#0891b2]" />}
                       onClick={() => openSubCreate('load-balance')}
                     >
-                      新建 LB
+                      {t('graph.newLb')}
                     </Button>
                   </Tooltip>
-                  <Tooltip title="原地新建链式代理子画布并自动加入资产池">
+                  <Tooltip title={t('graph.newChainTip')}>
                     <Button
                       size="small"
                       className="w-full"
                       icon={<GitBranch className="w-3 h-3 text-[#722ed1]" />}
                       onClick={() => openSubCreate('chain')}
                     >
-                      新建 Chain
+                      {t('graph.newChain')}
                     </Button>
                   </Tooltip>
                 </div>
@@ -3577,15 +3599,18 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     value={proxySourceFilter}
                     onChange={setProxySourceFilter}
                     options={[
-                      { value: 'ALL', label: `全部来源 (${proxies.length})` },
-                      ...sourceOptions.map((s) => ({ value: s.name, label: `${s.name} (${s.count})` })),
+                      { value: 'ALL', label: t('graph.allSources', { n: proxies.length }) },
+                      ...sourceOptions.map((s) => ({
+                        value: s.name,
+                        label: `${s.name === '手动添加' ? t('proxies.sourceManual') : s.name} (${s.count})`,
+                      })),
                     ]}
                   />
                   <div className="flex items-center justify-between text-[11px] px-0.5">
                     <span className="opacity-55">
                       {assetSearch.trim() || proxySourceFilter !== 'ALL'
-                        ? `匹配 ${filteredProxies.length} 个节点`
-                        : `共 ${filteredProxies.length} 个节点`}
+                        ? t('graph.matchedNodes', { n: filteredProxies.length })
+                        : t('graph.totalNodes', { n: filteredProxies.length })}
                     </span>
                     {addableVisibleProxies.length > 0 ? (
                       <button
@@ -3594,10 +3619,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         className="text-[11px] cursor-pointer bg-transparent border-0 p-0 hover:opacity-100 opacity-80 transition-opacity"
                         style={{ color: token.colorPrimary }}
                       >
-                        {allVisibleProxiesChecked ? '取消全选' : '全选当前'}
+                        {allVisibleProxiesChecked ? t('graph.unselectAll') : t('graph.selectVisible')}
                       </button>
                     ) : filteredProxies.length > 0 ? (
-                      <span className="text-[11px] opacity-45">已全部添加</span>
+                      <span className="text-[11px] opacity-45">{t('graph.allAdded')}</span>
                     ) : null}
                   </div>
                 </div>
@@ -3609,9 +3634,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               {assetTab === 'graphs' ? (
                 filteredGraphs.length === 0 ? (
                   <div className="text-[11px] opacity-55 text-center py-8 px-3 space-y-1.5">
-                    <div>{assetSearch.trim() ? '无匹配的子画布' : '暂无可引用的代理编排'}</div>
+                    <div>{assetSearch.trim() ? t('graph.noMatchedSubGraphs') : t('graph.noGraphsAvailable')}</div>
                     {!assetSearch.trim() && (
-                      <div className="text-[10px] opacity-75">点击上方「新建 LB / Chain」即可原地创建</div>
+                      <div className="text-[10px] opacity-75">{t('graph.createHint')}</div>
                     )}
                   </div>
                 ) : (
@@ -3649,10 +3674,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         }}
                         title={
                           cyclic
-                            ? '引用此代理编排会导致循环依赖'
+                            ? t('graph.refCycleWarn')
                             : inCanvas
-                            ? '已在画布中，不能重复添加'
-                            : '拖拽到画布或点击 + 添加'
+                            ? t('graph.alreadyInCanvas')
+                            : t('graph.dragOrClickAdd')
                         }
                       >
                         <div className="flex items-center gap-2">
@@ -3681,7 +3706,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                     color: token.colorPrimary,
                                   }}
                                 >
-                                  已添加
+                                  {t('graph.added')}
                                 </span>
                               )}
                             </div>
@@ -3692,7 +3717,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                   backgroundColor: st?.ready ? '#22c55e' : token.colorTextTertiary,
                                 }}
                               />
-                              <span>{g.nodes.length} 节点</span>
+                              <span>{t('proxies.nodeCount', { n: g.nodes.length })}</span>
                               {g.subscriptionId && (
                                 <span
                                   className="px-1 rounded text-[9px] leading-[13px]"
@@ -3701,7 +3726,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                     color: token.colorTextSecondary,
                                   }}
                                 >
-                                  订阅
+                                  {t('graph.subBadge')}
                                 </span>
                               )}
                               {st?.latency && st.latency > 0 ? (
@@ -3709,7 +3734,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                   {st.latency}ms
                                 </span>
                               ) : null}
-                              {cyclic && <span className="text-[#cf1322] ml-auto font-medium">会成环</span>}
+                              {cyclic && <span className="text-[#cf1322] ml-auto font-medium">{t('graph.wouldCycle')}</span>}
                             </div>
                           </div>
                           <Button
@@ -3727,7 +3752,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 )
               ) : filteredProxies.length === 0 ? (
                 <div className="text-[11px] opacity-55 text-center py-8 px-3 space-y-2">
-                  <div>无匹配的代理节点</div>
+                  <div>{t('graph.noMatchedNodes')}</div>
                   {(assetSearch.trim() || proxySourceFilter !== 'ALL') && (
                     <button
                       type="button"
@@ -3738,7 +3763,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       className="text-[11px] cursor-pointer bg-transparent border-0 p-0"
                       style={{ color: token.colorPrimary }}
                     >
-                      重置筛选条件
+                      {t('graph.resetFilters')}
                     </button>
                   )}
                 </div>
@@ -3772,7 +3797,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                           : token.colorBorderSecondary,
                         backgroundColor: stagedChecked ? token.colorInfoBg : token.colorFillAlter,
                       }}
-                      title={inCanvas ? '已在画布中，不能重复添加' : '拖拽到画布或点击 + 添加'}
+                      title={inCanvas ? t('graph.alreadyInCanvas') : t('graph.dragOrClickAdd')}
                     >
                       <Checkbox
                         checked={checked}
@@ -3797,7 +3822,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                 color: token.colorPrimary,
                               }}
                             >
-                              已添加
+                              {t('graph.added')}
                             </span>
                           )}
                         </div>
@@ -3807,7 +3832,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                             {proxySourceFilter === 'ALL' && p.source && (
                               <>
                                 <span className="opacity-50">·</span>
-                                <span className="truncate">{p.source}</span>
+                                <span className="truncate">{p.source === '手动添加' ? t('proxies.sourceManual') : p.source}</span>
                               </>
                             )}
                           </div>
@@ -3816,7 +3841,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                               {p.latency}ms
                             </span>
                           ) : p.latency < 0 ? (
-                            <span className="text-[#cf1322] opacity-75 shrink-0">超时</span>
+                            <span className="text-[#cf1322] opacity-75 shrink-0">{t('common.timeout')}</span>
                           ) : null}
                         </div>
                       </div>
@@ -3844,14 +3869,14 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 }}
               >
                 <div className="flex items-center gap-2 text-[11px] min-w-0">
-                  <span className="font-medium">已选 {effectiveCheckedProxyIds.length} 项</span>
+                  <span className="font-medium">{t('graph.selectedCount', { n: effectiveCheckedProxyIds.length })}</span>
                   <button
                     type="button"
                     onClick={() => setCheckedProxyIds([])}
                     className="text-[11px] opacity-60 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0"
                     style={{ color: token.colorTextSecondary }}
                   >
-                    清空
+                    {t('common.clear')}
                   </button>
                 </div>
                 <Button
@@ -3865,7 +3890,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     setCheckedProxyIds([]);
                   }}
                 >
-                  添加到画布
+                  {t('graph.addToCanvas')}
                 </Button>
               </div>
             ) : (
@@ -3873,7 +3898,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 className="shrink-0 border-t px-2.5 py-1.5 text-[10px] opacity-50 text-center"
                 style={{ borderColor: token.colorBorderSecondary }}
               >
-                拖拽卡片或点击 + 添加到画布
+                {t('graph.dragOrClickHint')}
               </div>
             )}
           </aside>
@@ -3952,7 +3977,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               }}
             >
               <span className="font-medium whitespace-nowrap">
-                已选中 {selectedNodes.length} 个节点
+                {t('graph.selectedNodesCount', { n: selectedNodes.length })}
               </span>
               {!isReadOnly && (
                 <Button
@@ -3961,11 +3986,11 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                   icon={<Trash2 className="w-3.5 h-3.5" />}
                   onClick={deleteSelectedNodes}
                 >
-                  批量删除
+                  {t('graph.batchDelete')}
                 </Button>
               )}
               <Button size="small" type="text" onClick={clearSelection}>
-                取消
+                {t('common.cancel')}
               </Button>
             </div>
           )}
@@ -3980,12 +4005,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 }}
               >
                 <div className="text-xs font-medium">
-                  {isLB ? '负载均衡画布为空' : '链式代理画布为空'}
+                  {isLB ? t('graph.lbEmptyTitle') : t('graph.chainEmptyTitle')}
                 </div>
                 <div className="text-[11px] opacity-60 mt-1">
-                  {isLB
-                    ? '从左侧拖入代理节点或子画布，系统会自动并联接入本机与检测节点'
-                    : '从左侧新建子画布或拖入代理节点，然后从「本机」依次连线至「检测节点」'}
+                  {isLB ? t('graph.lbEmptyDesc') : t('graph.chainEmptyDesc')}
                 </div>
               </div>
             </div>
@@ -4003,7 +4026,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[13px] flex items-center gap-1.5">
                     <BoxSelect className="w-4 h-4" style={{ color: token.colorPrimary }} />
-                    批量操作
+                    {t('graph.batchOps')}
                   </span>
                   <button
                     type="button"
@@ -4011,7 +4034,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     style={{ color: token.colorText }}
                     onClick={clearSelection}
                   >
-                    取消选择
+                    {t('graph.deselect')}
                   </button>
                 </div>
 
@@ -4023,15 +4046,19 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                   }}
                 >
                   <div className="font-medium text-xs">
-                    已选中 {selectedNodes.length} 个节点
+                    {t('graph.selectedNodesCount', { n: selectedNodes.length })}
                   </div>
                   <div className="opacity-65">
-                    代理节点：{selectedNodes.filter((n) => n.kind !== 'graph').length} · 子画布：
-                    {selectedNodes.filter((n) => n.kind === 'graph').length}
+                    {t('graph.batchStatsKind', {
+                      nodes: selectedNodes.filter((n) => n.kind !== 'graph').length,
+                      graphs: selectedNodes.filter((n) => n.kind === 'graph').length,
+                    })}
                   </div>
                   <div className="opacity-65">
-                    已启用：{selectedNodes.filter((n) => !n.disabled).length} · 已禁用：
-                    {selectedNodes.filter((n) => n.disabled).length}
+                    {t('graph.batchStatsState', {
+                      enabled: selectedNodes.filter((n) => !n.disabled).length,
+                      disabled: selectedNodes.filter((n) => n.disabled).length,
+                    })}
                   </div>
                 </div>
 
@@ -4042,13 +4069,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         size="small"
                         onClick={() => setSelectedNodesDisabled(false)}
                       >
-                        全部启用
+                        {t('graph.enableAll')}
                       </Button>
                       <Button
                         size="small"
                         onClick={() => setSelectedNodesDisabled(true)}
                       >
-                        全部禁用
+                        {t('graph.disableAll')}
                       </Button>
                     </div>
                     <Button
@@ -4058,7 +4085,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       icon={<Trash2 className="w-3.5 h-3.5" />}
                       onClick={deleteSelectedNodes}
                     >
-                      批量从画布移除 ({selectedNodes.length})
+                      {t('graph.batchRemove', { n: selectedNodes.length })}
                     </Button>
                   </div>
                 )}
@@ -4070,8 +4097,8 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     borderColor: token.colorBorderSecondary,
                   }}
                 >
-                  <div>• 按 Delete / Backspace 可直接移除</div>
-                  <div>• 按住 Shift/Cmd/Ctrl 点击可增减选区</div>
+                  <div>{t('graph.tipDeleteKey')}</div>
+                  <div>{t('graph.tipMultiClick')}</div>
                 </div>
               </>
             ) : !selectedNode ? (
@@ -4082,7 +4109,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                   ) : (
                     <Layers className="w-4 h-4 opacity-70" />
                   )}
-                  {isReadOnly ? '订阅画布属性（只读）' : '画布属性'}
+                  {isReadOnly ? t('graph.propsSubReadonly') : t('graph.propsCanvas')}
                 </div>
                 {isReadOnly && (
                   <div
@@ -4093,7 +4120,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       color: token.colorInfoText,
                     }}
                   >
-                    <div>此画布由订阅「{draft.source}」自动同步，更新订阅时会自动刷新节点。</div>
+                    <div>{t('graph.subSyncNotice', { source: draft.source })}</div>
                     {onForkGraph && (
                       <Button
                         type="primary"
@@ -4102,20 +4129,20 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         icon={<Copy className="w-3.5 h-3.5" />}
                         onClick={() => void onForkGraph(draft)}
                       >
-                        复制为自定义画布
+                        {t('proxies.duplicateAsCustom')}
                       </Button>
                     )}
                   </div>
                 )}
                 <div className="space-y-3">
                   <div>
-                    <div className="mb-1 opacity-70">画布类型</div>
+                    <div className="mb-1 opacity-70">{t('graph.canvasType')}</div>
                     <Tag color={isLB ? 'cyan' : 'purple'} style={{ margin: 0 }}>
-                      {isLB ? '负载均衡 (Load Balance)' : '链式代理 (Chain)'}
+                      {isLB ? t('graph.lbTypeName') : t('graph.chainTypeName')}
                     </Tag>
                   </div>
                   <div>
-                    <div className="mb-1 opacity-70">名称 *</div>
+                    <div className="mb-1 opacity-70">{t('graph.nameLabel')}</div>
                     <Input
                       disabled={isReadOnly}
                       value={draft.name}
@@ -4126,11 +4153,11 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     />
                   </div>
                   <div>
-                    <div className="mb-1 opacity-70">备注</div>
+                    <div className="mb-1 opacity-70">{t('graph.remarkLabel')}</div>
                     <Input
                       disabled={isReadOnly}
                       value={draft.remark || ''}
-                      placeholder="可选"
+                      placeholder={t('common.optional')}
                       onChange={(e) => {
                         setDraft((prev) => ({ ...prev, remark: e.target.value }));
                         setDirty(true);
@@ -4140,23 +4167,23 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
                   {/* Unified Per-Graph Connectivity Probe Settings (Chain & LB) */}
                   <div className="pt-2 border-t space-y-3" style={{ borderColor: token.colorBorderSecondary }}>
-                    <div className="font-medium text-[12px]">连通性测试配置</div>
+                    <div className="font-medium text-[12px]">{t('graph.probeConfigTitle')}</div>
                     <div>
-                      <div className="mb-1 opacity-70">检测方式</div>
+                      <div className="mb-1 opacity-70">{t('graph.probeMethod')}</div>
                       <Select
                         disabled={isReadOnly}
                         className="w-full"
                         value={effectiveProbe.method || 'http'}
                         onChange={(v) => updateProbeConfig({ method: v })}
                         options={[
-                          { value: 'http', label: 'HTTP 204 响应' },
-                          { value: 'tcp', label: 'TCP 握手连通' },
+                          { value: 'http', label: t('graph.probeHttp') },
+                          { value: 'tcp', label: t('graph.probeTcp') },
                         ]}
                       />
                     </div>
                     <div>
                       <div className="mb-1 opacity-70 flex items-center justify-between">
-                        <span>检测 URL</span>
+                        <span>{t('graph.probeUrl')}</span>
                         {effectiveProbe.url && !isReadOnly && (
                           <button
                             type="button"
@@ -4164,7 +4191,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                             style={{ color: token.colorPrimary }}
                             onClick={() => updateProbeConfig({ url: '' })}
                           >
-                            恢复全局
+                            {t('graph.resetGlobal')}
                           </button>
                         )}
                       </div>
@@ -4178,7 +4205,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <div className="mb-1 opacity-70">自动间隔（秒）</div>
+                        <div className="mb-1 opacity-70">{t('graph.probeInterval')}</div>
                         <InputNumber
                           disabled={isReadOnly}
                           min={0}
@@ -4189,7 +4216,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         />
                       </div>
                       <div>
-                        <div className="mb-1 opacity-70">单跳超时（秒）</div>
+                        <div className="mb-1 opacity-70">{t('graph.probeTimeout')}</div>
                         <InputNumber
                           disabled={isReadOnly}
                           min={0}
@@ -4201,7 +4228,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       </div>
                     </div>
                     <div className="text-[10px] opacity-55 leading-tight">
-                      间隔 0 为仅手动测试；超时 0 为跟随全局设置
+                      {t('graph.probeHint')}
                     </div>
                   </div>
 
@@ -4209,7 +4236,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     <>
                       <div className="pt-2 border-t space-y-3" style={{ borderColor: token.colorBorderSecondary }}>
                         <div>
-                          <div className="mb-1 opacity-70">负载均衡策略</div>
+                          <div className="mb-1 opacity-70">{t('graph.lbStrategy')}</div>
                           <Select
                             disabled={isReadOnly}
                             className="w-full"
@@ -4225,17 +4252,17 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                               setDirty(true);
                             }}
                             options={[
-                              { value: 'lowest-latency', label: '最低延迟 (Lowest-Latency)' },
-                              { value: 'round-robin', label: '轮询 (Round-Robin)' },
-                              { value: 'least-conn', label: '最少连接 (Least-Conn)' },
-                              { value: 'random', label: '随机 (Random)' },
+                              { value: 'lowest-latency', label: t('lb.lowestLatency') },
+                              { value: 'round-robin', label: t('lb.roundRobin') },
+                              { value: 'least-conn', label: t('lb.leastConn') },
+                              { value: 'random', label: t('lb.random') },
                             ]}
                           />
                         </div>
 
                         {draft.loadBalance.strategy === 'lowest-latency' && (
                           <div>
-                            <div className="mb-1 opacity-70">防抖阈值 Tolerance (ms)</div>
+                            <div className="mb-1 opacity-70">{t('graph.lbTolerance')}</div>
                             <InputNumber
                               disabled={isReadOnly}
                               min={0}
@@ -4254,7 +4281,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                               }}
                             />
                             <div className="text-[10px] opacity-55 mt-0.5">
-                              新节点需比当前节点快超过此值才会切换
+                              {t('graph.lbToleranceHint')}
                             </div>
                           </div>
                         )}
@@ -4270,10 +4297,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     borderColor: token.colorBorderSecondary,
                   }}
                 >
-                  <div>• 节点数：{draft.nodes.length} · 连线数：{draft.edges.length}</div>
-                  <div>• 双击子画布节点可进入下级画布编辑</div>
-                  <div>• 按住 Shift + 拖拽或开启「框选」批量选中</div>
-                  <div>• 选中节点或连线按 Delete / Backspace 移除</div>
+                  <div>{t('graph.summaryCounts', { nodes: draft.nodes.length, edges: draft.edges.length })}</div>
+                  <div>{t('graph.tipDoubleClick')}</div>
+                  <div>{t('graph.tipBoxSelect')}</div>
+                  <div>{t('graph.tipRemoveKey')}</div>
                 </div>
               </>
             ) : (
@@ -4285,7 +4312,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     ) : (
                       <Globe className="w-4 h-4" style={{ color: token.colorPrimary }} />
                     )}
-                    节点属性
+                    {t('graph.nodeProps')}
                   </span>
                   <button
                     type="button"
@@ -4293,26 +4320,26 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     style={{ color: token.colorText }}
                     onClick={clearSelection}
                   >
-                    返回画布
+                    {t('graph.backToCanvas')}
                   </button>
                 </div>
 
                 <div className="space-y-3">
                   <div>
-                    <div className="mb-1 opacity-70">画布内别名（可选）</div>
+                    <div className="mb-1 opacity-70">{t('graph.nodeAlias')}</div>
                     <Input
                       disabled={isReadOnly}
                       value={selectedNode.label || ''}
-                      placeholder="留空则显示原名称"
+                      placeholder={t('graph.nodeAliasPlaceholder')}
                       onChange={(e) => updateSelectedNode({ label: e.target.value })}
                     />
                   </div>
 
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="opacity-85">启用该节点</div>
+                      <div className="opacity-85">{t('graph.enableNode')}</div>
                       <div className="text-[10px] opacity-55">
-                        {isLB ? '禁用后不参与负载均衡分发' : '禁用后链式转发将跳过此跳'}
+                        {isLB ? t('graph.disableLbHint') : t('graph.disableChainHint')}
                       </div>
                     </div>
                     <Switch
@@ -4324,7 +4351,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
                   {isLB && (
                     <div>
-                      <div className="mb-1 opacity-70">分支权重（1 - 100）</div>
+                      <div className="mb-1 opacity-70">{t('graph.branchWeight')}</div>
                       <InputNumber
                         disabled={isReadOnly}
                         min={1}
@@ -4336,7 +4363,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         }
                       />
                       <div className="text-[10px] opacity-55 mt-0.5">
-                        用于轮询、最少连接与随机策略的加权分发
+                        {t('graph.branchWeightHint')}
                       </div>
                     </div>
                   )}
@@ -4356,9 +4383,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold inline-flex items-center gap-1">
                             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            故障排查详情
+                            {t('graph.troubleshoot')}
                           </span>
-                          <CopyButton text={st.error} label="复制错误信息" />
+                          <CopyButton text={st.error} label={t('graph.copyError')} />
                         </div>
                         <div className="font-mono text-[11px] break-all leading-relaxed select-text">
                           {st.error}
@@ -4377,7 +4404,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                             )
                           }
                         >
-                          重试测试
+                          {t('graph.retryTest')}
                         </Button>
                       </div>
                     );
@@ -4397,7 +4424,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         )
                       }
                     >
-                      {isLB ? '单独测试此节点' : '测试到此节点'}
+                      {isLB ? t('graph.testThisNode') : t('graph.testToThisNode')}
                     </Button>
                   )}
 
@@ -4413,16 +4440,19 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                           }}
                         >
                           <div className="font-medium truncate">
-                            引用代理编排：{sg?.name || '已不存在'}
+                            {t('graph.refGraphLabel', { name: sg?.name || t('graph.refGraphMissing') })}
                           </div>
                           {sg ? (
                             <>
                               <div className="text-[11px] opacity-70">
-                                {sg.kind === 'chain' ? '链式代理' : '负载均衡'} · {sg.nodes.length} 个节点
+                                {t('graph.refGraphSummary', {
+                                  kind: sg.kind === 'chain' ? t('proxies.chainProxy') : t('proxies.loadBalance'),
+                                  count: sg.nodes.length,
+                                })}
                               </div>
                               {!isLB && sg.kind === 'load-balance' && (
                                 <div className="space-y-1 pt-1">
-                                  <div className="text-[10px] opacity-70">测试时指定分支</div>
+                                  <div className="text-[10px] opacity-70">{t('graph.overrideBranch')}</div>
                                   <Select
                                     size="small"
                                     className="w-full"
@@ -4431,7 +4461,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                       setTestBranchOverrides((prev) => ({ ...prev, [sg.id]: v }))
                                     }
                                     options={[
-                                      { value: '', label: '自动（按策略）' },
+                                      { value: '', label: t('graph.autoByStrategy') },
                                       ...sg.nodes
                                         .filter((sn) => !sn.disabled)
                                         .map((sn) => ({
@@ -4456,8 +4486,8 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                   onClick={() => handleToggleExpand(selectedNode.id)}
                                 >
                                   {expandedKeys.has(selectedNode.id)
-                                    ? '收起内部节点'
-                                    : '展开内部节点'}
+                                    ? t('graph.collapseInnerNodes')
+                                    : t('graph.expandInnerNodes')}
                                 </Button>
                               )}
                               <Button
@@ -4467,12 +4497,12 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                 icon={<ChevronRight className="w-3.5 h-3.5" />}
                                 onClick={() => void handleDrillIn(sg.id)}
                               >
-                                进入子画布编辑
+                                {t('graph.enterSubCanvas')}
                               </Button>
                             </>
                           ) : (
                             <div className="text-[11px]" style={{ color: token.colorErrorText }}>
-                              引用的子图已不存在，请移除此节点
+                              {t('graph.missingSubGraphHint')}
                             </div>
                           )}
                         </div>
@@ -4492,10 +4522,10 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         >
                           <div className="font-medium truncate">
                             {selectedNode.targetId === 'DIRECT'
-                              ? 'DIRECT · 直连'
+                              ? t('common.direct')
                               : selectedNode.targetId === 'REJECT'
-                              ? 'REJECT · 阻断'
-                              : p?.name || subInfo?.label || '节点已失效'}
+                              ? t('common.reject')
+                              : p?.name || subInfo?.label || t('graph.nodeInvalid')}
                           </div>
                           {p && (
                             <>
@@ -4503,7 +4533,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                                 {p.host}:{p.port}
                               </div>
                               <div className="opacity-65">
-                                {p.protocol} · {p.source}
+                                {p.protocol} · {p.source === '手动添加' ? t('proxies.sourceManual') : p.source}
                               </div>
                             </>
                           )}
@@ -4520,7 +4550,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       icon={<Trash2 className="w-3.5 h-3.5" />}
                       onClick={deleteSelectedNode}
                     >
-                      从画布移除
+                      {t('graph.removeFromCanvas')}
                     </Button>
                   )}
                 </div>
@@ -4533,9 +4563,9 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       {/* Inline Create Sub-Canvas Modal */}
       <Modal
         open={subCreateOpen}
-        title={subCreateKind === 'chain' ? '新建链式代理子画布' : '新建负载均衡子画布'}
-        okText="创建并添加到画布"
-        cancelText="取消"
+        title={subCreateKind === 'chain' ? t('graph.newChainSubTitle') : t('graph.newLbSubTitle')}
+        okText={t('graph.createAndAdd')}
+        cancelText={t('common.cancel')}
         confirmLoading={subCreating}
         okButtonProps={{ disabled: !subCreateName.trim() }}
         onCancel={() => setSubCreateOpen(false)}
@@ -4545,16 +4575,16 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       >
         <div className="space-y-3 mt-2 text-xs">
           <div>
-            <div className="mb-1 opacity-75">子画布名称 *</div>
+            <div className="mb-1 opacity-75">{t('graph.subNameLabel')}</div>
             <Input
               autoFocus
               value={subCreateName}
               onChange={(e) => setSubCreateName(e.target.value)}
-              placeholder={subCreateKind === 'chain' ? '例如：中转链 chain1' : '例如：香港入口池 lb1'}
+              placeholder={subCreateKind === 'chain' ? t('graph.subNameChainPlaceholder') : t('graph.subNameLbPlaceholder')}
             />
           </div>
           <div className="text-[11px] opacity-65">
-            新建后会自动保存到「代理编排资产池」并放置在当前画布中，双击该节点即可进入编辑内部拓扑。
+            {t('graph.subCreateHint')}
           </div>
         </div>
       </Modal>

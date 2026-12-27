@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Drawer, Empty, Input, Select, Tabs, Tag, useThemeToken } from '../components/ui';
 import { Search } from 'lucide-react';
 import type { Subscription } from '../types';
+import { useI18n } from '../i18n';
 
 interface SubscriptionPolicyDrawerProps {
   subscription: Subscription | null;
@@ -23,6 +24,7 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
   onSelectGroupMember,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const [ruleSearch, setRuleSearch] = useState('');
   const [switchingGroup, setSwitchingGroup] = useState<string | null>(null);
 
@@ -48,7 +50,7 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
   return (
     <Drawer
       open={subscription !== null}
-      title={subscription ? `${subscription.name} · 订阅策略` : '订阅策略'}
+      title={subscription ? t('subPolicy.title', { name: subscription.name }) : t('subPolicy.titleFallback')}
       size={600}
       onClose={onClose}
       destroyOnHidden
@@ -59,10 +61,10 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
           items={[
             {
               key: 'groups',
-              label: `代理组 (${groups.length})`,
+              label: t('subPolicy.groupsTab', { n: groups.length }),
               children:
                 groups.length === 0 ? (
-                  <Empty description="该订阅未包含 proxy-groups（可尝试点击「更新」重新拉取）" />
+                  <Empty description={t('subPolicy.emptyGroups')} />
                 ) : (
                   <div className="space-y-3">
                     {groups.map((g) => {
@@ -85,7 +87,7 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
                               </Tag>
                             </div>
                             <span className="text-xs opacity-60 tabular-nums shrink-0">
-                              {g.proxies.length} 项
+                              {t('subPolicy.itemCount', { n: g.proxies.length })}
                             </span>
                           </div>
                           {isSelect ? (
@@ -100,7 +102,7 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
                           ) : (
                             <div className="text-xs opacity-70 break-words font-mono leading-relaxed">
                               {g.proxies.slice(0, 10).join(' · ')}
-                              {g.proxies.length > 10 ? ` … 共 ${g.proxies.length} 项` : ''}
+                              {g.proxies.length > 10 ? t('subPolicy.moreItems', { n: g.proxies.length }) : ''}
                             </div>
                           )}
                         </div>
@@ -111,21 +113,21 @@ export const SubscriptionPolicyDrawer: React.FC<SubscriptionPolicyDrawerProps> =
             },
             {
               key: 'rules',
-              label: `Clash 规则 (${rules.length})`,
+              label: t('subPolicy.rulesTab', { n: rules.length }),
               children:
                 rules.length === 0 ? (
-                  <Empty description="该订阅未包含 rules（可尝试点击「更新」重新拉取）" />
+                  <Empty description={t('subPolicy.emptyRules')} />
                 ) : (
                   <div className="space-y-3">
                     <Input
                       prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
-                      placeholder="搜索域名、关键词、GEOIP、目标组..."
+                      placeholder={t('subPolicy.searchPlaceholder')}
                       value={ruleSearch}
                       onChange={(e) => setRuleSearch(e.target.value)}
                       allowClear
                     />
                     <div className="text-xs opacity-60">
-                      共 {filteredRules.length} 条匹配规则（预览前 300 条）
+                      {t('subPolicy.matchedPreview', { n: filteredRules.length })}
                     </div>
                     <div
                       className="rounded-[8px] border divide-y max-h-[60vh] overflow-y-auto font-mono text-xs"

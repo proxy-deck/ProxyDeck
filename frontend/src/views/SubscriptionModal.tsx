@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Input, InputNumber, Modal, Switch } from '../components/ui';
 import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
 import type { AddSubscriptionRequest, ProxyGraph, ProxyNode, Subscription } from '../types';
+import { useI18n } from '../i18n';
 
 interface SubscriptionModalProps {
   open: boolean;
@@ -26,6 +27,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   onCancel,
   onSave,
 }) => {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [autoUpdate, setAutoUpdate] = useState(true);
@@ -58,7 +60,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   const handleOk = async () => {
     const trimmedUrl = url.trim();
     if (!trimmedUrl) {
-      setUrlError('请填写订阅链接');
+      setUrlError(t('subModal.errUrl'));
       return;
     }
     setUrlError('');
@@ -80,9 +82,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
     <>
       <Modal
         open={open}
-        title={isEdit ? '编辑 Clash 订阅' : '导入 Clash 订阅链接'}
-        okText={isEdit ? '保存' : '拉取节点列表'}
-        cancelText="取消"
+        title={isEdit ? t('subModal.titleEdit') : t('subModal.titleAdd')}
+        okText={isEdit ? t('common.save') : t('subModal.fetch')}
+        cancelText={t('common.cancel')}
         confirmLoading={saving}
         onCancel={onCancel}
         onOk={handleOk}
@@ -90,16 +92,16 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
       >
         <div className="space-y-4 mt-1">
           <div>
-            <label className="block text-[13px] font-medium mb-1.5">订阅名称（选填）</label>
+            <label className="block text-[13px] font-medium mb-1.5">{t('subModal.nameOptional')}</label>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={isEdit ? '留空则保留当前名称' : '选填，留空则自动使用订阅返回的名称'}
+              placeholder={isEdit ? t('subModal.nameEditPlaceholder') : t('subModal.nameAddPlaceholder')}
             />
           </div>
           <div>
             <label className="block text-[13px] font-medium mb-1.5">
-              <span className="text-[var(--destructive)] mr-1">*</span>Clash 订阅 URL
+              <span className="text-[var(--destructive)] mr-1">*</span>{t('subModal.url')}
             </label>
             <Input.TextArea
               rows={3}
@@ -117,25 +119,25 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           </div>
           <div>
             <label className="block text-[13px] font-medium mb-1.5">
-              更新代理
+              {t('subModal.updateProxy')}
               <span className="text-[11px] font-normal opacity-60 ml-1">
-                （默认直连，订阅被墙或超时时可指定代理）
+                {t('subModal.updateProxyHint')}
               </span>
             </label>
             <TargetPickerTrigger
               label={resolveTargetLabel(proxyId)}
               color={resolveTargetColor(proxyId)}
-              tooltip="点击切换订阅更新代理"
+              tooltip={t('subModal.updateProxyTooltip')}
               onClick={() => setPickerOpen(true)}
             />
           </div>
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <span className="text-xs opacity-75">定时自动拉取更新</span>
+              <span className="text-xs opacity-75">{t('subModal.autoUpdate')}</span>
               <Switch size="small" checked={autoUpdate} onChange={setAutoUpdate} />
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-xs opacity-75">更新间隔 (小时)</span>
+              <span className="text-xs opacity-75">{t('subModal.intervalHours')}</span>
               <InputNumber
                 min={1}
                 max={168}
@@ -151,7 +153,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
       <TargetPickerModal
         open={pickerOpen}
-        title="选择订阅更新代理"
+        title={t('subModal.pickerTitle')}
         allowReject={false}
         value={proxyId}
         proxies={proxies}

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { Check, ChevronDown, Loader2, Search } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../../i18n';
 
 export interface SelectOption {
   value?: string | number;
@@ -35,7 +36,7 @@ export const Select: React.FC<SelectProps> = ({
   value,
   defaultValue,
   options = [],
-  placeholder = '请选择',
+  placeholder,
   size = 'middle',
   showSearch = false,
   disabled = false,
@@ -47,6 +48,8 @@ export const Select: React.FC<SelectProps> = ({
   onChange,
   onOpenChange,
 }) => {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t('common.selectPlaceholder');
   const [internalVal, setInternalVal] = useState<string | number | undefined>(defaultValue);
   const [open, setOpen] = useState(defaultOpen);
   const [query, setQuery] = useState('');
@@ -119,7 +122,7 @@ export const Select: React.FC<SelectProps> = ({
           )}
         >
           <span className={cn('truncate min-w-0 flex-1', !selectedOpt && !selectedVal && 'text-[var(--text-tertiary)]')}>
-            {selectedOpt ? selectedOpt.label : selectedVal !== undefined && selectedVal !== '' ? String(selectedVal) : placeholder}
+            {selectedOpt ? selectedOpt.label : selectedVal !== undefined && selectedVal !== '' ? String(selectedVal) : resolvedPlaceholder}
           </span>
           {loading ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 opacity-60" />
@@ -144,14 +147,14 @@ export const Select: React.FC<SelectProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索..."
+                placeholder={t('common.search')}
                 className="flex-1 min-w-0 bg-transparent border-0 p-0 text-[12px] text-[var(--foreground)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
               />
             </div>
           )}
           <div className="max-h-[260px] overflow-y-auto flex flex-col gap-0.5">
             {filtered.length === 0 ? (
-              <div className="py-4 text-center text-[12px] text-[var(--muted-foreground)]">无匹配项</div>
+              <div className="py-4 text-center text-[12px] text-[var(--muted-foreground)]">{t('common.noMatches')}</div>
             ) : (
               filtered.map((opt, idx) => {
                 if (opt.options && Array.isArray(opt.options)) {

@@ -1,35 +1,41 @@
 export interface FlagFontOption {
   id: string;
   label: string;
+  labelKey?: 'flagFont.system.label';
   family: string | null;
-  description: string;
+  descriptionKey:
+    | 'flagFont.system.desc'
+    | 'flagFont.twemoji.desc'
+    | 'flagFont.noto.desc'
+    | 'flagFont.openmoji.desc';
 }
 
 /** Flag emoji font options; bundled flags-only web fonts are declared in src/index.css. */
 export const FLAG_FONT_OPTIONS: FlagFontOption[] = [
   {
     id: 'system',
-    label: '跟随系统',
+    label: 'Follow System',
+    labelKey: 'flagFont.system.label',
     family: null,
-    description: '使用系统原生字体（macOS 推荐；Windows 不自带国旗字形）',
+    descriptionKey: 'flagFont.system.desc',
   },
   {
     id: 'twemoji',
     label: 'Twemoji',
     family: 'PD Flags Twemoji',
-    description: 'Twitter 风格，圆润扁平（Windows 推荐）',
+    descriptionKey: 'flagFont.twemoji.desc',
   },
   {
     id: 'noto',
     label: 'Noto Color Emoji',
     family: 'PD Flags Noto',
-    description: 'Google 风格，波浪旗面',
+    descriptionKey: 'flagFont.noto.desc',
   },
   {
     id: 'openmoji',
     label: 'OpenMoji',
     family: 'PD Flags OpenMoji',
-    description: '几何描边风格，配色鲜亮',
+    descriptionKey: 'flagFont.openmoji.desc',
   },
 ];
 

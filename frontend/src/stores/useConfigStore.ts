@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { isWailsRuntime } from '../api/client';
-import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS, THEME_MODE_STORAGE_KEY } from '../constants/defaults';
+import { DEFAULT_DNS, DEFAULT_RUNTIME, DEFAULT_SETTINGS, LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY } from '../constants/defaults';
 import type {
   AppSettings,
   DNSConfig,
@@ -69,6 +69,17 @@ export const useConfigStore = create<ConfigState>((set) => ({
       try {
         if (resolved.themeMode === 'light' || resolved.themeMode === 'dark' || resolved.themeMode === 'system') {
           localStorage.setItem(THEME_MODE_STORAGE_KEY, resolved.themeMode);
+        }
+        if (
+          resolved.language === 'system' ||
+          resolved.language === 'zh-CN' ||
+          resolved.language === 'en' ||
+          resolved.language === 'ja' ||
+          resolved.language === 'ko' ||
+          resolved.language === 'fr' ||
+          resolved.language === 'ru'
+        ) {
+          localStorage.setItem(LANGUAGE_STORAGE_KEY, resolved.language);
         }
       } catch {
         // Ignore storage access errors.

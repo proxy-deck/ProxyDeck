@@ -4,6 +4,7 @@ import { ChevronRight, Clock, Cloud, CloudUpload, Server } from 'lucide-react';
 import type { BackupEnvironmentInfo, BackupTarget } from '../types';
 import { api, isWailsRuntime } from '../api/client';
 import { BackupModal } from './BackupModal';
+import { useI18n, type TFunction } from '../i18n';
 
 interface BackupSectionProps {
   primaryColor: string;
@@ -35,9 +36,9 @@ const FALLBACK_TARGETS: BackupTarget[] = [
   },
 ];
 
-function formatSyncTime(target: BackupTarget): string {
+function formatSyncTime(target: BackupTarget, t: TFunction): string {
   if (!target.lastSyncAt) {
-    return '从未同步';
+    return t('backup.neverSynced');
   }
   const d = new Date(target.lastSyncAt);
   if (Number.isNaN(d.getTime())) {
@@ -45,19 +46,19 @@ function formatSyncTime(target: BackupTarget): string {
   }
   const pad = (n: number) => String(n).padStart(2, '0');
   const ts = `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  if (target.lastSyncAction === 'uploaded') return `${ts}（已上传）`;
-  if (target.lastSyncAction === 'restored') return `${ts}（已还原）`;
-  if (target.lastSyncAction === 'error') return `${ts}（同步失败）`;
+  if (target.lastSyncAction === 'uploaded') return t('backup.syncedUploaded', { ts });
+  if (target.lastSyncAction === 'restored') return t('backup.syncedRestored', { ts });
+  if (target.lastSyncAction === 'error') return t('backup.syncedError', { ts });
   return ts;
 }
 
-function getSubtitle(target: BackupTarget): string {
+function getSubtitle(target: BackupTarget, t: TFunction): string {
   if (target.provider === 'icloud') {
     const dir = target.icloudSubdir || 'ProxyDeck/backups';
     return `iCloud Drive · ${dir}`;
   }
   if (!target.configured) {
-    return 'AWS S3, 腾讯云 COS, R2, MinIO, ...';
+    return t('backup.s3PresetDesc');
   }
   if (target.s3Bucket) {
     try {
@@ -67,12 +68,13 @@ function getSubtitle(target: BackupTarget): string {
       return target.s3Bucket;
     }
   }
-  return 'S3 兼容对象存储';
+  return t('backup.s3Subtitle');
 }
 
 export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onConfigRestored }) => {
   const { token } = useThemeToken();
   const { message } = useApp();
+  const { t } = useI18n();
 
   const [targets, setTargets] = useState<BackupTarget[]>(FALLBACK_TARGETS);
   const [envInfo, setEnvInfo] = useState<BackupEnvironmentInfo | null>(null);
@@ -106,7 +108,7 @@ export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onCo
 
   const handleToggle = async (target: BackupTarget, nextEnabled: boolean) => {
     if (!target.configured) {
-      message.warning('请先点击卡片完成配置后再启用');
+      message.warning(t('backup.configureFirst'));
       setEditingTarget(target);
       return;
     }
@@ -128,7 +130,7 @@ export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onCo
       <div className="flex items-center justify-between gap-2 px-0.5">
         <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
           <CloudUpload className="w-4 h-4" style={{ color: primaryColor }} />
-          配置备份与还原
+          {t('backup.sectionTitle')}
         </span>
       </div>
 
@@ -177,11 +179,11 @@ export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onCo
                         className="text-[14px] font-semibold truncate"
                         style={{ color: token.colorText }}
                       >
-                        {target.name}
+                        {target.name === 'S3 兼容存储' ? t('backup.s3DefaultName') : target.name}
                       </span>
                       {target.autoSync && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/12 text-blue-600 dark:bg-blue-500/25 dark:text-blue-400 shrink-0">
-                          自动同步
+                          {t('backup.autoSync')}
                         </span>
                       )}
                     </div>
@@ -189,7 +191,7 @@ export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onCo
                       className="text-[12px] mt-0.5 truncate"
                       style={{ color: token.colorTextSecondary }}
                     >
-                      {getSubtitle(target)}
+                      {getSubtitle(target, t)}
                     </div>
                   </div>
                 </div>
@@ -205,19 +207,19 @@ export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onCo
                   />
                   {!target.configured ? (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-zinc-500/12 text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-400">
-                      未配置
+                      {t('backup.unconfigured')}
                     </span>
                   ) : hasError ? (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-rose-500/12 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400">
-                      同步异常
+                      {t('backup.syncError')}
                     </span>
                   ) : isEnabled ? (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400">
-                      已启用
+                      {t('common.enabled')}
                     </span>
                   ) : (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-zinc-500/12 text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-400">
-                      已停用
+                      {t('common.stopped')}
                     </span>
                   )}
                 </div>
@@ -234,13 +236,13 @@ export const BackupSection: React.FC<BackupSectionProps> = ({ primaryColor, onCo
                   title={target.lastSyncError || undefined}
                 >
                   <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                  <span className="truncate">{formatSyncTime(target)}</span>
+                  <span className="truncate">{formatSyncTime(target, t)}</span>
                 </div>
                 <span
                   className="inline-flex items-center gap-0.5 font-medium shrink-0 transition-transform group-hover:translate-x-0.5"
                   style={{ color: token.colorTextSecondary }}
                 >
-                  配置
+                  {t('backup.configure')}
                   <ChevronRight className="w-3.5 h-3.5" />
                 </span>
               </div>

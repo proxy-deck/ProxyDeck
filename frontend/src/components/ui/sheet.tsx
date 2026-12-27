@@ -2,6 +2,7 @@ import React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../../i18n';
 
 export interface DrawerProps {
   open: boolean;
@@ -26,6 +27,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   destroyOnHidden = false,
   className,
 }) => {
+  const { t } = useI18n();
   if (destroyOnHidden && !open) return null;
 
   const resolvedWidth =
@@ -60,7 +62,7 @@ export const Drawer: React.FC<DrawerProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="关闭"
+                aria-label={t('common.close')}
                 className="inline-flex items-center justify-center rounded-[6px] h-7 w-7 text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] bg-transparent border-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />

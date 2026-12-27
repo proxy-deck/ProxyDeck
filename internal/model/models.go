@@ -579,6 +579,7 @@ type StaticDNSRule struct {
 
 // AppSettings holds desktop application preferences and kernel parameters.
 type AppSettings struct {
+	Language              string   `json:"language"`       // system | zh-CN | en | ja | ko | fr | ru
 	ThemeMode             string   `json:"themeMode"`      // light | dark | system
 	PrimaryColor          string   `json:"primaryColor"`   // hex string
 	WindowPlatform        string   `json:"windowPlatform"` // auto | mac | win

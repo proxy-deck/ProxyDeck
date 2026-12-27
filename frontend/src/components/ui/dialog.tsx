@@ -3,6 +3,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from './button';
+import { useI18n } from '../../i18n';
 
 export interface ModalProps {
   open: boolean;
@@ -31,8 +32,8 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   width = 520,
   footer,
-  okText = '确定',
-  cancelText = '取消',
+  okText,
+  cancelText,
   confirmLoading = false,
   okButtonProps,
   onOk,
@@ -41,7 +42,10 @@ export const Modal: React.FC<ModalProps> = ({
   className,
   styles,
 }) => {
+  const { t } = useI18n();
   const contentRef = React.useRef<HTMLDivElement>(null);
+  const resolvedOkText = okText ?? t('common.ok');
+  const resolvedCancelText = cancelText ?? t('common.cancel');
 
   if (destroyOnHidden && !open) return null;
 
@@ -113,7 +117,7 @@ export const Modal: React.FC<ModalProps> = ({
               <button
                 type="button"
                 onClick={onCancel}
-                aria-label="关闭"
+                aria-label={t('common.close')}
                 className="inline-flex items-center justify-center rounded-[6px] h-7 w-7 text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] bg-transparent border-0 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -134,7 +138,7 @@ export const Modal: React.FC<ModalProps> = ({
                 footer
               ) : (
                 <>
-                  <Button onClick={onCancel}>{cancelText}</Button>
+                  <Button onClick={onCancel}>{resolvedCancelText}</Button>
                   <Button
                     type="primary"
                     danger={okButtonProps?.danger}
@@ -142,7 +146,7 @@ export const Modal: React.FC<ModalProps> = ({
                     loading={confirmLoading}
                     onClick={onOk}
                   >
-                    {okText}
+                    {resolvedOkText}
                   </Button>
                 </>
               )}

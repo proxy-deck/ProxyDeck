@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useMemo, useState } from
 import { Toaster, toast } from 'sonner';
 import { Modal } from './dialog';
 import { TooltipProvider } from './tooltip';
+import { useI18n } from '../../i18n';
 
 interface ConfirmConfig {
   title: React.ReactNode;
@@ -34,6 +35,7 @@ export const AppProvider: React.FC<{
   children: React.ReactNode;
   isDark?: boolean;
 }> = ({ children, isDark = false }) => {
+  const { t } = useI18n();
   const [confirmState, setConfirmState] = useState<ConfirmConfig | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
 
@@ -96,8 +98,8 @@ export const AppProvider: React.FC<{
         <Modal
           open={confirmState !== null}
           title={confirmState?.title}
-          okText={confirmState?.okText || '确定'}
-          cancelText={confirmState?.cancelText || '取消'}
+          okText={confirmState?.okText || t('common.ok')}
+          cancelText={confirmState?.cancelText || t('common.cancel')}
           okButtonProps={confirmState?.okButtonProps}
           confirmLoading={confirmLoading}
           onOk={handleOk}

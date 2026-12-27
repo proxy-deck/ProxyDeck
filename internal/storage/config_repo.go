@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	settingLanguage              = "language"
 	settingThemeMode             = "theme_mode"
 	settingPrimaryColor          = "primary_color"
 	settingWindowPlatform        = "window_platform"
@@ -278,6 +279,7 @@ func saveSettingsTx(tx *sql.Tx, cfg model.Config) error {
 	now := time.Now().Unix()
 
 	pairs := [][2]string{
+		{settingLanguage, cfg.Settings.Language},
 		{settingThemeMode, cfg.Settings.ThemeMode},
 		{settingPrimaryColor, cfg.Settings.PrimaryColor},
 		{settingWindowPlatform, cfg.Settings.WindowPlatform},
@@ -624,6 +626,7 @@ func (d *DB) loadSettingsLocked(cfg *model.Config) error {
 		return err
 	}
 
+	cfg.Settings.Language = kv[settingLanguage]
 	cfg.Settings.ThemeMode = kv[settingThemeMode]
 	cfg.Settings.PrimaryColor = kv[settingPrimaryColor]
 	cfg.Settings.WindowPlatform = kv[settingWindowPlatform]

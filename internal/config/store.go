@@ -83,6 +83,7 @@ func DefaultConfig() model.Config {
 			"time.windows.com",
 		},
 		Settings: model.AppSettings{
+			Language:       "system",
 			ThemeMode:      "light",
 			PrimaryColor:   "#1677ff",
 			WindowPlatform: "auto",
@@ -313,6 +314,11 @@ func (s *Store) normalizeLocked() {
 		s.cfg.DNS.CacheMaxTTL = def.DNS.CacheMaxTTL
 	}
 
+	switch s.cfg.Settings.Language {
+	case "system", "zh-CN", "en", "ja", "ko", "fr", "ru":
+	default:
+		s.cfg.Settings.Language = "system"
+	}
 	if s.cfg.Settings.ThemeMode == "" {
 		s.cfg.Settings.ThemeMode = def.Settings.ThemeMode
 	}

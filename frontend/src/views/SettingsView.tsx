@@ -7,6 +7,7 @@ import { formatBytes, PRIMARY_COLORS } from '../utils/format';
 import { DEFAULT_SETTINGS } from '../constants/defaults';
 import { defaultFlagFontId, FLAG_FONT_OPTIONS, flagFontStack, resolveFlagFont } from '../constants/flagFonts';
 import { BackupSection } from './BackupSection';
+import { detectSystemLocale, NATIVE_LOCALE_NAMES, SUPPORTED_LOCALES, useI18n } from '../i18n';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -25,11 +26,14 @@ interface SettingsViewProps {
   onConfigRestored: () => Promise<void>;
 }
 
-const GEO_FILE_HINTS: Record<string, string> = {
-  'Country.mmdb': 'IP 国家 / 地区库',
-  'geoip.dat': 'GeoIP 分流规则库',
-  'geosite.dat': 'GeoSite 域名规则库',
-  'ASN.mmdb': 'ASN 自治系统库',
+const GEO_FILE_HINT_KEYS: Record<
+  string,
+  'settings.geoHintCountry' | 'settings.geoHintGeoip' | 'settings.geoHintGeosite' | 'settings.geoHintAsn'
+> = {
+  'Country.mmdb': 'settings.geoHintCountry',
+  'geoip.dat': 'settings.geoHintGeoip',
+  'geosite.dat': 'settings.geoHintGeosite',
+  'ASN.mmdb': 'settings.geoHintAsn',
 };
 
 function formatGeoUpdatedAt(raw?: string): string {
@@ -58,6 +62,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { message } = useApp();
+  const { t } = useI18n();
+  const detectedLocale = detectSystemLocale();
   const [dnsDraft, setDnsDraft] = useState<DNSConfig>(dnsConfig);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(settings);
   const [newDohUrl, setNewDohUrl] = useState('');
@@ -108,7 +114,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const next = await api.rule.updateGeoDB();
       setGeoStatus(next);
       setGeoProgress({ stage: 'done', fileTotal: next?.files?.length || 0, doneFiles: next?.files?.length || 0, downloaded: 0, total: 0, percent: 100 });
-      message.success('GeoDB 数据文件已更新');
+      message.success(t('settings.geoUpdated'));
     } catch (err) {
       const raw =
         err instanceof Error
@@ -116,10 +122,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           : typeof err === 'string'
             ? err
             : (err as { message?: string } | null)?.message || JSON.stringify(err);
-      const msg = raw && raw !== '{}' ? raw : '未知错误';
+      const msg = raw && raw !== '{}' ? raw : t('common.unknownError');
       setGeoError((prev) => (prev && prev.includes(msg) ? prev : prev ? `${prev}\n${msg}` : msg));
       setGeoProgress((prev) => (prev ? { ...prev, stage: 'error' } : null));
-      message.error(`更新 GeoDB 失败：${msg}`);
+      message.error(t('settings.geoUpdateFailed', { error: msg }));
     } finally {
       setUpdatingGeo(false);
       api.rule
@@ -133,9 +139,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!geoStatus?.dir) return;
     try {
       await navigator.clipboard.writeText(geoStatus.dir);
-      message.success('已复制数据库目录路径');
+      message.success(t('settings.geoDirCopied'));
     } catch {
-      message.error('复制路径失败');
+      message.error(t('settings.geoDirCopyFailed'));
     }
   };
 
@@ -146,11 +152,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleTestDns = async () => {
     const domain = testDomain.trim();
     if (!domain) {
-      message.warning('请输入要测试的域名');
+      message.warning(t('settings.dohTestEmptyWarn'));
       return;
     }
     if (!isWailsRuntime()) {
-      message.info('请在桌面客户端中执行 DNS 解析测试');
+      message.info(t('settings.dohTestDesktopOnly'));
       return;
     }
     setTestingDns(true);
@@ -166,7 +172,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         proxy: resolveTargetLabel(dnsDraft.dohProxyId),
         latencyMs: 0,
         status: 'error',
-        error: msg || '未知错误',
+        error: msg || t('common.unknownError'),
       });
     } finally {
       setTestingDns(false);
@@ -175,7 +181,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleTestLatencyUrl = async (targetUrl: string) => {
     if (!isWailsRuntime()) {
-      message.info('请在桌面客户端中执行检测地址连通性测试');
+      message.info(t('settings.urlTestDesktopOnly'));
       return;
     }
     const proxyId = urlTestProxyId || 'DIRECT';
@@ -198,7 +204,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         proxyLabel,
         status: 'timeout',
         latency: -1,
-        error: msg || '测试失败',
+        error: msg || t('settings.urlTestFailed'),
       });
     } finally {
       setTestingUrl(false);
@@ -220,11 +226,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex flex-col gap-4 w-full max-w-4xl mx-auto pb-6">
       <div>
         <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-          应用设置
+          {t('settings.title')}
         </h1>
         <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-          配置主题外观、强调色、开机自启动以及 TUN + gVisor 桌面端运行行为（当前环境：{runtimeInfo.os} ·{' '}
-          {runtimeInfo.isElevated ? '管理员权限' : '普通用户 / 管理模式'}）
+          {t('settings.subtitle', {
+            os: runtimeInfo.os,
+            role: runtimeInfo.isElevated ? t('settings.roleElevated') : t('settings.roleStandard'),
+          })}
         </p>
       </div>
 
@@ -233,22 +241,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Sparkles className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
-            外观与主题
+            {t('settings.sectionAppearance')}
           </span>
         </div>
         <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 space-y-4 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="font-medium">主题模式</div>
-              <div className="opacity-60 mt-0.5">切换浅色、深色或跟随操作系统外观</div>
+              <div className="font-medium">{t('settings.language')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.languageDesc')}</div>
             </div>
-            <Segmented
-              value={settingsDraft.themeMode}
-              onChange={(v) => patchSettings({ themeMode: String(v) })}
+            <Select
+              value={settingsDraft.language || 'system'}
+              onChange={(v) => patchSettings({ language: String(v) })}
+              style={{ width: 220 }}
               options={[
-                { value: 'light', label: '浅色' },
-                { value: 'dark', label: '深色' },
-                { value: 'system', label: '跟随系统' },
+                {
+                  value: 'system',
+                  label: t('settings.languageSystem', { lang: NATIVE_LOCALE_NAMES[detectedLocale] }),
+                },
+                ...SUPPORTED_LOCALES.map((loc) => ({
+                  value: loc,
+                  label: NATIVE_LOCALE_NAMES[loc],
+                })),
               ]}
             />
           </div>
@@ -257,14 +271,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="font-medium">主题强调色</div>
-              <div className="opacity-60 mt-0.5">应用于导航高亮条、品牌图标及主要交互焦点</div>
+              <div className="font-medium">{t('settings.themeMode')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.themeModeDesc')}</div>
+            </div>
+            <Segmented
+              value={settingsDraft.themeMode}
+              onChange={(v) => patchSettings({ themeMode: String(v) })}
+              options={[
+                { value: 'light', label: t('settings.themeLight') },
+                { value: 'dark', label: t('settings.themeDark') },
+                { value: 'system', label: t('settings.themeSystem') },
+              ]}
+            />
+          </div>
+
+          <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="font-medium">{t('settings.primaryColor')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.primaryColorDesc')}</div>
             </div>
             <div className="flex items-center gap-2.5">
               {PRIMARY_COLORS.map((c) => {
                 const selected = settingsDraft.primaryColor === c.hex;
                 return (
-                  <Tooltip key={c.hex} title={c.name}>
+                  <Tooltip key={c.hex} title={t(c.nameKey)}>
                     <button
                       type="button"
                       onClick={() => patchSettings({ primaryColor: c.hex })}
@@ -286,16 +318,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="font-medium">窗口按钮风格</div>
-                  <div className="opacity-60 mt-0.5">切换标题栏无边框窗口控制按钮的位置</div>
+                  <div className="font-medium">{t('settings.windowStyle')}</div>
+                  <div className="opacity-60 mt-0.5">{t('settings.windowStyleDesc')}</div>
                 </div>
                 <Segmented
                   value={settingsDraft.windowPlatform}
                   onChange={(v) => patchSettings({ windowPlatform: String(v) })}
                   options={[
-                    { value: 'auto', label: '自动' },
-                    { value: 'mac', label: 'macOS（左侧）' },
-                    { value: 'win', label: 'Windows（右侧）' },
+                    { value: 'auto', label: t('settings.windowAuto') },
+                    { value: 'mac', label: t('settings.windowMac') },
+                    { value: 'win', label: t('settings.windowWin') },
                   ]}
                 />
               </div>
@@ -306,17 +338,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="font-medium">节点旗帜字体</div>
+              <div className="font-medium">{t('settings.flagFont')}</div>
               <div className="opacity-60 mt-0.5">
-                选择节点名称中国旗 emoji（如 🇦🇪 🇺🇸）的渲染字体，跟随系统将使用系统原生字体
+                {t('settings.flagFontDesc')}
               </div>
-              <div className="opacity-60 mt-0.5">{resolveFlagFont(settingsDraft.flagFont, runtimeInfo.os).description}</div>
+              <div className="opacity-60 mt-0.5">{t(resolveFlagFont(settingsDraft.flagFont, runtimeInfo.os).descriptionKey)}</div>
             </div>
             <div className="flex items-center gap-3">
               <span
                 className="text-lg leading-none whitespace-nowrap"
                 style={{ fontFamily: flagFontStack(settingsDraft.flagFont, runtimeInfo.os) }}
-                aria-label="旗帜字体预览"
+                aria-label={t('settings.flagFontPreviewAria')}
               >
                 🇦🇪 🇦🇷 🇨🇳 🇺🇸 🇯🇵
               </span>
@@ -324,7 +356,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={settingsDraft.flagFont || defaultFlagFontId(runtimeInfo.os)}
                 onChange={(v) => patchSettings({ flagFont: String(v) })}
                 style={{ width: 176 }}
-                options={FLAG_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                options={FLAG_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.labelKey ? t(o.labelKey) : o.label }))}
               />
             </div>
           </div>
@@ -336,30 +368,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Sliders className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
-            常规与自启动
+            {t('settings.sectionGeneral')}
           </span>
         </div>
         <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 space-y-3.5 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="font-medium flex items-center gap-2">
-                <span>特权后台守护服务（Helper）</span>
+                <span>{t('settings.helperTitle')}</span>
                 {runtimeInfo.helperRunning ? (
                   runtimeInfo.helperOutdated ? (
-                    <Tag color="orange" style={{ margin: 0 }}>版本过旧，需更新</Tag>
+                    <Tag color="orange" style={{ margin: 0 }}>{t('settings.helperOutdated')}</Tag>
                   ) : (
-                    <Tag color="green" style={{ margin: 0 }}>运行中（免密模式）</Tag>
+                    <Tag color="green" style={{ margin: 0 }}>{t('settings.helperRunning')}</Tag>
                   )
                 ) : runtimeInfo.helperInstalled ? (
-                  <Tag color="orange" style={{ margin: 0 }}>已安装未运行</Tag>
+                  <Tag color="orange" style={{ margin: 0 }}>{t('settings.helperStopped')}</Tag>
                 ) : (
-                  <Tag style={{ margin: 0 }}>未安装</Tag>
+                  <Tag style={{ margin: 0 }}>{t('settings.helperNotInstalled')}</Tag>
                 )}
               </div>
               <div className="opacity-60 mt-0.5">
                 {runtimeInfo.helperRunning && runtimeInfo.helperOutdated
-                  ? '当前运行的后台服务版本与程序不一致，请点击右侧「重新安装 / 更新」应用最新修复（会短暂重启 TUN）'
-                  : '主程序以普通权限运行；安装一次守护服务后，系统开机自启与开关 TUN 均不再需要输入密码'}
+                  ? t('settings.helperOutdatedDesc')
+                  : t('settings.helperDesc')}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -371,7 +403,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   disabled={Boolean(helperAction) && helperAction !== 'uninstall'}
                   onClick={onUninstallHelper}
                 >
-                  {helperAction === 'uninstall' ? '正在卸载…' : '卸载服务'}
+                  {helperAction === 'uninstall' ? t('settings.helperUninstalling') : t('settings.helperUninstall')}
                 </Button>
               ) : null}
               <Button
@@ -382,34 +414,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={onInstallHelper}
               >
                 {helperAction === 'install'
-                  ? '正在安装…'
+                  ? t('settings.helperInstalling')
                   : runtimeInfo.helperInstalled
-                    ? '重新安装 / 更新'
-                    : '安装后台服务'}
+                    ? t('settings.helperReinstall')
+                    : t('settings.helperInstall')}
               </Button>
             </div>
           </div>
           <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium">开机自动启动</div>
-              <div className="opacity-60 mt-0.5">系统登录后自动拉起 ProxyDeck 客户端</div>
+              <div className="font-medium">{t('settings.autoStart')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.autoStartDesc')}</div>
             </div>
             <Switch checked={settingsDraft.autoStart} onChange={(v) => patchSettings({ autoStart: v })} />
           </div>
           <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium">启动时自动接管流量（TUN）</div>
-              <div className="opacity-60 mt-0.5">程序启动且后台服务运行中或具备管理员权限时自动开启 TUN + gVisor 协议栈</div>
+              <div className="font-medium">{t('settings.autoStartTun')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.autoStartTunDesc')}</div>
             </div>
             <Switch checked={settingsDraft.autoStartTun} onChange={(v) => patchSettings({ autoStartTun: v })} />
           </div>
           <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium">启动时最小化到托盘</div>
-              <div className="opacity-60 mt-0.5">程序启动后不弹出主窗口，静默驻留系统托盘</div>
+              <div className="font-medium">{t('settings.startMinimized')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.startMinimizedDesc')}</div>
             </div>
             <Switch checked={settingsDraft.startMinimized} onChange={(v) => patchSettings({ startMinimized: v })} />
           </div>
@@ -417,12 +449,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium">
-                {runtimeInfo.os === 'darwin' ? '菜单栏显示实时网速' : '任务栏显示实时网速'}
+                {runtimeInfo.os === 'darwin' ? t('settings.showSpeedMac') : t('settings.showSpeedWin')}
               </div>
               <div className="opacity-60 mt-0.5">
                 {runtimeInfo.os === 'darwin'
-                  ? '在 macOS 顶部菜单栏图标旁显示实时上下行速率'
-                  : '在 Windows 任务栏系统托盘左侧显示上下行速率'}
+                  ? t('settings.showSpeedMacDesc')
+                  : t('settings.showSpeedWinDesc')}
               </div>
             </div>
             <Switch
@@ -433,16 +465,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="border-t border-black/[0.05] dark:border-white/[0.06]" />
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium">点击关闭按钮时</div>
-              <div className="opacity-60 mt-0.5">控制无边框窗口关闭按钮的默认行为</div>
+              <div className="font-medium">{t('settings.closeAction')}</div>
+              <div className="opacity-60 mt-0.5">{t('settings.closeActionDesc')}</div>
             </div>
             <Select
               className="w-64"
               value={settingsDraft.closeAction}
               onChange={(v) => patchSettings({ closeAction: v })}
               options={[
-                { value: 'tray', label: '最小化到系统托盘（保持代理）' },
-                { value: 'quit', label: '完全退出程序并卸载 TUN' },
+                { value: 'tray', label: t('settings.closeTray') },
+                { value: 'quit', label: t('settings.closeQuit') },
               ]}
             />
           </div>
@@ -454,18 +486,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Globe className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
-            DNS 引擎配置
+            {t('settings.sectionDns')}
           </span>
         </div>
         <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 space-y-4 text-xs">
           <div className="flex items-center gap-2 font-medium">
             <Radio className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
-            <span>DNS via Proxy（Fake-IP）参数</span>
-            {dnsDraft.mode === 'fake-ip' && <Tag color="blue" style={{ margin: 0 }}>当前生效</Tag>}
+            <span>{t('settings.dnsFakeIpTitle')}</span>
+            {dnsDraft.mode === 'fake-ip' && <Tag color="blue" style={{ margin: 0 }}>{t('common.inEffect')}</Tag>}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <div className="mb-1.5 opacity-75">Fake-IP 保留网段 (CIDR)</div>
+              <div className="mb-1.5 opacity-75">{t('settings.fakeIpCidr')}</div>
               <Input
                 value={dnsDraft.fakeIpCidr}
                 onChange={(e) => setDnsDraft({ ...dnsDraft, fakeIpCidr: e.target.value })}
@@ -473,7 +505,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
             <div>
-              <div className="mb-1.5 opacity-75">映射池最大容量</div>
+              <div className="mb-1.5 opacity-75">{t('settings.fakeIpPoolSize')}</div>
               <InputNumber
                 min={256}
                 max={65535}
@@ -488,22 +520,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="flex items-center gap-2 font-medium">
             <Database className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>本地 DoH + 智能缓存参数</span>
-            {dnsDraft.mode === 'local-doh' && <Tag color="green" style={{ margin: 0 }}>当前生效</Tag>}
+            <span>{t('settings.dnsDohTitle')}</span>
+            {dnsDraft.mode === 'local-doh' && <Tag color="green" style={{ margin: 0 }}>{t('common.inEffect')}</Tag>}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <div className="mb-1.5 opacity-75">DoH 查询出口代理</div>
+              <div className="mb-1.5 opacity-75">{t('settings.dohProxy')}</div>
               <Select
                 className="w-full"
                 value={dnsDraft.dohProxyId}
                 onChange={(v) => setDnsDraft({ ...dnsDraft, dohProxyId: v })}
                 options={[
-                  { value: 'DIRECT', label: 'DIRECT · 直连（不走代理）' },
+                  { value: 'DIRECT', label: t('settings.directNoProxy') },
                   ...(proxyGraphs.length > 0
                     ? [
                         {
-                          label: '代理编排',
+                          label: t('subnav.groups'),
                           options: proxyGraphs.map((g) => ({ value: g.id, label: `${g.name} (${g.kind === 'chain' ? 'Chain' : 'LB'})` })),
                         },
                       ]
@@ -511,7 +543,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ...(proxies.length > 0
                     ? [
                         {
-                          label: '代理节点',
+                          label: t('subnav.nodes'),
                           options: proxies.map((p) => ({ value: p.id, label: `${p.name} (${p.protocol})` })),
                         },
                       ]
@@ -521,7 +553,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <div className="mb-1.5 opacity-75">默认 TTL (s)</div>
+                <div className="mb-1.5 opacity-75">{t('settings.ttlDefault')}</div>
                 <InputNumber
                   min={1}
                   className="w-full font-mono"
@@ -530,7 +562,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <div>
-                <div className="mb-1.5 opacity-75">最小 TTL (s)</div>
+                <div className="mb-1.5 opacity-75">{t('settings.ttlMin')}</div>
                 <InputNumber
                   min={1}
                   className="w-full font-mono"
@@ -539,7 +571,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <div>
-                <div className="mb-1.5 opacity-75">最大 TTL (s)</div>
+                <div className="mb-1.5 opacity-75">{t('settings.ttlMax')}</div>
                 <InputNumber
                   min={1}
                   className="w-full font-mono"
@@ -549,7 +581,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
             <div>
-              <div className="mb-1.5 opacity-75">DoH 上游服务器（单选）</div>
+              <div className="mb-1.5 opacity-75">{t('settings.dohServers')}</div>
               <div className="flex gap-2">
                 <Select
                   showSearch
@@ -561,21 +593,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Tooltip
                   title={
                     dnsDraft.selectedDohId.startsWith('doh-')
-                      ? '删除当前自定义 DoH 服务器'
-                      : '内置 DoH 服务器不支持删除'
+                      ? t('settings.deleteCustomDoh')
+                      : t('settings.builtinDohNoDelete')
                   }
                 >
                   <Button
                     disabled={!dnsDraft.selectedDohId.startsWith('doh-')}
                     icon={<Trash2 className="w-3.5 h-3.5" />}
-                    aria-label="删除自定义 DoH 服务器"
+                    aria-label={t('settings.deleteCustomDoh')}
                     onClick={() => onDeleteDoh(dnsDraft.selectedDohId)}
                   />
                 </Tooltip>
               </div>
             </div>
             <div>
-              <div className="mb-1.5 opacity-75">添加自定义 DoH 地址</div>
+              <div className="mb-1.5 opacity-75">{t('settings.addCustomDoh')}</div>
               <div className="flex gap-2">
                 <Input
                   value={newDohUrl}
@@ -586,17 +618,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Button
                   onClick={async () => {
                     if (!newDohUrl.trim()) return;
-                    await onAddDoh('自定义 DoH', newDohUrl.trim());
+                    await onAddDoh(t('settings.customDohName'), newDohUrl.trim());
                     setNewDohUrl('');
                   }}
                 >
-                  添加并选中
+                  {t('settings.addAndSelect')}
                 </Button>
               </div>
             </div>
             <div className="md:col-span-2 px-3 py-2 rounded-[6px] bg-emerald-500/[0.08] text-xs text-emerald-700 dark:text-emerald-400">
-              当前 DoH 请求将经由 <strong>{resolveTargetLabel(dnsDraft.dohProxyId)}</strong> 转发，查询结果在本地缓存{' '}
-              {dnsDraft.cacheMinTtl}s ~ {dnsDraft.cacheMaxTtl}s。
+              {t('settings.dohCurrentHintPrefix')}<strong>{resolveTargetLabel(dnsDraft.dohProxyId)}</strong>{t('settings.dohCurrentHintMid')}
+              {dnsDraft.cacheMinTtl}s ~ {dnsDraft.cacheMaxTtl}s.
             </div>
           </div>
 
@@ -606,10 +638,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-medium">
                 <Activity className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
-                <span>DoH 解析测试</span>
+                <span>{t('settings.dohTestTitle')}</span>
               </div>
               <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
-                使用上方所选上游与出口代理实时测试（不写入缓存，未保存的更改也会生效）
+                {t('settings.dohTestDesc')}
               </span>
             </div>
             <div className="flex gap-2">
@@ -617,7 +649,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={testDomain}
                 onChange={(e) => setTestDomain(e.target.value)}
                 onPressEnter={handleTestDns}
-                placeholder="输入域名，例如 google.com"
+                placeholder={t('settings.dohTestPlaceholder')}
                 className="font-mono flex-1"
               />
               <Select
@@ -635,7 +667,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={handleTestDns}
                 className="shrink-0"
               >
-                {testingDns ? '解析中…' : '测试解析'}
+                {testingDns ? t('settings.dohTestRunning') : t('settings.dohTestBtn')}
               </Button>
             </div>
 
@@ -650,7 +682,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <Tag color={dnsTestResult.status === 'ok' ? 'green' : 'red'} style={{ margin: 0 }}>
-                      {dnsTestResult.status === 'ok' ? '解析成功' : '解析失败'}
+                      {dnsTestResult.status === 'ok' ? t('settings.dohTestOk') : t('settings.dohTestFail')}
                     </Tag>
                     <span className="font-mono font-medium truncate" style={{ color: token.colorText }}>
                       {dnsTestResult.domain}
@@ -660,7 +692,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {dnsTestResult.rcode ? ` · ${dnsTestResult.rcode}` : ''}
                     </span>
                     <span className="text-[11px] truncate" style={{ color: token.colorTextTertiary }}>
-                      经由 {dnsTestResult.proxy}
+                      {t('settings.viaProxy', { proxy: dnsTestResult.proxy })}
                     </span>
                   </div>
                   <span
@@ -702,7 +734,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   ) : (
                     <div className="text-[11px]" style={{ color: token.colorTextSecondary }}>
-                      未返回解析记录（{dnsTestResult.rcode || 'NOERROR'}）
+                      {t('settings.dohTestNoRecords', { rcode: dnsTestResult.rcode || 'NOERROR' })}
                     </div>
                   )
                 ) : (
@@ -716,7 +748,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="flex justify-end pt-1">
             <Button type="primary" onClick={() => onSaveDns(dnsDraft)}>
-              保存 DNS 配置
+              {t('settings.saveDns')}
             </Button>
           </div>
         </div>
@@ -733,18 +765,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Database className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
-            GeoDB 数据库
+            {t('settings.sectionGeo')}
           </span>
           {geoStatus ? (
             geoStatus.ready ? (
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                已就绪
+                {t('common.ready')}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                缺少文件
+                {t('settings.geoMissing')}
               </span>
             )
           ) : null}
@@ -754,10 +786,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <div className="font-medium" style={{ color: token.colorText }}>
-                GeoIP / GeoSite / ASN 数据库文件
+                {t('settings.geoTitle')}
               </div>
               <div className="mt-0.5" style={{ color: token.colorTextSecondary }}>
-                用于分流规则中的地理库与 ASN 匹配
+                {t('settings.geoDesc')}
               </div>
             </div>
             {geoFiles.length > 0 && (
@@ -765,7 +797,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="font-mono tabular-nums text-[11px] shrink-0"
                 style={{ color: token.colorTextTertiary }}
               >
-                {geoReadyCount}/{geoFiles.length} 已就绪 · 共 {formatBytes(geoTotalBytes)}
+                {t('settings.geoSummary', {
+                  ready: geoReadyCount,
+                  total: geoFiles.length,
+                  size: formatBytes(geoTotalBytes),
+                })}
               </div>
             )}
           </div>
@@ -775,7 +811,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {geoFiles.map((f) => {
                 const updatedLabel = formatGeoUpdatedAt(f.updatedAt);
-                const hint = GEO_FILE_HINTS[f.name];
+                const hintKey = GEO_FILE_HINT_KEYS[f.name];
                 const isActiveFile = updatingGeo && geoProgress?.file === f.name;
                 return (
                   <div
@@ -794,9 +830,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="font-mono font-medium truncate" style={{ color: token.colorText }}>
                           {f.name}
                         </div>
-                        {hint && (
+                        {hintKey && (
                           <div className="text-[11px] mt-0.5 truncate" style={{ color: token.colorTextSecondary }}>
-                            {hint}
+                            {t(hintKey)}
                           </div>
                         )}
                       </div>
@@ -809,7 +845,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </span>
                       ) : (
                         <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                          未下载
+                          {t('settings.geoNotDownloaded')}
                         </span>
                       )}
                       {f.exists && updatedLabel && (
@@ -836,10 +872,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
               <div className="font-mono text-[11px]" style={{ color: token.colorTextSecondary }}>
                 {geoProgress?.stage === 'starting'
-                  ? '正在准备下载…'
+                  ? t('settings.geoPreparing')
                   : geoProgress?.file
-                    ? `正在下载 ${geoProgress.file}（${geoProgress.fileIndex || 1}/${geoProgress.fileTotal || '?'}）`
-                    : '正在下载…'}
+                    ? t('settings.geoDownloadingFile', {
+                        file: geoProgress.file,
+                        index: geoProgress.fileIndex || 1,
+                        total: geoProgress.fileTotal || '?',
+                      })
+                    : t('settings.geoDownloading')}
                 {geoProgress && geoProgress.total > 0
                   ? ` · ${formatBytes(geoProgress.downloaded)} / ${formatBytes(geoProgress.total)}`
                   : ''}
@@ -851,7 +891,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Alert
               type="error"
               showIcon
-              message="GeoDB 下载失败"
+              message={t('settings.geoFailedTitle')}
               description={<span className="whitespace-pre-wrap break-all font-mono">{geoError}</span>}
             />
           )}
@@ -860,17 +900,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <div className="flex items-center gap-1.5 min-w-0" style={{ color: token.colorTextSecondary }}>
               <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70" />
-              <Tooltip title={geoStatus?.dir || '未初始化'}>
-                <span className="font-mono text-[11px] truncate">{geoStatus?.dir || '未初始化'}</span>
+              <Tooltip title={geoStatus?.dir || t('settings.geoNotInit')}>
+                <span className="font-mono text-[11px] truncate">{geoStatus?.dir || t('settings.geoNotInit')}</span>
               </Tooltip>
               {geoStatus?.dir && (
-                <Tooltip title="复制路径">
+                <Tooltip title={t('settings.copyPath')}>
                   <button
                     type="button"
                     onClick={handleCopyGeoDir}
                     className="p-0.5 rounded hover:opacity-100 opacity-60 transition-opacity cursor-pointer shrink-0"
                     style={{ color: token.colorTextSecondary }}
-                    aria-label="复制数据库目录路径"
+                    aria-label={t('settings.copyGeoDirAria')}
                   >
                     <Copy className="w-3 h-3" />
                   </button>
@@ -885,7 +925,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={handleUpdateGeoDB}
               className="shrink-0 self-end sm:self-auto"
             >
-              {updatingGeo ? '正在下载…' : geoStatus && !geoStatus.ready ? '下载 GeoDB' : '下载 / 更新 GeoDB'}
+              {updatingGeo ? t('settings.geoDownloading') : geoStatus && !geoStatus.ready ? t('settings.geoDownload') : t('settings.geoUpdate')}
             </Button>
           </div>
         </div>
@@ -896,19 +936,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Cpu className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
-            内核与日志参数
+            {t('settings.sectionKernel')}
           </span>
         </div>
         <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 flex flex-col gap-5 text-xs">
           {/* Section 1: Network & Log Limits */}
           <div className="flex flex-col gap-3">
             <div className="font-medium" style={{ color: token.colorText }}>
-              网络与日志
+              {t('settings.networkAndLogs')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
               <div>
                 <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                  TUN 虚拟网卡名
+                  {t('settings.tunName')}
                 </div>
                 <Input
                   value={settingsDraft.tunName}
@@ -917,40 +957,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="font-mono"
                 />
                 <div className="text-[11px] mt-1" style={{ color: token.colorTextTertiary }}>
-                  macOS 填 utun 或留空自动分配
+                  {t('settings.tunNameHint')}
                 </div>
               </div>
               <div>
                 <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                  MTU 大小
+                  {t('settings.mtuSize')}
                 </div>
                 <Select
                   className="w-full font-mono"
                   value={settingsDraft.tunMtu}
                   onChange={(v) => setSettingsDraft({ ...settingsDraft, tunMtu: v })}
                   options={[
-                    { value: 9000, label: '9000（推荐）' },
-                    { value: 1500, label: '1500（标准以太网）' },
-                    { value: 1400, label: '1400（兼容性优先）' },
+                    { value: 9000, label: t('settings.mtu9000') },
+                    { value: 1500, label: t('settings.mtu1500') },
+                    { value: 1400, label: t('settings.mtu1400') },
                   ]}
                 />
               </div>
               <div>
                 <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                  连接 / DNS 日志上限
+                  {t('settings.logLimit')}
                 </div>
                 <Select
                   className="w-full font-mono"
                   value={settingsDraft.logRetention}
                   onChange={(v) => setSettingsDraft({ ...settingsDraft, logRetention: v })}
                   options={[
-                    { value: 1000, label: '1000 条' },
-                    { value: 5000, label: '5000 条' },
-                    { value: 10000, label: '10000 条（上限）' },
+                    { value: 1000, label: t('settings.log1000') },
+                    { value: 5000, label: t('settings.log5000') },
+                    { value: 10000, label: t('settings.log10000') },
                   ]}
                 />
                 <div className="text-[11px] mt-1" style={{ color: token.colorTextTertiary }}>
-                  SQLite 本地持久化上限
+                  {t('settings.logLimitHint')}
                 </div>
               </div>
             </div>
@@ -963,20 +1003,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="font-medium" style={{ color: token.colorText }}>
-                  测速与健康检测
+                  {t('settings.latencySection')}
                 </div>
                 <div className="mt-0.5" style={{ color: token.colorTextSecondary }}>
-                  新建代理组时可从下方 URL 列表中选择检测地址
+                  {t('settings.latencyDesc')}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <span style={{ color: token.colorTextSecondary }}>超时</span>
+                <span style={{ color: token.colorTextSecondary }}>{t('settings.timeoutLabel')}</span>
                 <InputNumber
                   min={1}
                   max={60}
                   className="font-mono"
                   style={{ width: 92 }}
-                  suffix="秒"
+                  suffix={t('settings.secondsUnit')}
                   value={settingsDraft.latencyTestTimeoutSec || 5}
                   onChange={(v) =>
                     setSettingsDraft({
@@ -995,11 +1035,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ? settingsDraft.latencyTestUrl
                   : urlList[0];
               const proxyOptions = [
-                { value: 'DIRECT', label: 'DIRECT · 直连（不走代理）' },
+                { value: 'DIRECT', label: t('settings.directNoProxy') },
                 ...(proxyGraphs.length > 0
                   ? [
                       {
-                        label: '代理编排',
+                        label: t('subnav.groups'),
                         options: proxyGraphs.map((g) => ({
                           value: g.id,
                           label: `${g.name} (${g.kind === 'chain' ? 'Chain' : 'LB'})`,
@@ -1010,7 +1050,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ...(proxies.length > 0
                   ? [
                       {
-                        label: '代理节点',
+                        label: t('subnav.nodes'),
                         options: proxies.map((p) => ({
                           value: p.id,
                           label: `${p.name} (${p.protocol})`,
@@ -1024,7 +1064,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                        默认检测地址（单选，共 {urlList.length} 个）
+                        {t('settings.defaultTestUrl', { n: urlList.length })}
                       </div>
                       <Select
                         showSearch
@@ -1036,7 +1076,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <div>
                       <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                        测试出口代理
+                        {t('settings.testOutbound')}
                       </div>
                       <div className="flex gap-2">
                         <Select
@@ -1051,7 +1091,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => handleTestLatencyUrl(currentUrl)}
                           className="shrink-0"
                         >
-                          {testingUrl ? '测试中…' : '测试连通性'}
+                          {testingUrl ? t('common.testingDots') : t('settings.testConnectivity')}
                         </Button>
                       </div>
                     </div>
@@ -1070,13 +1110,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           color={urlTestResult.status === 'online' && urlTestResult.latency > 0 ? 'green' : 'red'}
                           style={{ margin: 0 }}
                         >
-                          {urlTestResult.status === 'online' && urlTestResult.latency > 0 ? '连通' : '失败'}
+                          {urlTestResult.status === 'online' && urlTestResult.latency > 0 ? t('settings.connected') : t('common.failed')}
                         </Tag>
                         <span className="font-mono text-[11px] truncate" style={{ color: token.colorText }}>
                           {urlTestResult.url}
                         </span>
                         <span className="text-[11px] shrink-0" style={{ color: token.colorTextTertiary }}>
-                          经由 {urlTestResult.proxyLabel}
+                          {t('settings.viaProxy', { proxy: urlTestResult.proxyLabel })}
                         </span>
                         {urlTestResult.error && (
                           <span className="font-mono text-[11px] break-all text-rose-600 dark:text-rose-400">
@@ -1107,10 +1147,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* Footer */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
-              修改网卡名、MTU、日志上限或测速超时后需点击保存；检测地址变更即时生效
+              {t('settings.saveHint')}
             </span>
             <Button type="primary" onClick={() => onSaveSettings(settingsDraft)} className="shrink-0 self-end sm:self-auto">
-              保存设置
+              {t('settings.saveBtn')}
             </Button>
           </div>
         </div>

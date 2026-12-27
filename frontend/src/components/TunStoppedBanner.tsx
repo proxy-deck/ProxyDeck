@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, Power, RefreshCw } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface TunStoppedBannerProps {
   tunStopped: boolean;
@@ -30,6 +31,7 @@ export const TunStoppedBanner: React.FC<TunStoppedBannerProps> = ({
   onEnableTun,
   onUpdateHelper,
 }) => {
+  const { t } = useI18n();
   const currentMode: WarningMode | null =
     tunStopped && helperOutdated
       ? 'both'
@@ -50,18 +52,18 @@ export const TunStoppedBanner: React.FC<TunStoppedBannerProps> = ({
   let titleText = '';
   let detailText = '';
   if (displayMode === 'both') {
-    titleText = 'TUN 服务未运行 · 后台服务版本过旧';
+    titleText = t('banner.tunAndOutdatedTitle');
     detailText = tunError
-      ? `上次启动异常：${tunError}；且后台服务版本与程序不一致，建议先更新服务`
-      : '当前流量未被代理接管，且后台守护服务版本与程序不一致，建议先更新服务';
+      ? t('banner.tunAndOutdatedDetailWithErr', { error: tunError })
+      : t('banner.tunAndOutdatedDetail');
   } else if (displayMode === 'helper-outdated') {
-    titleText = '后台服务版本过旧';
-    detailText = '当前运行的后台守护服务版本与程序不一致，请立即更新以应用最新功能与修复';
+    titleText = t('banner.outdatedTitle');
+    detailText = t('banner.outdatedDetail');
   } else {
-    titleText = 'TUN 服务未运行';
+    titleText = t('banner.tunStoppedTitle');
     detailText = tunError
-      ? `上次启动异常：${tunError}`
-      : '当前代理与分流规则未生效，系统流量将直接绕过 ProxyDeck';
+      ? t('banner.tunStoppedDetailWithErr', { error: tunError })
+      : t('banner.tunStoppedDetail');
   }
 
   return (
@@ -107,7 +109,7 @@ export const TunStoppedBanner: React.FC<TunStoppedBannerProps> = ({
                 ) : (
                   <Power className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{tunLoading ? '正在开启...' : '立即开启'}</span>
+                <span>{tunLoading ? t('banner.starting') : t('banner.startNow')}</span>
               </button>
             )}
             {(displayMode === 'helper-outdated' || displayMode === 'both') && (
@@ -123,7 +125,7 @@ export const TunStoppedBanner: React.FC<TunStoppedBannerProps> = ({
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{helperUpdating ? '正在更新...' : '立即更新'}</span>
+                <span>{helperUpdating ? t('banner.updating') : t('banner.updateNow')}</span>
               </button>
             )}
           </div>

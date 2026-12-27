@@ -5,6 +5,7 @@ import type { ProxyGraph, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
 import { zhCollator } from '../utils/sort';
 import { useTelemetryStore, type ProxyLatencyEntry } from '../stores';
+import { useI18n, type TFunction } from '../i18n';
 
 const EMPTY_LATENCIES: Record<string, ProxyLatencyEntry> = {};
 
@@ -81,11 +82,11 @@ interface PickerEntry {
   sectionLabel: string;
 }
 
-const KIND_LABELS: Record<EntryKind, string> = {
-  strategy: '基础策略',
-  group: '代理编排',
-  sub: '订阅规则组',
-  node: '节点',
+const KIND_LABEL_KEYS: Record<EntryKind, 'target.typeStrategy' | 'target.typeGroup' | 'target.typeSub' | 'target.typeNodeShort'> = {
+  strategy: 'target.typeStrategy',
+  group: 'target.typeGroup',
+  sub: 'target.typeSub',
+  node: 'target.typeNodeShort',
 };
 
 const KIND_COLORS: Record<EntryKind, string> = {
@@ -95,11 +96,11 @@ const KIND_COLORS: Record<EntryKind, string> = {
   node: 'blue',
 };
 
-const latencyText = (latency?: number) => {
+const latencyText = (latency: number | undefined, t: TFunction) => {
   if (latency === undefined) return '';
   if (latency > 0) return `${latency} ms`;
-  if (latency < 0) return '超时';
-  return '未测速';
+  if (latency < 0) return t('common.timeout');
+  return t('common.untested');
 };
 
 const latencySortValue = (latency?: number) => {
@@ -116,11 +117,13 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   proxyGraphs,
   subscriptions,
   allowReject = true,
-  title = '选择代理方式',
+  title,
   onSelect,
   onCancel,
 }) => {
   const { token } = useThemeToken();
+  const { t } = useI18n();
+  const resolvedTitle = title ?? t('target.pickerTitle');
   const proxyLatencies = useTelemetryStore((s) => (open ? s.proxyLatencies : EMPTY_LATENCIES));
   const proxies = useMemo(() => {
     if (!open || proxyLatencies === EMPTY_LATENCIES) return rawProxies;
@@ -153,23 +156,23 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
     const list: PickerEntry[] = [
       {
         value: 'DIRECT',
-        label: 'DIRECT · 直连',
+        label: t('common.direct'),
         kind: 'strategy',
-        subtitle: '不经过代理直接连接',
+        subtitle: t('target.directSubtitle'),
         searchText: 'DIRECT 直连 direct',
         sectionKey: 'strategy',
-        sectionLabel: '基础策略',
+        sectionLabel: t('target.typeStrategy'),
       },
       ...(allowReject
         ? [
             {
               value: 'REJECT',
-              label: 'REJECT · 阻断',
+              label: t('common.reject'),
               kind: 'strategy' as EntryKind,
-              subtitle: '直接拒绝连接',
+              subtitle: t('target.rejectSubtitle'),
               searchText: 'REJECT 阻断 reject',
               sectionKey: 'strategy',
-              sectionLabel: '基础策略',
+              sectionLabel: t('target.typeStrategy'),
             },
           ]
         : []),
@@ -179,40 +182,44 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
     const subGraphs = proxyGraphs.filter((g) => Boolean(g.subscriptionId));
 
     customGraphs.forEach((g) => {
-      const modeLabel = g.kind === 'chain' ? 'Chain 链式' : '负载均衡';
+      const modeLabel = g.kind === 'chain' ? t('target.chainMode') : t('target.lbMode');
       list.push({
         value: g.id,
         label: g.name,
         kind: 'group',
-        subtitle: `${modeLabel} · ${g.nodes.length} 个节点`,
+        subtitle: t('target.groupSubtitle', { mode: modeLabel, count: g.nodes.length }),
         searchText: `${g.name} ${modeLabel} 代理编排 代理组 graph group ${g.remark || ''}`.toLowerCase(),
         sectionKey: 'proxy-graph',
-        sectionLabel: '自定义代理编排',
+        sectionLabel: t('target.customGraphsSection'),
       });
     });
 
     subGraphs.forEach((g) => {
-      const modeLabel = g.kind === 'chain' ? 'Chain 链式' : '负载均衡';
+      const modeLabel = g.kind === 'chain' ? t('target.chainMode') : t('target.lbMode');
       list.push({
         value: g.id,
         label: g.name,
         kind: 'group',
-        subtitle: `${modeLabel} · ${g.nodes.length} 个节点 · 来自 ${g.source || '订阅'}`,
+        subtitle: t('target.subGroupSubtitle', {
+          mode: modeLabel,
+          count: g.nodes.length,
+          source: g.source || t('target.subSourceFallback'),
+        }),
         searchText: `${g.name} ${modeLabel} ${g.source || ''} 订阅代理编排 代理编排 graph ${g.remark || ''}`.toLowerCase(),
         sectionKey: 'sub-proxy-graph',
-        sectionLabel: '订阅代理编排',
+        sectionLabel: t('target.subGraphsSection'),
       });
     });
 
     subscriptions.forEach((sub) => {
       list.push({
         value: `sub-group:${sub.id}`,
-        label: `订阅节点池 · ${sub.name}`,
+        label: t('target.subPoolNamed', { name: sub.name }),
         kind: 'sub',
-        subtitle: `${sub.nodeCount} 个节点 (最低延迟负载均衡)`,
+        subtitle: t('target.subPoolSubtitle', { count: sub.nodeCount }),
         searchText: `订阅 ${sub.name} sub-group ${sub.id}`.toLowerCase(),
         sectionKey: 'sub-group',
-        sectionLabel: '订阅节点池',
+        sectionLabel: t('target.subPool'),
       });
     });
 
@@ -256,7 +263,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         label: p.name,
         kind: 'node',
         subtitle: `${p.host}:${p.port}`,
-        group: source,
+        group: source === '手动添加' ? t('proxies.sourceManual') : source,
         protocol,
         latency: p.latency,
         searchText: `${p.name} ${protocol} ${p.host} ${p.port} ${source} ${p.remark || ''}`.toLowerCase(),
@@ -269,23 +276,23 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
       const subNodes = bySubId.get(sub.id) || [];
       if (subNodes.length === 0) return;
       const sectionKey = `sub-nodes:${sub.id}`;
-      const sectionLabel = `订阅 · ${sub.name} (${subNodes.length} 节点)`;
+      const sectionLabel = t('target.subSection', { name: sub.name, count: subNodes.length });
       subNodes.forEach((node) => list.push(nodeEntry(node, sectionKey, sectionLabel)));
     });
 
     bySource.forEach((srcNodes, source) => {
       const sectionKey = `source-nodes:${source}`;
-      const sectionLabel = `${source} (${srcNodes.length} 节点)`;
+      const sectionLabel = t('target.sourceSection', { source, count: srcNodes.length });
       srcNodes.forEach((node) => list.push(nodeEntry(node, sectionKey, sectionLabel)));
     });
 
     if (manual.length > 0) {
-      const sectionLabel = `手动添加 (${manual.length} 节点)`;
+      const sectionLabel = t('target.manualSection', { count: manual.length });
       manual.forEach((node) => list.push(nodeEntry(node, 'manual-nodes', sectionLabel)));
     }
 
     return list;
-  }, [proxies, proxyGraphs, subscriptions, allowReject]);
+  }, [proxies, proxyGraphs, subscriptions, allowReject, t]);
 
   const sectionOptions = useMemo(() => {
     const sections: { value: string; label: string; count: number }[] = [];
@@ -300,13 +307,13 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
       section.count++;
     });
     return [
-      { value: 'all', label: '全部分组' },
+      { value: 'all', label: t('target.allGroups') },
       ...sections.map((section) => ({
         value: section.value,
         label: `${section.label} (${section.count})`,
       })),
     ];
-  }, [entries]);
+  }, [entries, t]);
 
   const visibleEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -419,7 +426,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
           </div>
           <div className="flex items-center gap-1.5 text-[11px] mt-1 min-w-0" style={{ color: token.colorTextSecondary }}>
             <Tag color={KIND_COLORS[entry.kind]} style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
-              {KIND_LABELS[entry.kind]}
+              {t(KIND_LABEL_KEYS[entry.kind])}
             </Tag>
             {entry.protocol && (
               <Tag color={protocolColor(entry.protocol)} style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
@@ -434,7 +441,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         </div>
         {entry.kind === 'node' && (
           <span className={`text-xs font-mono tabular-nums shrink-0 ${latencyColorClass(entry.latency || 0)}`}>
-            {latencyText(entry.latency)}
+            {latencyText(entry.latency, t)}
           </span>
         )}
       </button>
@@ -444,10 +451,10 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
   return (
     <Modal
       open={open}
-      title={title}
+      title={resolvedTitle}
       width={840}
       footer={
-        <Button onClick={onCancel}>取消</Button>
+        <Button onClick={onCancel}>{t('common.cancel')}</Button>
       }
       onCancel={onCancel}
       destroyOnHidden
@@ -460,7 +467,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
             prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索节点名称、协议、服务器地址或订阅来源..."
+            placeholder={t('target.searchPlaceholder')}
             className="flex-1 min-w-[220px]"
           />
           <Select
@@ -468,11 +475,11 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
             onChange={setKindFilter}
             style={{ width: 112 }}
             options={[
-              { value: 'all', label: '全部类型' },
-              { value: 'strategy', label: '基础策略' },
-              { value: 'group', label: '代理编排' },
-              { value: 'sub', label: '订阅规则组' },
-              { value: 'node', label: '代理节点' },
+              { value: 'all', label: t('target.allTypes') },
+              { value: 'strategy', label: t('target.typeStrategy') },
+              { value: 'group', label: t('target.typeGroup') },
+              { value: 'sub', label: t('target.typeSub') },
+              { value: 'node', label: t('target.typeNode') },
             ]}
           />
           <Select
@@ -486,10 +493,10 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
             onChange={setSortKey}
             style={{ width: 124 }}
             options={[
-              { value: 'default', label: '默认排序' },
-              { value: 'name', label: '按名称' },
-              { value: 'latency', label: '按延迟' },
-              { value: 'protocol', label: '按协议' },
+              { value: 'default', label: t('common.sortDefault') },
+              { value: 'name', label: t('common.sortByName') },
+              { value: 'latency', label: t('common.sortByLatency') },
+              { value: 'protocol', label: t('common.sortByProtocol') },
             ]}
           />
           <Button
@@ -497,7 +504,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
             icon={sortDir === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
             onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
           >
-            {sortDir === 'asc' ? '升序' : '降序'}
+            {sortDir === 'asc' ? t('common.ascending') : t('common.descending')}
           </Button>
         </div>
 
@@ -507,7 +514,7 @@ export const TargetPickerModal: React.FC<TargetPickerModalProps> = ({
         >
           {visibleEntries.length === 0 ? (
             <div className="py-10">
-              <Empty description="没有匹配的代理" />
+              <Empty description={t('target.empty')} />
             </div>
           ) : sortKey === 'default' ? (
             groupedSections.map((section) => (

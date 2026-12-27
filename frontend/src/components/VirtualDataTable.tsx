@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-table';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Tooltip, useThemeToken } from './ui';
+import { useI18n } from '../i18n';
 import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
 const STORAGE_PREFIX = 'proxydeck.virtualColWidths.';
@@ -98,6 +99,7 @@ export function VirtualDataTable<T>({
   className = '',
 }: VirtualDataTableProps<T>) {
   const { token } = useThemeToken();
+  const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const storageKey = STORAGE_PREFIX + tableId;
 
@@ -477,11 +479,11 @@ export function VirtualDataTable<T>({
                   )}
                 </span>
                 {header.column.getCanResize() && (
-                  <Tooltip title="拖动调整列宽，双击重置">
+                  <Tooltip title={t('common.dragResizeColumn')}>
                     <span
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label="调整列宽（双击重置）"
+                      aria-label={t('common.resizeColumnAria')}
                       className={`col-resize-handle${isResizing ? ' is-resizing' : ''}${isLast ? ' is-last' : ''}`}
                       onMouseDown={header.getResizeHandler()}
                       onTouchStart={header.getResizeHandler()}

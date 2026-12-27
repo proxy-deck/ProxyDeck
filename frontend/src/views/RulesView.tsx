@@ -21,12 +21,14 @@ import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPick
 import { VirtualDataTable } from '../components/VirtualDataTable';
 import { RuleModal, setLastRuleTarget } from './RuleModal';
 import { useTelemetryStore } from '../stores';
+import { useI18n, type TFunction } from '../i18n';
 
 const RuleHitsCell: React.FC<{
   ruleId: string;
   initialHits: number;
   onJumpConnections: () => void;
 }> = ({ ruleId, initialHits, onJumpConnections }) => {
+  const { t } = useI18n();
   const hits = useTelemetryStore((s) => s.ruleHits[ruleId] ?? initialHits);
   const activeCnt = useTelemetryStore((s) => s.activeConnCountByRule[ruleId] || 0);
   return (
@@ -42,24 +44,27 @@ const RuleHitsCell: React.FC<{
           className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#389e0d] hover:underline cursor-pointer bg-transparent border-0 p-0"
         >
           <span className="w-1.5 h-1.5 rounded-full bg-[#52c41a]" />
-          {activeCnt} 活跃
+          {t('rules.activeCount', { n: activeCnt })}
         </button>
       ) : (
-        <div className="mt-0.5 text-[11px] font-mono opacity-40">0 活跃</div>
+        <div className="mt-0.5 text-[11px] font-mono opacity-40">{t('rules.activeCount', { n: 0 })}</div>
       )}
     </div>
   );
 };
 
-const getRuleName = (rule: RoutingRule): string => {
+const getRuleName = (rule: RoutingRule, t: TFunction): string => {
   const explicit = (rule.name || '').trim();
-  if (explicit) return explicit;
-  if (isCatchAllRule(rule)) return '默认规则';
+  if (explicit) {
+    if (isCatchAllRule(rule) && explicit === '默认规则') return t('rules.defaultRuleName');
+    return explicit;
+  }
+  if (isCatchAllRule(rule)) return t('rules.defaultRuleName');
   const proc = rule.processes?.find((p) => p.trim());
   if (proc) return proc.trim();
   const dest = rule.dests?.find((d) => d.trim() && d.trim() !== '*');
   if (dest) return dest.trim();
-  return '未命名规则';
+  return t('rules.unnamedRule');
 };
 
 interface RulesViewProps {
@@ -99,6 +104,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { modal } = useApp();
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
   const [simOpen, setSimOpen] = useState(false);
@@ -151,14 +157,14 @@ export const RulesView: React.FC<RulesViewProps> = ({
         (modeFilter === 'NODE' && !isDirect && !isSub && !isSubPolicy && !isGroup);
       const okQ =
         !q ||
-        getRuleName(r).toLowerCase().includes(q) ||
+        getRuleName(r, t).toLowerCase().includes(q) ||
         r.processes.some((p) => p.toLowerCase().includes(q)) ||
         r.dests.some((d) => d.toLowerCase().includes(q)) ||
         (r.note || '').toLowerCase().includes(q) ||
         resolveTargetLabel(r.target).toLowerCase().includes(q);
       return okMode && okQ;
     });
-  }, [rules, modeFilter, search, proxyGraphs, resolveTargetLabel]);
+  }, [rules, modeFilter, search, proxyGraphs, resolveTargetLabel, t]);
 
   const canDrag = search.trim() === '' && modeFilter === 'ALL';
 
@@ -239,7 +245,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
     () => [
       {
         id: 'priority',
-        header: '优先级',
+        header: t('rules.colPriority'),
         size: 120,
         minSize: 108,
         enableSorting: false,
@@ -256,13 +262,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
               {isCatchAll ? (
                 <span
                   className="w-4 h-4 inline-flex items-center justify-center opacity-40"
-                  title="默认兜底规则固定在最底部"
+                  title={t('rules.catchAllPinned')}
                 >
                   <Lock className="w-3 h-3" />
                 </span>
               ) : (
                 <span
-                  title={canDrag ? '拖拽调整优先级' : '清空搜索/筛选后可拖拽'}
+                  title={canDrag ? t('rules.dragReorder') : t('rules.dragDisabled')}
                   draggable={canDrag}
                   onDragStart={(e) => {
                     if (!canDrag) {
@@ -287,7 +293,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
               <span className="w-6 text-xs font-mono opacity-60 tabular-nums">#{realIdx + 1}</span>
               <button
                 type="button"
-                title={isCatchAll ? '默认兜底规则固定在底部' : '上移优先级'}
+                title={isCatchAll ? t('rules.catchAllPinnedShort') : t('rules.moveUp')}
                 disabled={isCatchAll || realIdx === 0}
                 onClick={() => moveRule(realIdx, -1)}
                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
@@ -296,7 +302,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
               </button>
               <button
                 type="button"
-                title={isCatchAll || isNextCatchAll ? '不可移动至默认兜底之下' : '下移优先级'}
+                title={isCatchAll || isNextCatchAll ? t('rules.cannotMoveBelowCatchAll') : t('rules.moveDown')}
                 disabled={isCatchAll || realIdx === rules.length - 1 || isNextCatchAll}
                 onClick={() => moveRule(realIdx, 1)}
                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
@@ -309,13 +315,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
       },
       {
         id: 'name',
-        header: '规则名称',
+        header: t('rules.colName'),
         size: 130,
         minSize: 80,
         enableSorting: false,
         cell: ({ row }) => {
           const rule = row.original;
-          const label = getRuleName(rule);
+          const label = getRuleName(rule, t);
           return (
             <div className="text-xs font-medium truncate w-full" title={label}>
               {label}
@@ -325,7 +331,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       },
       {
         id: 'processes',
-        header: '进程名',
+        header: t('rules.colProcess'),
         size: 160,
         minSize: 80,
         enableSorting: false,
@@ -339,13 +345,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
               {rule.processes.join(', ')}
             </div>
           ) : (
-            <span className="text-xs opacity-40">不限进程</span>
+            <span className="text-xs opacity-40">{t('rules.anyProcess')}</span>
           );
         },
       },
       {
         id: 'dests',
-        header: '访问目标',
+        header: t('rules.colDest'),
         size: 220,
         minSize: 120,
         enableSorting: false,
@@ -361,11 +367,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 {isSubPolicy ? (
                   <div className="flex items-center gap-1.5 flex-1 min-w-0">
                     <Tag color="geekblue" style={{ margin: 0, flexShrink: 0 }}>
-                      订阅规则
+                      {t('rules.subRuleTag')}
                     </Tag>
                     <span className="text-xs truncate">
                       {sub?.name || rule.subscriptionId}
-                      {sub?.rules?.length ? ` (${sub.rules.length} 条)` : ''}
+                      {sub?.rules?.length ? t('rules.subRuleCount', { n: sub.rules.length }) : ''}
                     </span>
                   </div>
                 ) : (
@@ -378,7 +384,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 )}
                 {isSimHit && (
                   <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
-                    模拟命中
+                    {t('rules.simHit')}
                   </Tag>
                 )}
               </div>
@@ -397,7 +403,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       },
       {
         id: 'target',
-        header: '代理方式',
+        header: t('rules.colTarget'),
         size: 196,
         minSize: 132,
         enableSorting: false,
@@ -409,7 +415,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
           const label = isSubPolicy
             ? isOverride
               ? resolveTargetLabel(rule.overrideTarget!)
-              : '遵循订阅代理组'
+              : t('rules.followSubGroup')
             : resolveTargetLabel(rule.target);
           const colorKey = isSubPolicy
             ? isOverride
@@ -418,9 +424,9 @@ export const RulesView: React.FC<RulesViewProps> = ({
             : resolveTargetColor(rule.target);
           const tooltipTitle = isSubPolicy
             ? isOverride
-              ? `点击修改：使用 ${sub?.name || '订阅'} 规则（保留 DIRECT/REJECT），其余统一走 ${label}`
-              : `点击修改：使用 ${sub?.name || '订阅'} 规则里的代理组策略`
-            : '点击切换代理方式';
+              ? t('rules.subOverrideTip', { sub: sub?.name || t('rules.subFallback'), target: label })
+              : t('rules.subFollowTip', { sub: sub?.name || t('rules.subFallback') })
+            : t('rules.clickSwitchTarget');
 
           return (
             <TargetPickerTrigger
@@ -442,7 +448,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       },
       {
         id: 'hits',
-        header: '命中 / 活跃',
+        header: t('rules.colHitsActive'),
         size: 100,
         minSize: 80,
         enableSorting: false,
@@ -460,7 +466,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       },
       {
         id: 'enabled',
-        header: '启用 / 操作',
+        header: t('rules.colEnableActions'),
         size: 132,
         minSize: 112,
         enableSorting: false,
@@ -486,11 +492,11 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   onClick={() => {
                     if (isProtectedCatchAll) return;
                     modal.confirm({
-                      title: '确认删除此分流规则？',
-                      content: getRuleName(rule),
-                      okText: '删除',
+                      title: t('rules.deleteConfirmTitle'),
+                      content: getRuleName(rule, t),
+                      okText: t('common.delete'),
                       okButtonProps: { danger: true },
-                      cancelText: '取消',
+                      cancelText: t('common.cancel'),
                       onOk: () => onDeleteRule(rule.id),
                     });
                   }}
@@ -514,6 +520,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       rules,
       simOpen,
       simResult,
+      t,
       token.colorTextSecondary,
     ]
   );
@@ -564,10 +571,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
       <div className="shrink-0 flex items-center justify-between gap-4 flex-wrap">
         <div className="min-w-0">
           <h1 className="text-[18px] font-semibold m-0" style={{ color: token.colorText }}>
-            分流规则引擎
+            {t('rules.title')}
           </h1>
           <p className="text-xs mt-0.5 mb-0" style={{ color: token.colorTextSecondary }}>
-            按列表从上到下匹配：进程名（留空不限，支持 *）+ 访问目标（域名 / CIDR，支持 *）→ 代理方式
+            {t('rules.subtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -581,10 +588,10 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 : undefined
             }
           >
-            命中测试
+            {t('rules.hitTest')}
           </Button>
           <Button type="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={openNew}>
-            新建规则
+            {t('rules.newRule')}
           </Button>
         </div>
       </div>
@@ -615,13 +622,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 style={{ color: token.colorText }}
               >
                 <FlaskConical className="w-3.5 h-3.5" style={{ color: token.colorPrimary }} />
-                命中测试
+                {t('rules.hitTest')}
               </span>
               <div className="hidden sm:block w-px h-3.5 mx-0.5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08]" />
               <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                 <label className="flex items-center gap-1.5 flex-1 basis-[200px] max-w-[340px] min-w-[170px] rounded-md px-2.5 h-8 bg-zinc-100/80 dark:bg-white/[0.04] cursor-text">
                   <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
-                    进程
+                    {t('rules.process')}
                   </span>
                   <Input
                     variant="borderless"
@@ -636,7 +643,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 </label>
                 <label className="flex items-center gap-1.5 flex-1 basis-[200px] max-w-[340px] min-w-[170px] rounded-md px-2.5 h-8 bg-zinc-100/80 dark:bg-white/[0.04] cursor-text">
                   <span className="text-xs shrink-0" style={{ color: token.colorTextTertiary }}>
-                    域名
+                    {t('rules.domain')}
                   </span>
                   <Input
                     variant="borderless"
@@ -650,7 +657,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   />
                 </label>
               </div>
-              <Tooltip title="关闭命中测试">
+              <Tooltip title={t('rules.closeHitTest')}>
                 <Button
                   type="text"
                   size="small"
@@ -673,7 +680,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
                     <span className="inline-flex items-center gap-1 shrink-0">
                       <span className="font-medium" style={{ color: token.colorTextSecondary }}>
-                        命中
+                        {t('rules.matched')}
                       </span>
                       <span
                         className="font-mono font-semibold rounded px-1.5 py-px text-[11px] tabular-nums"
@@ -686,13 +693,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
                       </span>
                     </span>
                     <Tooltip
-                      title={`${getRuleName(rule)} (${rule.processes.length > 0 ? rule.processes.join(', ') : '不限进程'} · ${rule.dests.join(', ')})`}
+                      title={`${getRuleName(rule, t)} (${rule.processes.length > 0 ? rule.processes.join(', ') : t('rules.anyProcess')} · ${rule.dests.join(', ')})`}
                     >
                       <span
                         className="font-semibold truncate max-w-[260px]"
                         style={{ color: token.colorText }}
                       >
-                        {getRuleName(rule)}
+                        {getRuleName(rule, t)}
                       </span>
                     </Tooltip>
                     {simResult.subRule && (
@@ -725,7 +732,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                     </span>
                     {simResult.overridden && (
                       <Tag color="orange" style={{ margin: 0, lineHeight: '18px' }}>
-                        覆写
+                        {t('rules.overrideTag')}
                       </Tag>
                     )}
                   </div>
@@ -737,7 +744,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                           className="shrink-0 text-[11px] mr-0.5"
                           style={{ color: token.colorTextTertiary }}
                         >
-                          解析路径
+                          {t('rules.resolutionPath')}
                         </span>
                         {hops.map((hop, idx) => {
                           const isLast = idx === hops.length - 1;
@@ -772,7 +779,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
                 </>
               ) : simResult ? (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span style={{ color: token.colorTextSecondary }}>未命中任何启用规则</span>
+                  <span style={{ color: token.colorTextSecondary }}>{t('rules.noRuleMatched')}</span>
                   <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
                   <span
                     className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-semibold shrink-0"
@@ -785,14 +792,14 @@ export const RulesView: React.FC<RulesViewProps> = ({
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                       style={{ backgroundColor: token.colorSuccess }}
                     />
-                    DIRECT · 直连
+                    {t('common.direct')}
                   </span>
                   <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
-                    兜底直连
+                    {t('rules.fallbackDirect')}
                   </span>
                 </div>
               ) : (
-                <span style={{ color: token.colorTextTertiary }}>正在匹配…</span>
+                <span style={{ color: token.colorTextTertiary }}>{t('rules.matching')}</span>
               )}
             </div>
           </div>
@@ -806,7 +813,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
             prefix={<Search className="w-3.5 h-3.5 opacity-45" />}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索进程、目标或备注..."
+            placeholder={t('rules.searchPlaceholder')}
             allowClear
             style={{ width: 220 }}
           />
@@ -815,17 +822,17 @@ export const RulesView: React.FC<RulesViewProps> = ({
             onChange={setModeFilter}
             style={{ width: 176 }}
             options={[
-              { value: 'ALL', label: '全部代理方式' },
-              { value: 'SUB_POLICY', label: '订阅策略规则' },
-              { value: 'NODE', label: '单个代理节点' },
-              { value: 'GROUP', label: '代理编排 (LB / Chain)' },
-              { value: 'SUB', label: '订阅节点池 (LB)' },
-              { value: 'DIRECT', label: '直连 / 阻断' },
+              { value: 'ALL', label: t('rules.filterAll') },
+              { value: 'SUB_POLICY', label: t('rules.filterSubPolicy') },
+              { value: 'NODE', label: t('rules.filterNode') },
+              { value: 'GROUP', label: t('rules.filterGroup') },
+              { value: 'SUB', label: t('rules.filterSub') },
+              { value: 'DIRECT', label: t('rules.filterDirect') },
             ]}
           />
         </div>
         <span className="text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
-          共 {filteredRules.length} 条规则
+          {t('rules.countTotal', { n: filteredRules.length })}
         </span>
       </div>
 
@@ -841,7 +848,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
           stickyRightColumnId="enabled"
           scrollToKey={highlightedRuleId}
           getRowProps={getRuleRowProps}
-          emptyContent={<Empty description="没有匹配的分流规则" />}
+          emptyContent={<Empty description={t('rules.empty')} />}
         />
       </div>
 

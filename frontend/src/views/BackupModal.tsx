@@ -23,6 +23,7 @@ import {
 import type { BackupEnvironmentInfo, BackupSnapshotInfo, BackupTarget } from '../types';
 import { api, isWailsRuntime } from '../api/client';
 import { formatBytes } from '../utils/format';
+import { useI18n } from '../i18n';
 
 interface BackupModalProps {
   open: boolean;
@@ -36,14 +37,15 @@ interface BackupModalProps {
 
 const S3_PRESETS: Array<{
   label: string;
+  labelKey?: 'backup.presetCos' | 'backup.presetOss';
   endpoint: string;
   region: string;
   pathStyle: boolean;
 }> = [
   { label: 'AWS S3', endpoint: 'https://s3.us-east-1.amazonaws.com', region: 'us-east-1', pathStyle: false },
   { label: 'Cloudflare R2', endpoint: 'https://<account-id>.r2.cloudflarestorage.com', region: 'auto', pathStyle: true },
-  { label: '腾讯云 COS', endpoint: 'https://cos.ap-guangzhou.myqcloud.com', region: 'ap-guangzhou', pathStyle: false },
-  { label: '阿里云 OSS', endpoint: 'https://oss-cn-hangzhou.aliyuncs.com', region: 'cn-hangzhou', pathStyle: false },
+  { label: 'Tencent COS', labelKey: 'backup.presetCos', endpoint: 'https://cos.ap-guangzhou.myqcloud.com', region: 'ap-guangzhou', pathStyle: false },
+  { label: 'Alibaba OSS', labelKey: 'backup.presetOss', endpoint: 'https://oss-cn-hangzhou.aliyuncs.com', region: 'cn-hangzhou', pathStyle: false },
   { label: 'MinIO', endpoint: 'http://127.0.0.1:9000', region: 'us-east-1', pathStyle: true },
 ];
 
@@ -66,6 +68,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { message, modal } = useApp();
+  const { t } = useI18n();
 
   const [draft, setDraft] = useState<BackupTarget | null>(null);
   const [saving, setSaving] = useState(false);
@@ -93,7 +96,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       setSnapshots(list);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      message.error(`获取云端备份列表失败：${msg}`);
+      message.error(t('backup.listFailed', { error: msg }));
     } finally {
       setLoadingSnapshots(false);
     }
@@ -113,19 +116,19 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const handleTest = async () => {
     if (!isWailsRuntime()) {
-      message.info('请在桌面客户端中测试连接');
+      message.info(t('backup.testDesktopOnly'));
       return;
     }
     setTesting(true);
     setTestStatus(null);
     try {
       await api.backup.testTarget(draft);
-      setTestStatus({ ok: true, msg: isICloud ? 'iCloud Drive 目录读写正常' : 'S3 存储桶连接成功' });
-      message.success('连接测试通过');
+      setTestStatus({ ok: true, msg: isICloud ? t('backup.icloudOk') : t('backup.s3Ok') });
+      message.success(t('backup.testOk'));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setTestStatus({ ok: false, msg });
-      message.error(`连接测试失败：${msg}`);
+      message.error(t('backup.testFail', { error: msg }));
     } finally {
       setTesting(false);
     }
@@ -134,16 +137,16 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   const handleSave = async () => {
     if (!isICloud) {
       if (!draft.s3Bucket?.trim()) {
-        message.warning('请填写 Bucket 名称');
+        message.warning(t('backup.errBucket'));
         return;
       }
       if (!draft.s3AccessKey?.trim() || !draft.s3SecretKey?.trim()) {
-        message.warning('请填写 Access Key 和 Secret Key');
+        message.warning(t('backup.errKeys'));
         return;
       }
     }
     if (!isWailsRuntime()) {
-      message.info('请在桌面客户端中保存备份配置');
+      message.info(t('backup.saveDesktopOnly'));
       return;
     }
     setSaving(true);
@@ -156,11 +159,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       };
       const list = await api.backup.saveTarget(payload);
       onSaved(list);
-      message.success('备份配置已保存');
+      message.success(t('backup.saved'));
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      message.error(`保存失败：${msg}`);
+      message.error(t('backup.saveFail', { error: msg }));
     } finally {
       setSaving(false);
     }
@@ -171,13 +174,13 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     setUploading(true);
     try {
       const snap = await api.backup.upload(draft.id);
-      message.success(`已上传备份：${snap.name}（${formatBytes(snap.sizeBytes)}）`);
+      message.success(t('backup.uploaded', { name: snap.name, size: formatBytes(snap.sizeBytes) }));
       const list = await api.backup.listTargets();
       onSaved(list);
       await loadSnapshots(draft.id);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      message.error(`上传备份失败：${msg}`);
+      message.error(t('backup.uploadFail', { error: msg }));
     } finally {
       setUploading(false);
     }
@@ -185,10 +188,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const handleRestore = (snap: BackupSnapshotInfo) => {
     modal.confirm({
-      title: '确认还原此备份？',
-      content: `将使用「${snap.name}」（${formatSnapshotTime(snap.createdAt)}）覆盖当前本地代理节点、订阅、规则、DNS 与应用设置。云端备份账号配置不会被覆盖。`,
-      okText: '确认还原',
-      cancelText: '取消',
+      title: t('backup.restoreTitle'),
+      content: t('backup.restoreDesc', { name: snap.name, time: formatSnapshotTime(snap.createdAt) }),
+      okText: t('backup.restoreOk'),
+      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {
         setRestoringKey(snap.key);
@@ -197,11 +200,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           const list = await api.backup.listTargets();
           onSaved(list);
           await onRestored();
-          message.success('配置已还原并生效');
+          message.success(t('backup.restored'));
           onClose();
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          message.error(`还原失败：${msg}`);
+          message.error(t('backup.restoreFail', { error: msg }));
         } finally {
           setRestoringKey(null);
         }
@@ -211,20 +214,20 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const handleDeleteSnapshot = (snap: BackupSnapshotInfo) => {
     modal.confirm({
-      title: '删除云端备份',
-      content: `确定要从云端删除「${snap.name}」吗？此操作不可恢复。`,
-      okText: '删除',
-      cancelText: '取消',
+      title: t('backup.deleteTitle'),
+      content: t('backup.deleteDesc', { name: snap.name }),
+      okText: t('common.delete'),
+      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {
         setDeletingKey(snap.key);
         try {
           await api.backup.deleteSnapshot(draft.id, snap.key);
-          message.success('已删除云端备份');
+          message.success(t('backup.deleted'));
           await loadSnapshots(draft.id);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          message.error(`删除失败：${msg}`);
+          message.error(t('backup.deleteFail', { error: msg }));
         } finally {
           setDeletingKey(null);
         }
@@ -238,25 +241,25 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <Alert
           type="warning"
           showIcon
-          message="当前环境未检测到 iCloud Drive"
-          description="请确认运行在 macOS 上，并在系统设置中登录 Apple ID 且开启了 iCloud 云盘同步。"
+          message={t('backup.icloudMissing')}
+          description={t('backup.icloudMissingDesc')}
         />
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-            显示名称
+            {t('backup.displayName')}
           </div>
           <Input
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            placeholder={isICloud ? '例如：我的 iCloud' : '例如：R2 备份桶'}
+            placeholder={isICloud ? t('backup.namePlaceholderICloud') : t('backup.namePlaceholderS3')}
           />
         </div>
         <div>
           <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-            保留历史快照数
+            {t('backup.keepCount')}
           </div>
           <InputNumber
             min={0}
@@ -266,7 +269,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             onChange={(v) => setDraft({ ...draft, keepCount: Math.max(0, Number(v) || 0) })}
           />
           <div className="text-[11px] mt-1" style={{ color: token.colorTextTertiary }}>
-            填 0 表示保留全部快照
+            {t('backup.keepCountHint')}
           </div>
         </div>
       </div>
@@ -275,7 +278,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="space-y-3">
           <div>
             <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-              iCloud Drive 子目录
+              {t('backup.icloudSubdir')}
             </div>
             <Input
               value={draft.icloudSubdir || ''}
@@ -294,7 +297,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="space-y-3.5">
           <div>
             <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-              快速填充模板
+              {t('backup.quickPreset')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {S3_PRESETS.map((preset) => (
@@ -312,7 +315,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   className="px-2 py-1 rounded-[6px] text-[11px] border border-[var(--border-secondary)] bg-[var(--fill-tertiary)] hover:bg-[var(--fill-secondary)] cursor-pointer transition-colors"
                   style={{ color: token.colorText }}
                 >
-                  {preset.label}
+                  {preset.labelKey ? t(preset.labelKey) : preset.label}
                 </button>
               ))}
             </div>
@@ -321,7 +324,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                Endpoint 地址
+                {t('backup.endpoint')}
               </div>
               <Input
                 value={draft.s3Endpoint || ''}
@@ -346,7 +349,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                存储桶（Bucket）
+                {t('backup.bucket')}
               </div>
               <Input
                 value={draft.s3Bucket || ''}
@@ -357,7 +360,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             </div>
             <div>
               <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
-                路径前缀（Prefix）
+                {t('backup.prefix')}
               </div>
               <Input
                 value={draft.s3Prefix || ''}
@@ -387,7 +390,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               <Input.Password
                 value={draft.s3SecretKey || ''}
                 onChange={(e) => setDraft({ ...draft, s3SecretKey: e.target.value })}
-                placeholder="输入 Secret Key"
+                placeholder={t('backup.secretPlaceholder')}
                 className="font-mono"
               />
             </div>
@@ -396,10 +399,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[8px] bg-zinc-50/90 dark:bg-white/[0.03]">
             <div>
               <div className="font-medium" style={{ color: token.colorText }}>
-                使用 Path-Style 寻址
+                {t('backup.pathStyle')}
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: token.colorTextSecondary }}>
-                MinIO、Cloudflare R2 等通常需开启；AWS S3 / COS / OSS 一般关闭
+                {t('backup.pathStyleDesc')}
               </div>
             </div>
             <Switch
@@ -414,10 +417,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div>
             <div className="font-medium" style={{ color: token.colorText }}>
-              自动同步（Auto sync）
+              {t('backup.autoSyncTitle')}
             </div>
             <div className="text-[11px] mt-0.5" style={{ color: token.colorTextSecondary }}>
-              代理、规则或 DNS 配置变更后自动防抖上传最新快照到该目标
+              {t('backup.autoSyncDesc')}
             </div>
           </div>
           <Switch
@@ -431,7 +434,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <Alert
           type={testStatus.ok ? 'success' : 'error'}
           showIcon
-          message={testStatus.ok ? '连接正常' : '连接失败'}
+          message={testStatus.ok ? t('backup.connOk') : t('backup.connFail')}
           description={<span className="font-mono text-[11px] break-all">{testStatus.msg}</span>}
         />
       )}
@@ -442,7 +445,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     <div className="space-y-3 text-xs pt-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div style={{ color: token.colorTextSecondary }}>
-          上传当前配置到云端，或选择历史快照一键还原
+          {t('backup.tabHint')}
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -451,7 +454,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             loading={loadingSnapshots}
             onClick={() => loadSnapshots(draft.id)}
           >
-            刷新列表
+            {t('backup.refreshList')}
           </Button>
           <Button
             type="primary"
@@ -460,7 +463,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             loading={uploading}
             onClick={handleUploadNow}
           >
-            {uploading ? '上传中…' : '立即上传备份'}
+            {uploading ? t('backup.uploading') : t('backup.uploadNow')}
           </Button>
         </div>
       </div>
@@ -469,7 +472,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="py-8 rounded-[8px] border border-dashed border-[var(--border-secondary)]">
           <Empty
             description={
-              loadingSnapshots ? '正在读取云端快照…' : '暂无云端备份快照，点击右上角「立即上传备份」创建第一份备份'
+              loadingSnapshots ? t('backup.loadingSnapshots') : t('backup.emptySnapshots')
             }
           />
         </div>
@@ -487,7 +490,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   </span>
                   {idx === 0 && (
                     <Tag color="blue" style={{ margin: 0 }}>
-                      最新
+                      {t('backup.latest')}
                     </Tag>
                   )}
                 </div>
@@ -511,7 +514,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   disabled={Boolean(restoringKey)}
                   onClick={() => handleRestore(snap)}
                 >
-                  还原
+                  {t('backup.restore')}
                 </Button>
                 <Button
                   size="small"
@@ -519,7 +522,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   icon={<Trash2 className="w-3.5 h-3.5" />}
                   loading={deletingKey === snap.key}
                   disabled={Boolean(deletingKey)}
-                  aria-label="删除备份"
+                  aria-label={t('backup.deleteAria')}
                   onClick={() => handleDeleteSnapshot(snap)}
                 />
               </div>
@@ -550,9 +553,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           <span className="truncate">
             {isNew
               ? isICloud
-                ? '添加 iCloud 备份目标'
-                : '添加 S3 兼容存储'
-              : `配置 · ${draft.name}`}
+                ? t('backup.addICloudTitle')
+                : t('backup.addS3Title')
+              : t('backup.configTitle', {
+                  name: draft.name === 'S3 兼容存储' ? t('backup.s3DefaultName') : draft.name,
+                })}
           </span>
         </div>
       }
@@ -564,13 +569,13 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               loading={testing}
               onClick={handleTest}
             >
-              测试连接
+              {t('backup.testConn')}
             </Button>
           </div>
           <div className="flex items-center gap-2">
-            <Button onClick={onClose}>取消</Button>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
-              保存配置
+              {t('backup.saveConfig')}
             </Button>
           </div>
         </div>
@@ -583,7 +588,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             <div className="border-t border-black/[0.06] dark:border-white/[0.08]" />
             <div className="space-y-2.5">
               <div className="text-[13px] font-semibold" style={{ color: token.colorText }}>
-                备份与还原
+                {t('backup.tabRestore')}
               </div>
               {snapshotsTabContent}
             </div>

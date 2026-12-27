@@ -1,4 +1,5 @@
 import type { RoutingRule } from '../types';
+import { t, type TFunction } from '../i18n';
 
 export const formatBytes = (bytes: number): string => {
   if (!bytes || bytes <= 0) return '0 B';
@@ -26,12 +27,12 @@ export const parseLocalDateTimeSec = (raw?: string): number => {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
 };
 
-export const formatRelativeAgo = (targetSec: number, nowSec: number): string => {
+export const formatRelativeAgo = (targetSec: number, nowSec: number, tr: TFunction = t): string => {
   const diff = Math.max(0, nowSec - targetSec);
-  if (diff < 60) return '刚刚';
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return `${Math.floor(diff / 86400)} 天前`;
+  if (diff < 60) return tr('common.justNow');
+  if (diff < 3600) return tr('common.minutesAgo', { n: Math.floor(diff / 60) });
+  if (diff < 86400) return tr('common.hoursAgo', { n: Math.floor(diff / 3600) });
+  return tr('common.daysAgo', { n: Math.floor(diff / 86400) });
 };
 
 const SUPPORTED_PROTOCOLS = new Set([
@@ -101,31 +102,31 @@ export const latencyDotClass = (ms: number): string => {
   return 'bg-rose-500';
 };
 
-export const latencyErrorLabel = (errorText?: string): string => {
+export const latencyErrorLabel = (errorText?: string, tr: TFunction = t): string => {
   const raw = (errorText || '').trim();
-  if (!raw) return '失败';
+  if (!raw) return tr('error.failed');
   const s = raw.toLowerCase();
-  if (s.includes('timeout') || s.includes('deadline exceeded')) return '超时';
-  if (s.includes('connection reset')) return '连接重置';
-  if (s.includes('connection refused')) return '拒绝连接';
-  if (s.includes('broken pipe') || /\beof\b/.test(s)) return '连接断开';
-  if (s.includes('no such host') || s.includes('lookup ')) return 'DNS 失败';
-  if (s.includes('x509') || s.includes('certificate') || s.includes('tls')) return 'TLS 错误';
+  if (s.includes('timeout') || s.includes('deadline exceeded')) return tr('error.timeout');
+  if (s.includes('connection reset')) return tr('error.connectionReset');
+  if (s.includes('connection refused')) return tr('error.connectionRefused');
+  if (s.includes('broken pipe') || /\beof\b/.test(s)) return tr('error.connectionClosed');
+  if (s.includes('no such host') || s.includes('lookup ')) return tr('error.dnsFailed');
+  if (s.includes('x509') || s.includes('certificate') || s.includes('tls')) return tr('error.tlsError');
   if (
     s.includes('unknown version') ||
     s.includes('unsupported') ||
     s.includes('malformed') ||
     s.includes('invalid reply')
   ) {
-    return '协议错误';
+    return tr('error.protocolError');
   }
   if (s.includes('authentication failed') || s.includes('unauthorized') || s.includes('forbidden')) {
-    return '认证失败';
+    return tr('error.authFailed');
   }
-  if (s.includes('unreachable')) return '网络不可达';
+  if (s.includes('unreachable')) return tr('error.unreachable');
   const httpMatch = raw.match(/\bHTTP\s+(\d{3})\b/i);
   if (httpMatch) return `HTTP ${httpMatch[1]}`;
-  return '失败';
+  return tr('error.failed');
 };
 
 export const DEFAULT_RULE_ID = 'rule-catchall';
@@ -141,17 +142,25 @@ export const isCatchAllRule = (rule?: RoutingRule): boolean =>
           rule.dests[0] === '*'))
   );
 
-export const LB_STRATEGY_LABELS: Record<string, string> = {
-  'round-robin': '轮询 (Round-Robin)',
-  'least-conn': '最少连接 (Least-Conn)',
-  'lowest-latency': '最低延迟 (Lowest-Latency)',
-  random: '随机 (Random)',
+export const getLbStrategyLabel = (strategy: string, tr: TFunction = t): string => {
+  switch (strategy) {
+    case 'round-robin':
+      return tr('lb.roundRobin');
+    case 'least-conn':
+      return tr('lb.leastConn');
+    case 'lowest-latency':
+      return tr('lb.lowestLatency');
+    case 'random':
+      return tr('lb.random');
+    default:
+      return strategy;
+  }
 };
 
 export const PRIMARY_COLORS = [
-  { hex: '#1677ff', name: '拂晓蓝' },
-  { hex: '#722ed1', name: '酱紫' },
-  { hex: '#13c2c2', name: '明青' },
-  { hex: '#52c41a', name: '极光绿' },
-  { hex: '#fa541c', name: '火山橙' },
+  { hex: '#1677ff', nameKey: 'color.blue' as const },
+  { hex: '#722ed1', nameKey: 'color.purple' as const },
+  { hex: '#13c2c2', nameKey: 'color.cyan' as const },
+  { hex: '#52c41a', nameKey: 'color.green' as const },
+  { hex: '#fa541c', nameKey: 'color.orange' as const },
 ];

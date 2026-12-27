@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -48,15 +49,16 @@ func main() {
 	slog.Info("ProxyDeck starting")
 
 	var (
-		mainWin       *application.WebviewWindow
-		db            *storage.DB
-		registry      *proxy.Registry
-		subMgr        *subscription.Manager
-		proxySvc      *service.ProxyService
-		appSvc        *service.AppService
-		backupSvc     *service.BackupService
-		trk           *tracker.Tracker
-		taskbarWidget *sys.TaskbarWidget
+		mainWin        *application.WebviewWindow
+		db             *storage.DB
+		registry       *proxy.Registry
+		subMgr         *subscription.Manager
+		proxySvc       *service.ProxyService
+		appSvc         *service.AppService
+		backupSvc      *service.BackupService
+		trk            *tracker.Tracker
+		taskbarWidget  *sys.TaskbarWidget
+		updateTrayMenu func(string)
 	)
 
 	// Acquire single-instance lock before opening SQLite, starting background
@@ -186,6 +188,9 @@ func main() {
 		if taskbarWidget != nil {
 			taskbarWidget.SetPrimaryColor(restored.Settings.PrimaryColor)
 			taskbarWidget.SetVisible(restored.Settings.ShowTaskbarSpeed)
+		}
+		if updateTrayMenu != nil {
+			updateTrayMenu(restored.Settings.Language)
 		}
 		appSvc.SyncHelperConfig()
 	})
@@ -331,41 +336,54 @@ func main() {
 	taskbarWidget = sys.NewTaskbarWidget(showMainWindow)
 	taskbarWidget.SetPrimaryColor(cfg.Settings.PrimaryColor)
 	taskbarWidget.SetVisible(cfg.Settings.ShowTaskbarSpeed)
+
+	var winTray *application.SystemTray
 	if runtime.GOOS == "darwin" {
 		taskbarWidget.SetBaseIcon(trayTemplateIcon)
-		taskbarWidget.SetMenuItems([]sys.TrayMenuItem{
-			{Label: "显示主窗口", OnClick: showMainWindow},
-			{Label: "开启 / 停止 TUN", OnClick: func() { _, _ = appSvc.ToggleTUN(!tunEng.IsRunning()) }},
-			{Label: "显示 / 隐藏菜单栏网速", OnClick: toggleSpeed},
-			{Separator: true},
-			{Label: "退出 ProxyDeck", OnClick: func() { appSvc.Quit() }},
-		})
+	} else {
+		winTray = app.SystemTray.New()
+		winTray.SetIcon(trayIcon)
+		winTray.SetLabel("ProxyDeck")
+		winTray.OnClick(showMainWindow)
 	}
-	taskbarWidget.Start()
-	appSvc.SetTaskbarWidget(taskbarWidget)
 
-	// System tray menu (non-macOS; macOS uses the unified NSStatusItem above).
-	if runtime.GOOS != "darwin" {
-		tray := app.SystemTray.New()
-		tray.SetIcon(trayIcon)
-		tray.SetLabel("ProxyDeck")
+	updateTrayMenu = func(lang string) {
+		locale := resolveTrayLocale(lang)
+		lblShow, lblTun, lblSpeed, lblQuit := trayLabels(locale, runtime.GOOS == "darwin")
+		if runtime.GOOS == "darwin" {
+			taskbarWidget.SetMenuItems([]sys.TrayMenuItem{
+				{Label: lblShow, OnClick: showMainWindow},
+				{Label: lblTun, OnClick: func() { _, _ = appSvc.ToggleTUN(!tunEng.IsRunning()) }},
+				{Label: lblSpeed, OnClick: toggleSpeed},
+				{Separator: true},
+				{Label: lblQuit, OnClick: func() { appSvc.Quit() }},
+			})
+			return
+		}
+		if winTray == nil {
+			return
+		}
 		menu := app.NewMenu()
-		menu.Add("显示主窗口").OnClick(func(_ *application.Context) {
+		menu.Add(lblShow).OnClick(func(_ *application.Context) {
 			showMainWindow()
 		})
-		menu.Add("开启 / 停止 TUN").OnClick(func(_ *application.Context) {
+		menu.Add(lblTun).OnClick(func(_ *application.Context) {
 			_, _ = appSvc.ToggleTUN(!tunEng.IsRunning())
 		})
-		menu.Add("显示 / 隐藏任务栏网速").OnClick(func(_ *application.Context) {
+		menu.Add(lblSpeed).OnClick(func(_ *application.Context) {
 			toggleSpeed()
 		})
 		menu.AddSeparator()
-		menu.Add("退出 ProxyDeck").OnClick(func(_ *application.Context) {
+		menu.Add(lblQuit).OnClick(func(_ *application.Context) {
 			appSvc.Quit()
 		})
-		tray.SetMenu(menu)
-		tray.OnClick(showMainWindow)
+		winTray.SetMenu(menu)
 	}
+
+	updateTrayMenu(cfg.Settings.Language)
+	appSvc.SetOnLanguageChange(updateTrayMenu)
+	taskbarWidget.Start()
+	appSvc.SetTaskbarWidget(taskbarWidget)
 
 	// Emit telemetry snapshots to frontend every 1s while visible (preferring helper daemon when running).
 	trk.Start(tunEng.IsRunning, ruleEng.HitsSnapshot, func(snap model.TelemetrySnapshot) {
@@ -405,5 +423,68 @@ func main() {
 		_ = tunEng.Stop()
 		slog.Error("application exited with error", "error", err)
 		os.Exit(1)
+	}
+}
+
+func resolveTrayLocale(lang string) string {
+	switch lang {
+	case "zh-CN", "en", "ja", "ko", "fr", "ru":
+		return lang
+	}
+	for _, envKey := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		v := strings.ToLower(strings.TrimSpace(os.Getenv(envKey)))
+		if v == "" || v == "c" || v == "posix" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(v, "zh"):
+			return "zh-CN"
+		case strings.HasPrefix(v, "en"):
+			return "en"
+		case strings.HasPrefix(v, "ja"):
+			return "ja"
+		case strings.HasPrefix(v, "ko"):
+			return "ko"
+		case strings.HasPrefix(v, "fr"):
+			return "fr"
+		case strings.HasPrefix(v, "ru"):
+			return "ru"
+		}
+	}
+	return "en"
+}
+
+func trayLabels(locale string, isMac bool) (show, tun, speed, quit string) {
+	switch locale {
+	case "zh-CN":
+		if isMac {
+			return "显示主窗口", "开启 / 停止 TUN", "显示 / 隐藏菜单栏网速", "退出 ProxyDeck"
+		}
+		return "显示主窗口", "开启 / 停止 TUN", "显示 / 隐藏任务栏网速", "退出 ProxyDeck"
+	case "ja":
+		if isMac {
+			return "ウィンドウを表示", "TUN を開始 / 停止", "メニューバー速度を表示 / 非表示", "ProxyDeck を終了"
+		}
+		return "ウィンドウを表示", "TUN を開始 / 停止", "タスクバー速度を表示 / 非表示", "ProxyDeck を終了"
+	case "ko":
+		if isMac {
+			return "창 표시", "TUN 시작 / 중지", "메뉴 막대 속도 표시 / 숨기기", "ProxyDeck 종료"
+		}
+		return "창 표시", "TUN 시작 / 중지", "작업 표시줄 속도 표시 / 숨기기", "ProxyDeck 종료"
+	case "fr":
+		if isMac {
+			return "Afficher la fenêtre", "Démarrer / Arrêter TUN", "Afficher / Masquer le débit (barre des menus)", "Quitter ProxyDeck"
+		}
+		return "Afficher la fenêtre", "Démarrer / Arrêter TUN", "Afficher / Masquer le débit (barre des tâches)", "Quitter ProxyDeck"
+	case "ru":
+		if isMac {
+			return "Показать окно", "Запустить / Остановить TUN", "Показать / Скрыть скорость в строке меню", "Выйти из ProxyDeck"
+		}
+		return "Показать окно", "Запустить / Остановить TUN", "Показать / Скрыть скорость на панели задач", "Выйти из ProxyDeck"
+	default:
+		if isMac {
+			return "Show Window", "Start / Stop TUN", "Show / Hide Menu Bar Speed", "Quit ProxyDeck"
+		}
+		return "Show Window", "Start / Stop TUN", "Show / Hide Taskbar Speed", "Quit ProxyDeck"
 	}
 }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../../i18n';
 
 export interface InputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size' | 'prefix'> {
@@ -32,6 +33,7 @@ const InputBase = React.forwardRef<HTMLInputElement, InputProps>(
     },
     ref
   ) => {
+    const { t } = useI18n();
     const hasWrapper = Boolean(prefix || suffix || allowClear);
     const showClear = allowClear && value !== undefined && value !== null && String(value).length > 0 && !disabled;
 
@@ -104,7 +106,7 @@ const InputBase = React.forwardRef<HTMLInputElement, InputProps>(
             tabIndex={-1}
             onClick={handleClear}
             className="shrink-0 inline-flex items-center justify-center rounded-full p-0.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)] bg-transparent border-0 cursor-pointer"
-            aria-label="清空"
+            aria-label={t('common.clear')}
           >
             <X className="w-3 h-3" />
           </button>
@@ -117,6 +119,7 @@ const InputBase = React.forwardRef<HTMLInputElement, InputProps>(
 InputBase.displayName = 'Input';
 
 const PasswordInput = React.forwardRef<HTMLInputElement, InputProps>((props, ref) => {
+  const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   return (
     <InputBase
@@ -129,7 +132,7 @@ const PasswordInput = React.forwardRef<HTMLInputElement, InputProps>((props, ref
           tabIndex={-1}
           onClick={() => setVisible((v) => !v)}
           className="inline-flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] bg-transparent border-0 p-0 cursor-pointer"
-          aria-label={visible ? '隐藏密码' : '显示密码'}
+          aria-label={visible ? t('common.hidePassword') : t('common.showPassword')}
         >
           {visible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
         </button>

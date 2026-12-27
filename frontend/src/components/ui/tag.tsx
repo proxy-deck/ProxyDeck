@@ -1,6 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../../i18n';
 
 const TAG_COLOR_CLASSES: Record<string, string> = {
   default: 'border-transparent bg-[var(--fill-secondary)] text-[var(--foreground)]',
@@ -41,6 +42,7 @@ export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(
     },
     ref
   ) => {
+    const { t } = useI18n();
     const colorCls = TAG_COLOR_CLASSES[color] || TAG_COLOR_CLASSES.default;
     return (
       <span
@@ -62,7 +64,7 @@ export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(
               onClose?.(e);
             }}
             className="inline-flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer bg-transparent border-0 p-0 text-current"
-            aria-label="关闭"
+            aria-label={t('common.close')}
           >
             <X className="w-2.5 h-2.5" />
           </button>
