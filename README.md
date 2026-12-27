@@ -1,8 +1,8 @@
 <div align="center">
   <img src="build/appicon.png" alt="ProxyDeck" width="96" height="96" />
   <h1>ProxyDeck</h1>
-  <p><strong>跨平台透明代理桌面客户端 / Cross-Platform Transparent Proxy Desktop Client</strong></p>
-  <p>基于 <strong>Wails v3</strong> · <strong>Go</strong> · <strong>sing-tun + gVisor</strong> · <strong>React 19</strong> 构建，提供可视化代理编排、进程/域名分流、Fake-IP / DoH 双模式 DNS 与实时流量监控。</p>
+  <p><strong>自定义程度更高的 Clash 桌面客户端 / A More Customizable Clash Desktop Client</strong></p>
+  <p>兼容 Clash 订阅，提供可视化代理编排、按进程精准分流与网络控制、Fake-IP / DoH 双模式 DNS 与实时流量监控。基于 <strong>Wails v3</strong> · <strong>Go</strong> · <strong>sing-tun + gVisor</strong> · <strong>React 19</strong> 构建。</p>
   <p>
     <a href="#中文说明">中文说明</a> · <a href="#english">English</a>
   </p>
@@ -14,7 +14,9 @@
 
 ## 中文说明
 
-ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户端，通过特权守护进程（Helper Daemon）接管系统 TUN 流量，内置基于 `gVisor` 的用户态网络协议栈与可视化代理编排编辑器，帮助你灵活组合多跳链式代理、负载均衡池与精细化分流规则。
+ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户端，**兼容 Clash 订阅**，可以看作是**自定义程度更高的 Clash**：你可以直接导入现有的 Clash YAML 订阅（节点、策略组与分流规则），再通过可视化的代理编排画布和精细的规则引擎，**按进程精准控制网络行为**（直连、拦截或走指定节点/链式代理），并灵活组合多跳链式代理与负载均衡池。
+
+底层通过特权守护进程（Helper Daemon）接管系统 TUN 流量，内置基于 `gVisor` 的用户态网络协议栈，兼顾开箱即用与极高自由度。
 
 ### 核心特性
 
@@ -26,8 +28,8 @@ ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户
   - 基于画布自由编排 **负载均衡（Load Balance）** 与 **链式代理（Chain）** 拓扑。
   - 支持嵌套子画布、自动排版、一键顺连、链路连通性检测与运行时状态展示。
   - 订阅中的 `url-test` / `load-balance` / `relay` 策略组可自动映射为代理编排。
-- **分流规则引擎**
-  - 按优先级从上到下匹配：**进程名**（支持通配符 `*`）+ **访问目标**（域名、IP、CIDR、`geosite:`、`geoip:`），拖拽调整顺序。
+- **按进程分流与规则引擎**
+  - 按优先级从上到下匹配：**进程名**（支持通配符 `*`，精准控制指定应用的网络行为）+ **访问目标**（域名、IP、CIDR、`geosite:`、`geoip:`），拖拽调整顺序。
   - 内置规则命中测试器，并支持直接复用 Clash 订阅规则与规则补丁。
 - **双模式 DNS 引擎**
   - **DNS via Proxy（Fake-IP）**：本地返回保留网段假 IP（`198.18.0.0/16`），在 TUN 层还原域名交由远端解析，防止 DNS 泄露。
@@ -120,7 +122,9 @@ wails3 task build
 
 ## English
 
-ProxyDeck is a cross-platform transparent proxy desktop client for macOS and Windows. Built with **Wails v3**, **Go**, **sing-tun (gVisor)**, and **React 19**, it combines a privileged helper daemon, a visual node-graph builder for multi-hop chains and load-balancing pools, process/domain routing rules, dual-mode DNS (Fake-IP & DoH), and real-time traffic monitoring.
+ProxyDeck is a cross-platform transparent proxy desktop client for macOS and Windows — **compatible with Clash subscriptions** and built as a **more customizable Clash** alternative. Import your existing Clash YAML profiles (nodes, proxy groups, and rules), then go further with a visual proxy orchestration canvas and a fine-grained routing engine that lets you **control network behavior per process** (direct, block, or route through specific nodes and multi-hop chains).
+
+Built with **Wails v3**, **Go**, **sing-tun (gVisor)**, and **React 19**, it combines a privileged helper daemon, dual-mode DNS (Fake-IP & DoH), and real-time traffic monitoring.
 
 ### Key Features
 
@@ -132,8 +136,8 @@ ProxyDeck is a cross-platform transparent proxy desktop client for macOS and Win
   - Compose **Load Balance** pools and multi-hop **Chain** topologies on an interactive canvas.
   - Supports nested sub-graphs, auto layout, one-click chaining, end-to-end probe checks, and live runtime state indicators.
   - Automatically maps `url-test`, `load-balance`, and `relay` subscription proxy groups into editable graphs.
-- **Routing Rule Engine**
-  - Top-down priority matching by **process name** (with `*` wildcards) and **destination** (domain, IP, CIDR, `geosite:`, `geoip:`), with drag-and-drop reordering.
+- **Per-Process Routing & Rule Engine**
+  - Top-down priority matching by **process name** (with `*` wildcards for precise per-app network control) and **destination** (domain, IP, CIDR, `geosite:`, `geoip:`), with drag-and-drop reordering.
   - Built-in rule match tester plus native support for Clash subscription policies and rule patches.
 - **Dual-Mode DNS Engine**
   - **DNS via Proxy (Fake-IP)**: Returns synthetic IPs (`198.18.0.0/16`) locally and restores real domains inside the TUN layer for remote resolution without DNS leaks.
