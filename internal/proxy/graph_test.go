@@ -358,6 +358,25 @@ func TestGraphLowestLatencyToleranceAndWeightedRR(t *testing.T) {
 		t.Fatalf("expected weighted RR 3:1 hits, got %+v", hits)
 	}
 
+	// Marking s2 as timed out (-1) excludes it from strategy selection until re-tested healthy.
+	reg.SetNodeLatency("s2", -1, "timeout", time.Now().Unix())
+	for i := 0; i < 4; i++ {
+		p, _ := assertEchoWithTrace(t, wrrCG, echoAddr)
+		if !strings.Contains(p, "S1") {
+			t.Fatalf("expected timed-out S2 to be excluded from RR selection, got %s", p)
+		}
+	}
+	// A full LB test re-probes previously timed-out enabled branches and restores them if healthy.
+	resRecover := TestGraphWithOptions(context.Background(), wrrCG, model.GraphTestOptions{
+		RunID: "recover",
+	}, "tcp", echoAddr, 2*time.Second, nil)
+	if resRecover.Latency <= 0 {
+		t.Fatalf("expected full LB test to pass, got %+v", resRecover)
+	}
+	if reg.LatencyOf("s2") <= 0 {
+		t.Fatalf("expected S2 latency restored after full LB test, got %d", reg.LatencyOf("s2"))
+	}
+
 	// Shared sub-graph state: parent referencing wrr-lb advances the same counter.
 	var conns []net.Conn
 	defer func() {
@@ -530,15 +549,14 @@ func TestProgressiveChainAndBranchOverrides(t *testing.T) {
 		t.Fatalf("expected nested lb-sub:b-dead failure status in %+v", resPinned.NodeResults)
 	}
 
-	// 4. LB SelectedNodeIDs tests all selected branches instead of stopping at first pass.
+	// 4. LB default test tests all enabled branches instead of stopping at first pass.
 	lbSub, _ := reg.GetGraph("lb-sub")
 	resLBAll := TestGraphWithOptions(context.Background(), lbSub, model.GraphTestOptions{
-		RunID:           "r4",
-		SelectedNodeIDs: []string{"b-good", "b-dead"},
-		StepByStep:      true,
+		RunID:      "r4",
+		StepByStep: true,
 	}, "tcp", echoAddr, 2*time.Second, nil)
 	if resLBAll.Latency <= 0 {
-		t.Fatalf("expected LB all-branch test to report best healthy latency, got %+v", resLBAll)
+		t.Fatalf("expected LB default all-branch test to report best healthy latency, got %+v", resLBAll)
 	}
 	lbStatus := map[string]string{}
 	for _, st := range resLBAll.NodeResults {

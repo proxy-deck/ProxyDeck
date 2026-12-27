@@ -635,6 +635,7 @@ export const zhCN = {
   'graph.resetGlobal': '恢复全局',
   'graph.probeInterval': '自动间隔（秒）',
   'graph.probeTimeout': '单跳超时（秒）',
+  'graph.probeConcurrency': '测试并发数（1 - 32）',
   'graph.probeHint': '间隔 0 为仅手动测试；超时 0 为跟随全局设置',
   'graph.lbStrategy': '负载均衡策略',
   'graph.lbTolerance': '防抖阈值 Tolerance (ms)',

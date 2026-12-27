@@ -170,6 +170,7 @@ type GraphProbeConfig struct {
 	URL         string `json:"url,omitempty"`         // empty = follow global settings.LatencyTestURL
 	IntervalSec int    `json:"intervalSec,omitempty"` // 0 = manual only
 	TimeoutSec  int    `json:"timeoutSec,omitempty"`  // 0 = follow global settings
+	Concurrency int    `json:"concurrency,omitempty"` // 0 = default (8)
 }
 
 // ProxyGraph is a reusable single-entry, single-exit proxy canvas asset.
@@ -214,6 +215,7 @@ type GraphTestOptions struct {
 	Method          string            `json:"method,omitempty"`
 	TestURL         string            `json:"testUrl,omitempty"`
 	TimeoutSec      int               `json:"timeoutSec,omitempty"`
+	Concurrency     int               `json:"concurrency,omitempty"`
 	StopAtNodeID    string            `json:"stopAtNodeId,omitempty"`
 	SelectedNodeIDs []string          `json:"selectedNodeIds,omitempty"`
 	BranchOverrides map[string]string `json:"branchOverrides,omitempty"`
@@ -222,13 +224,14 @@ type GraphTestOptions struct {
 
 // GraphNodeTestStatus reports per-node testing state during or after a ProxyGraph test.
 type GraphNodeTestStatus struct {
-	GraphID string `json:"graphId"`
-	NodeID  string `json:"nodeId"`
-	NodeKey string `json:"nodeKey"`
-	Label   string `json:"label,omitempty"`
-	Status  string `json:"status"` // "pending" | "testing" | "passed" | "failed" | "skipped"
-	Latency int    `json:"latency,omitempty"`
-	Error   string `json:"error,omitempty"`
+	GraphID  string `json:"graphId"`
+	NodeID   string `json:"nodeId"`
+	NodeKey  string `json:"nodeKey"`
+	TargetID string `json:"targetId,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Status   string `json:"status"` // "pending" | "testing" | "passed" | "failed" | "skipped"
+	Latency  int    `json:"latency,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // GraphEdgeTestStatus reports per-edge connection state and latency during or after a ProxyGraph test.
@@ -258,18 +261,20 @@ type GraphTestProgress struct {
 
 // GraphTestResult reports the outcome of testing a ProxyGraph end-to-end.
 type GraphTestResult struct {
-	ID            string                `json:"id"`
-	RunID         string                `json:"runId,omitempty"`
-	Latency       int                   `json:"latency"`
-	Status        string                `json:"status"` // online | timeout
-	Error         string                `json:"error,omitempty"`
-	TracePath     string                `json:"tracePath,omitempty"`
-	TraceNodes    []string              `json:"traceNodes,omitempty"` // "<graphId>:<nodeId>" keys traversed on success
-	FailedNodeID  string                `json:"failedNodeId,omitempty"`
-	FailedNodeKey string                `json:"failedNodeKey,omitempty"`
-	NodeResults   []GraphNodeTestStatus `json:"nodeResults,omitempty"`
-	EdgeResults   []GraphEdgeTestStatus `json:"edgeResults,omitempty"`
-	LastTestedAt  int64                 `json:"lastTestedAt,omitempty"`
+	ID             string                `json:"id"`
+	RunID          string                `json:"runId,omitempty"`
+	Latency        int                   `json:"latency"`
+	Status         string                `json:"status"` // online | timeout
+	Error          string                `json:"error,omitempty"`
+	ActiveNodeID   string                `json:"activeNodeId,omitempty"`
+	ActiveTargetID string                `json:"activeTargetId,omitempty"`
+	TracePath      string                `json:"tracePath,omitempty"`
+	TraceNodes     []string              `json:"traceNodes,omitempty"` // "<graphId>:<nodeId>" keys traversed on success
+	FailedNodeID   string                `json:"failedNodeId,omitempty"`
+	FailedNodeKey  string                `json:"failedNodeKey,omitempty"`
+	NodeResults    []GraphNodeTestStatus `json:"nodeResults,omitempty"`
+	EdgeResults    []GraphEdgeTestStatus `json:"edgeResults,omitempty"`
+	LastTestedAt   int64                 `json:"lastTestedAt,omitempty"`
 }
 
 // RoutingRule represents a top-to-bottom priority routing rule.

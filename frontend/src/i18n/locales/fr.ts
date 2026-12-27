@@ -637,6 +637,7 @@ export const fr: TranslationDict = {
   'graph.resetGlobal': 'Globale',
   'graph.probeInterval': 'Intervalle (s)',
   'graph.probeTimeout': 'Délai par saut (s)',
+  'graph.probeConcurrency': 'Concurrence de test (1 - 32)',
   'graph.probeHint': '0 = manuel ; délai 0 = global',
   'graph.lbStrategy': 'Stratégie LB',
   'graph.lbTolerance': 'Tolérance (ms)',

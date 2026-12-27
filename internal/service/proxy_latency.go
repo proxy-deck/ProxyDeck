@@ -213,103 +213,6 @@ func (s *ProxyService) runLatencyBatchWithOptionsSem(ids []string, concurrency i
 	return results, nil
 }
 
-func (s *ProxyService) graphNodeProbeSem() chan struct{} {
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	if s.nodeProbeSem == nil {
-		s.nodeProbeSem = make(chan struct{}, maxGlobalGraphNodeProbes)
-	}
-	return s.nodeProbeSem
-}
-
-// probeGraphFull probes a ProxyGraph end-to-end. For load-balance graphs, it first
-// refreshes all enabled branch nodes (bounded by a shared global semaphore) and any
-// referenced sub-graphs so lowest-latency selection picks the fastest branch, then
-// runs an end-to-end graph latency test. Shared by both manual card tests and the
-// background scheduled prober.
-func (s *ProxyService) probeGraphFull(ctx context.Context, id string, method string, probeURL string, timeout time.Duration, skipSubGraphs map[string]struct{}) (model.GraphTestResult, error) {
-	cfg := s.store.Get()
-	var target *model.ProxyGraph
-	for i := range cfg.ProxyGraphs {
-		if cfg.ProxyGraphs[i].ID == id {
-			target = &cfg.ProxyGraphs[i]
-			break
-		}
-	}
-	if target == nil || target.Kind != model.GraphKindLoadBalance || target.LoadBalance == nil {
-		return s.testGraphWithOptions(id, method, probeURL, timeout)
-	}
-
-	branches, ready, _ := model.ExtractWiredLBBranches(*target)
-	if !ready || len(branches) == 0 {
-		return s.testGraphWithOptions(id, method, probeURL, timeout)
-	}
-
-	proxySet := make(map[string]struct{}, len(cfg.Proxies))
-	for _, p := range cfg.Proxies {
-		proxySet[p.ID] = struct{}{}
-	}
-
-	var proxyIDs []string
-	seenProxy := make(map[string]struct{})
-	var subGraphIDs []string
-	seenSub := make(map[string]struct{})
-	seenSub[id] = struct{}{}
-	for _, b := range branches {
-		if b.Disabled || b.TargetID == "" || b.TargetID == "DIRECT" || b.TargetID == "REJECT" {
-			continue
-		}
-		if b.Kind == model.CanvasNodeKindGraph {
-			if _, skip := skipSubGraphs[b.TargetID]; skip {
-				continue
-			}
-			if _, dup := seenSub[b.TargetID]; !dup {
-				seenSub[b.TargetID] = struct{}{}
-				subGraphIDs = append(subGraphIDs, b.TargetID)
-			}
-			continue
-		}
-		if _, ok := proxySet[b.TargetID]; !ok {
-			continue
-		}
-		if _, dup := seenProxy[b.TargetID]; dup {
-			continue
-		}
-		seenProxy[b.TargetID] = struct{}{}
-		proxyIDs = append(proxyIDs, b.TargetID)
-	}
-
-	if len(proxyIDs) > 0 {
-		_, _ = s.runLatencyBatchWithOptionsSem(proxyIDs, 4, s.graphNodeProbeSem(), method, probeURL, "graph_id", target.ID, "graph", target.Name)
-		// Let the uplink/proxy settle briefly before the end-to-end probe.
-		if ctx != nil {
-			select {
-			case <-ctx.Done():
-				return model.GraphTestResult{ID: target.ID, Latency: -1, Status: "timeout", Error: ctx.Err().Error(), LastTestedAt: time.Now().Unix()}, ctx.Err()
-			case <-time.After(300 * time.Millisecond):
-			}
-		} else {
-			time.Sleep(300 * time.Millisecond)
-		}
-	}
-	for _, sgID := range subGraphIDs {
-		sgRunID := fmt.Sprintf("auto-%s-%d", sgID, time.Now().UnixNano())
-		s.emitGraphTestProgress(model.GraphTestProgress{
-			RunID:   sgRunID,
-			GraphID: sgID,
-			Phase:   "start",
-		})
-		_, _ = s.testGraphWithOptions(sgID, method, probeURL, timeout)
-		s.emitGraphTestProgress(model.GraphTestProgress{
-			RunID:   sgRunID,
-			GraphID: sgID,
-			Phase:   "done",
-		})
-	}
-	// 负载均衡图刷新各分支节点延迟后，还需端到端测试图本身并记录 lastTestedAt / 推送 graph:latency。
-	return s.testGraphWithOptions(target.ID, method, probeURL, timeout)
-}
-
 // StartGraphProber runs background health checks for ProxyGraphs with configured probe intervals.
 func (s *ProxyService) StartGraphProber() {
 	s.StopGraphProber()
@@ -392,40 +295,13 @@ func (s *ProxyService) StartGraphProber() {
 						if _, ready, _ := model.ExtractWiredChain(g); !ready {
 							continue
 						}
-						interval := time.Duration(intervalSec) * time.Second
-						s.probeMu.Lock()
-						last := s.lastProbed[g.ID]
-						due := last.IsZero() || now.Sub(last) >= interval
-						if due {
-							s.lastProbed[g.ID] = now
-						}
-						s.probeMu.Unlock()
-						if !due {
+					} else {
+						branches, ready, _ := model.ExtractWiredLBBranches(g)
+						if !ready || len(branches) == 0 {
 							continue
 						}
-						if _, dup := probedGraphs[g.ID]; !dup {
-							probedGraphs[g.ID] = struct{}{}
-							gID, m, u, to := g.ID, method, probeURL, timeout
-							rID := fmt.Sprintf("auto-%s-%d", gID, time.Now().UnixNano())
-							jobs = append(jobs, probeJob{
-								graphID: gID,
-								runID:   rID,
-								run: func() {
-									_, _ = s.testGraphWithOptions(gID, m, u, to)
-								},
-							})
-						}
-						continue
 					}
 
-					// Load-balance graph
-					if g.LoadBalance == nil {
-						continue
-					}
-					branches, ready, _ := model.ExtractWiredLBBranches(g)
-					if !ready || len(branches) == 0 {
-						continue
-					}
 					interval := time.Duration(intervalSec) * time.Second
 					s.probeMu.Lock()
 					last := s.lastProbed[g.ID]
@@ -438,22 +314,10 @@ func (s *ProxyService) StartGraphProber() {
 						continue
 					}
 
-					var subSkip map[string]struct{}
-					for _, b := range branches {
-						if b.Disabled || b.TargetID == "" || b.TargetID == "DIRECT" || b.TargetID == "REJECT" {
-							continue
-						}
-						if b.Kind == model.CanvasNodeKindGraph {
-							if _, dup := probedGraphs[b.TargetID]; dup {
-								if subSkip == nil {
-									subSkip = make(map[string]struct{})
-								}
-								subSkip[b.TargetID] = struct{}{}
-							} else {
-								probedGraphs[b.TargetID] = struct{}{}
-							}
-						}
+					if _, dup := probedGraphs[g.ID]; dup {
+						continue
 					}
+					probedGraphs[g.ID] = struct{}{}
 
 					gID, m, u, to := g.ID, method, probeURL, timeout
 					rID := fmt.Sprintf("auto-%s-%d", gID, time.Now().UnixNano())
@@ -461,7 +325,12 @@ func (s *ProxyService) StartGraphProber() {
 						graphID: gID,
 						runID:   rID,
 						run: func() {
-							_, _ = s.probeGraphFull(ctx, gID, m, u, to, subSkip)
+							_, _ = s.testGraph(ctx, gID, model.GraphTestOptions{
+								RunID:      rID,
+								Method:     m,
+								TestURL:    u,
+								TimeoutSec: int(to / time.Second),
+							}, false)
 						},
 					})
 				}

@@ -28,19 +28,15 @@ type ProxyService struct {
 	probeMu          sync.Mutex
 	probeCancel      context.CancelFunc
 	lastProbed       map[string]time.Time
-	nodeProbeSem     chan struct{}
 	graphTestMu      sync.Mutex
 	graphTestCancels map[string]context.CancelFunc
 }
 
-const maxGlobalGraphNodeProbes = 8
-
 func NewProxyService(store *config.Store, reg *proxy.Registry, subMgr *subscription.Manager) *ProxyService {
 	return &ProxyService{
-		store:        store,
-		registry:     reg,
-		subs:         subMgr,
-		nodeProbeSem: make(chan struct{}, maxGlobalGraphNodeProbes),
+		store:    store,
+		registry: reg,
+		subs:     subMgr,
 	}
 }
 

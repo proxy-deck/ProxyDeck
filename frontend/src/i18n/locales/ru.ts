@@ -637,6 +637,7 @@ export const ru: TranslationDict = {
   'graph.resetGlobal': 'Глобальный',
   'graph.probeInterval': 'Интервал (с)',
   'graph.probeTimeout': 'Таймаут шага (с)',
+  'graph.probeConcurrency': 'Параллелизм теста (1 - 32)',
   'graph.probeHint': 'Интервал 0 — вручную; таймаут 0 — глобально',
   'graph.lbStrategy': 'Стратегия LB',
   'graph.lbTolerance': 'Допуск Tolerance (мс)',

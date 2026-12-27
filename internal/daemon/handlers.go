@@ -20,7 +20,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/tun/stop", s.handleTUNStop)
 	mux.HandleFunc("POST /v1/config/sync", s.handleConfigSync)
 	mux.HandleFunc("POST /v1/proxy/latency", s.handleProxyLatency)
-	mux.HandleFunc("POST /v1/proxy/graph-test", s.handleProxyGraphTest)
 	mux.HandleFunc("POST /v1/proxy/graph-test-stream", s.handleProxyGraphTestStream)
 	mux.HandleFunc("POST /v1/subscription/fetch", s.handleSubscriptionFetch)
 	mux.HandleFunc("GET /v1/telemetry", s.handleTelemetry)
@@ -144,57 +143,6 @@ func (s *Server) handleProxyLatency(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("helper proxy latency done", "total", len(results), "online", online, "failed", failed, "duration_ms", time.Since(start).Milliseconds())
 	writeJSON(w, http.StatusOK, results)
-}
-
-func (s *Server) handleProxyGraphTest(w http.ResponseWriter, r *http.Request) {
-	var req GraphTestRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
-		return
-	}
-	if strings.TrimSpace(req.ID) == "" {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "graph id is required"})
-		return
-	}
-	cg, ok := s.registry.GetGraph(req.ID)
-	if !ok {
-		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "未找到代理编排"})
-		return
-	}
-	if !cg.Ready() {
-		msg := cg.Error()
-		if msg == "" {
-			msg = "代理编排未完成连线"
-		}
-		writeJSON(w, http.StatusOK, model.GraphTestResult{
-			ID:           req.ID,
-			Latency:      -1,
-			Status:       "timeout",
-			Error:        msg,
-			LastTestedAt: time.Now().Unix(),
-		})
-		return
-	}
-	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = model.DefaultHTTPTimeout + 3*time.Second
-	}
-	start := time.Now()
-	slog.Info("helper graph test request", "graph_id", req.ID, "method", req.Method, "test_url", req.TestURL, "timeout_ms", timeout.Milliseconds(), "stop_at", req.Options.StopAtNodeID, "selected_nodes", req.Options.SelectedNodeIDs)
-	var res model.GraphTestResult
-	unrestricted := req.Options.StopAtNodeID == "" && len(req.Options.SelectedNodeIDs) == 0 && len(req.Options.BranchOverrides) == 0
-	if unrestricted && !req.Options.StepByStep {
-		res = proxy.TestGraphLatency(r.Context(), cg, req.Method, req.TestURL, timeout)
-	} else {
-		opts := req.Options
-		opts.StepByStep = false
-		res = proxy.TestGraphWithOptions(r.Context(), cg, opts, req.Method, req.TestURL, timeout, nil)
-	}
-	if unrestricted {
-		s.registry.SetLatencyWithTime(req.ID, res.Latency, res.LastTestedAt)
-	}
-	slog.Info("helper graph test done", "graph_id", req.ID, "status", res.Status, "latency_ms", res.Latency, "failed_node", res.FailedNodeKey, "trace_path", res.TracePath, "error", res.Error, "duration_ms", time.Since(start).Milliseconds())
-	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleProxyGraphTestStream(w http.ResponseWriter, r *http.Request) {

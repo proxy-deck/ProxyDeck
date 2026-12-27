@@ -637,6 +637,7 @@ export const ja: TranslationDict = {
   'graph.resetGlobal': 'グローバルへ戻す',
   'graph.probeInterval': '自動間隔（秒）',
   'graph.probeTimeout': 'ホップタイムアウト（秒）',
+  'graph.probeConcurrency': 'テスト同時実行数（1 - 32）',
   'graph.probeHint': '間隔 0 は手動のみ。タイムアウト 0 はグローバル設定',
   'graph.lbStrategy': '負荷分散戦略',
   'graph.lbTolerance': '許容差 Tolerance (ms)',

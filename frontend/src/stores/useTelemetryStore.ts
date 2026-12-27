@@ -321,6 +321,8 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
           [res.id]: {
             ...(s.graphRuntimeStates[res.id] || { id: res.id, ready: true, latency: 0 }),
             latency: res.latency,
+            ...(res.activeNodeId ? { activeNodeId: res.activeNodeId } : {}),
+            ...(res.activeTargetId ? { activeTargetId: res.activeTargetId } : {}),
             lastTestedAt: res.lastTestedAt || Math.floor(Date.now() / 1000),
             error: res.latency > 0 ? '' : res.error || '',
           },

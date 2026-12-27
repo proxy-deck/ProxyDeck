@@ -362,6 +362,19 @@ func (r *Registry) GetGraph(id string) (*CompiledGraph, bool) {
 	return cg, ok
 }
 
+// SetGraphActiveBranch updates the active branch on a registered load-balance graph.
+func (r *Registry) SetGraphActiveBranch(graphID, nodeID, targetID string) {
+	if graphID == "" || nodeID == "" {
+		return
+	}
+	r.mu.RLock()
+	cg, ok := r.graphs[graphID]
+	r.mu.RUnlock()
+	if ok && cg != nil {
+		cg.SetActiveBranch(nodeID, targetID)
+	}
+}
+
 // GraphRuntimeStates returns a snapshot of runtime status for every registered ProxyGraph.
 func (r *Registry) GraphRuntimeStates() map[string]model.GraphRuntimeState {
 	r.mu.RLock()

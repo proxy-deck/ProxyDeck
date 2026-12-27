@@ -442,6 +442,21 @@ func (u *lbUnit) enabledBranches() []*lbBranch {
 	return out
 }
 
+// availableBranches returns enabled branches that are not marked timed-out (EffectiveLatency < 0).
+func (u *lbUnit) availableBranches() []*lbBranch {
+	out := make([]*lbBranch, 0, len(u.branches))
+	for _, b := range u.branches {
+		if b.unit.Disabled() {
+			continue
+		}
+		if b.targetID != "REJECT" && b.unit.EffectiveLatency() < 0 {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 func (u *lbUnit) EffectiveLatency() int {
 	best := 0
 	hasTestedFail := false
@@ -465,26 +480,42 @@ func (u *lbUnit) EffectiveLatency() int {
 	return 0
 }
 
+func (u *lbUnit) SetActiveBranch(nodeID, targetID string) {
+	if nodeID == "" {
+		return
+	}
+	u.activeID.Store(nodeID)
+	u.activeTgt.Store(targetID)
+	u.stickyMu.Lock()
+	u.stickyID = nodeID
+	u.stickyMu.Unlock()
+}
+
 func (u *lbUnit) ActiveBranch() (nodeID, targetID string) {
-	if u.strategy == "lowest-latency" {
-		cands := u.orderedCandidates()
-		if len(cands) > 0 {
-			if cands[0].unit.EffectiveLatency() > 0 {
-				return cands[0].canvasNodeID, cands[0].targetID
+	if v, ok := u.activeID.Load().(string); ok && v != "" {
+		for _, b := range u.branches {
+			if b.canvasNodeID == v && !b.unit.Disabled() && b.unit.EffectiveLatency() >= 0 {
+				nodeID = v
+				if tv, ok := u.activeTgt.Load().(string); ok && tv != "" {
+					targetID = tv
+				} else {
+					targetID = b.targetID
+				}
+				return nodeID, targetID
 			}
 		}
 	}
-	if v, ok := u.activeID.Load().(string); ok {
-		nodeID = v
+	if u.strategy == "lowest-latency" {
+		cands := u.orderedCandidates()
+		if len(cands) > 0 && cands[0].unit.EffectiveLatency() > 0 {
+			return cands[0].canvasNodeID, cands[0].targetID
+		}
 	}
-	if v, ok := u.activeTgt.Load().(string); ok {
-		targetID = v
-	}
-	return nodeID, targetID
+	return "", ""
 }
 
 func (u *lbUnit) orderedCandidates() []*lbBranch {
-	candidates := u.enabledBranches()
+	candidates := u.availableBranches()
 	if len(candidates) <= 1 {
 		return candidates
 	}
@@ -818,6 +849,15 @@ func (g *CompiledGraph) EffectiveLatency() int {
 		return 0
 	}
 	return g.root.EffectiveLatency()
+}
+
+func (g *CompiledGraph) SetActiveBranch(nodeID, targetID string) {
+	if g == nil || g.root == nil {
+		return
+	}
+	if lb, ok := g.root.(*lbUnit); ok {
+		lb.SetActiveBranch(nodeID, targetID)
+	}
 }
 
 func (g *CompiledGraph) RuntimeState(reg *Registry) model.GraphRuntimeState {

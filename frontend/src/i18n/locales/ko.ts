@@ -637,6 +637,7 @@ export const ko: TranslationDict = {
   'graph.resetGlobal': '전역으로',
   'graph.probeInterval': '자동 간격 (초)',
   'graph.probeTimeout': '홉 제한시간 (초)',
+  'graph.probeConcurrency': '테스트 동시성 (1 - 32)',
   'graph.probeHint': '간격 0 = 수동 전용; 제한시간 0 = 전역 설정',
   'graph.lbStrategy': '분산 전략',
   'graph.lbTolerance': '허용 오차 Tolerance (ms)',

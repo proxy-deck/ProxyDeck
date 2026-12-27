@@ -287,20 +287,6 @@ func (c *Client) TestProxyLatencyWithOptions(ctx context.Context, ids []string, 
 	return out, err
 }
 
-func (c *Client) TestGraphLatency(ctx context.Context, id string, method string, testURL string, timeout time.Duration) (model.GraphTestResult, error) {
-	var out model.GraphTestResult
-	req := GraphTestRequest{
-		ID:      id,
-		Method:  method,
-		TestURL: testURL,
-	}
-	if timeout > 0 {
-		req.TimeoutMs = timeout.Milliseconds()
-	}
-	err := c.doJSONWithClient(c.clientForTimeout(timeout), ctx, http.MethodPost, "/v1/proxy/graph-test", req, &out)
-	return out, err
-}
-
 func (c *Client) TestGraphLatencyStream(
 	ctx context.Context,
 	id string,

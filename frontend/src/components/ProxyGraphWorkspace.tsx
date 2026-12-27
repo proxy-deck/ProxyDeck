@@ -333,27 +333,41 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
   const isPassedNode = tState === 'passed';
   const isFailedNode = tState === 'failed';
   const isSkippedNode = tState === 'skipped';
+  const isFailedRed = isFailedNode && !isLBParent;
+  const isPassedHighlight = (isPassedNode || isTraced) && !isLBParent;
+  const isActiveHighlight = isActiveBranch && !canvasNode.disabled && !isFailedNode && !missing;
+  const isTimedOut =
+    !isTestingNode &&
+    !isPassedNode &&
+    !missing &&
+    !isSpecialDirect &&
+    !isSpecialReject &&
+    ((isLBParent && isFailedNode) || (!isFailedNode && latency !== undefined && latency < 0));
 
-  const borderColor = isFailedNode
+  const borderColor = isFailedRed
     ? token.colorError
     : isTestingNode
     ? token.colorPrimary
-    : isPassedNode || isTraced
+    : isActiveHighlight
+    ? token.colorSuccess
+    : isPassedHighlight
     ? token.colorSuccess
     : missing
     ? token.colorError
     : selected
     ? token.colorPrimary
-    : isActiveBranch
-    ? token.colorSuccessBorder
+    : isTimedOut
+    ? token.colorBorderSecondary
     : token.colorBorder;
 
-  const boxShadow = isFailedNode
+  const boxShadow = isFailedRed
     ? '0 0 0 3px color-mix(in srgb, var(--destructive) 26%, transparent)'
     : isTestingNode
     ? undefined
-    : isPassedNode || isTraced
-    ? '0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent)'
+    : isActiveHighlight
+    ? '0 0 0 3px color-mix(in srgb, var(--success) 28%, transparent), 0 4px 14px color-mix(in srgb, var(--success) 20%, transparent)'
+    : isPassedHighlight
+    ? '0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent)'
     : selected
     ? '0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent)'
     : undefined;
@@ -361,18 +375,23 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
   return (
     <div
       className={`w-[216px] rounded-[10px] border px-3 py-2.5 transition-all ${
-        isTestingNode ? 'graph-node-testing' : isFailedNode ? 'graph-node-failed' : ''
+        isTestingNode ? 'graph-node-testing' : isFailedRed ? 'graph-node-failed' : ''
       }`}
       style={{
         backgroundColor:
-          missing || isFailedNode
+          missing || isFailedRed
             ? token.colorErrorBg
             : isTestingNode
             ? token.colorInfoBg
+            : isActiveHighlight
+            ? token.colorSuccessBg
+            : isTimedOut
+            ? token.colorFillAlter
             : token.colorBgContainer,
         borderColor,
-        borderWidth: isFailedNode || isTestingNode || isPassedNode || isTraced || selected ? 2 : 1,
-        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : 1,
+        borderWidth: isFailedRed || isTestingNode || isActiveHighlight || isPassedHighlight || selected ? 2 : 1,
+        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : isTimedOut ? 0.65 : 1,
+        filter: isTimedOut ? 'grayscale(0.85)' : undefined,
         boxShadow,
       }}
     >
@@ -381,9 +400,9 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
         <div className="flex items-center gap-1.5 min-w-0">
           {isTestingNode ? (
             <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" style={{ color: token.colorPrimary }} />
-          ) : isFailedNode ? (
+          ) : isFailedRed ? (
             <AlertCircle className="w-3.5 h-3.5 shrink-0" style={{ color: token.colorError }} />
-          ) : isPassedNode ? (
+          ) : isPassedHighlight ? (
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: token.colorSuccess }} />
           ) : missing ? (
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: token.colorError }} />
@@ -392,11 +411,11 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
           ) : isSpecialReject ? (
             <Ban className="w-3.5 h-3.5 shrink-0 text-[#cf1322]" />
           ) : (
-            <Globe className="w-3.5 h-3.5 shrink-0" style={{ color: token.colorPrimary }} />
+            <Globe className="w-3.5 h-3.5 shrink-0" style={{ color: isTimedOut ? token.colorTextTertiary : token.colorPrimary }} />
           )}
           <span
             className="text-[12px] font-semibold truncate leading-tight"
-            style={{ color: missing || isFailedNode ? token.colorErrorText : token.colorText }}
+            style={{ color: missing || isFailedRed ? token.colorErrorText : isTimedOut ? token.colorTextTertiary : token.colorText }}
             title={displayName}
           >
             {displayName}
@@ -411,7 +430,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
 
       <div
         className="text-[11px] font-mono truncate mt-1"
-        style={{ color: missing || isFailedNode ? token.colorErrorText : token.colorTextSecondary }}
+        style={{ color: missing || isFailedRed ? token.colorErrorText : token.colorTextSecondary }}
         title={subtitle}
       >
         {missing ? t('graph.missingNodeDetail') : subtitle}
@@ -423,11 +442,11 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
             <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
               {t('graph.statusTesting')}
             </Tag>
-          ) : isPassedNode ? (
+          ) : isPassedHighlight ? (
             <Tag color="success" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
               {t('graph.statusPassed')}
             </Tag>
-          ) : isFailedNode ? (
+          ) : isFailedRed ? (
             <Tag color="error" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
               {t('graph.statusFailed')}
             </Tag>
@@ -453,8 +472,8 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
               {t('common.disabled')}
             </Tag>
           )}
-          {isActiveBranch && !canvasNode.disabled && !tState && (
-            <Tag color="success" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
+          {isActiveHighlight && (
+            <Tag color="success" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5, fontWeight: 600 }}>
               {t('common.active')}
             </Tag>
           )}
@@ -463,6 +482,10 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
           <span className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${latencyColorClass(testStatus!.latency!)}`}>
             {testStatus!.latency}ms
           </span>
+        ) : isFailedNode && isLBParent ? (
+          <span className="font-mono text-[11px] tabular-nums shrink-0 opacity-65">
+            {t('common.timeout')}
+          </span>
         ) : !missing && !isSpecialDirect && !isSpecialReject && latency !== undefined ? (
           <span className={`font-mono text-[11px] tabular-nums shrink-0 ${latencyColorClass(latency)}`}>
             {latency > 0 ? `${latency}ms` : latency < 0 ? t('common.timeout') : '—'}
@@ -470,7 +493,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
         ) : null}
       </div>
 
-      {isFailedNode && testStatus?.error && (
+      {isFailedRed && testStatus?.error && (
         <Tooltip
           title={
             <div className="max-w-[360px] break-all font-mono text-[11px]">
@@ -526,27 +549,39 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
   const isPassedNode = tState === 'passed';
   const isFailedNode = tState === 'failed';
   const isSkippedNode = tState === 'skipped';
+  const isFailedRed = isFailedNode && !isLBParent;
+  const isPassedHighlight = (isPassedNode || isTraced) && !isLBParent;
+  const isActiveHighlight = isActiveBranch && !canvasNode.disabled && !isFailedNode && !missing;
+  const isTimedOut =
+    !isTestingNode &&
+    !isPassedNode &&
+    !missing &&
+    ((isLBParent && isFailedNode) || (!isFailedNode && (subState?.latency ?? 0) < 0));
 
-  const borderColor = isFailedNode
+  const borderColor = isFailedRed
     ? token.colorError
     : isTestingNode
     ? token.colorPrimary
-    : isPassedNode || isTraced
+    : isActiveHighlight
+    ? token.colorSuccess
+    : isPassedHighlight
     ? token.colorSuccess
     : missing
     ? token.colorError
     : selected
     ? accent
-    : isActiveBranch
-    ? token.colorSuccessBorder
+    : isTimedOut
+    ? token.colorBorderSecondary
     : accent;
 
-  const boxShadow = isFailedNode
+  const boxShadow = isFailedRed
     ? '0 0 0 3px color-mix(in srgb, var(--destructive) 26%, transparent)'
     : isTestingNode
     ? undefined
-    : isPassedNode || isTraced
-    ? '0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent)'
+    : isActiveHighlight
+    ? '0 0 0 3px color-mix(in srgb, var(--success) 28%, transparent), 0 4px 14px color-mix(in srgb, var(--success) 20%, transparent)'
+    : isPassedHighlight
+    ? '0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent)'
     : selected
     ? `0 0 0 2px ${accent}38`
     : undefined;
@@ -556,21 +591,26 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
   return (
     <div
       className={`w-[248px] rounded-[10px] border-2 px-3 py-2.5 transition-all ${
-        isTestingNode ? 'graph-node-testing' : isFailedNode ? 'graph-node-failed' : ''
+        isTestingNode ? 'graph-node-testing' : isFailedRed ? 'graph-node-failed' : ''
       }`}
       style={{
         backgroundColor:
-          missing || isFailedNode
+          missing || isFailedRed
             ? token.colorErrorBg
             : isTestingNode
             ? token.colorInfoBg
+            : isActiveHighlight
+            ? token.colorSuccessBg
+            : isTimedOut
+            ? token.colorFillAlter
             : token.colorBgContainer,
         borderColor,
-        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : 1,
+        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : isTimedOut ? 0.65 : 1,
+        filter: isTimedOut ? 'grayscale(0.85)' : undefined,
         boxShadow,
       }}
     >
-      <Handle type="target" position={targetPosition} style={{ backgroundColor: isFailedNode ? token.colorError : accent }} />
+      <Handle type="target" position={targetPosition} style={{ backgroundColor: isFailedRed ? token.colorError : accent }} />
       <div className="flex items-start justify-between gap-1.5 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {isTestingNode ? (
@@ -965,17 +1005,29 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
   const isTestingNode = tState === 'testing';
   const isPassedNode = tState === 'passed';
   const isFailedNode = tState === 'failed';
+  const isActiveHighlight = isActiveBranch && !canvasNode.disabled && !isFailedNode && !missing;
+  const isTimedOut =
+    !isTestingNode &&
+    !isPassedNode &&
+    !isFailedNode &&
+    !missing &&
+    !isSpecialDirect &&
+    !isSpecialReject &&
+    latency !== undefined &&
+    latency < 0;
 
   const borderColor = isFailedNode
     ? token.colorError
     : isTestingNode
     ? token.colorPrimary
+    : isActiveHighlight
+    ? token.colorSuccess
     : isPassedNode || isTraced
     ? token.colorSuccess
     : missing
     ? token.colorError
-    : isActiveBranch
-    ? token.colorSuccessBorder
+    : isTimedOut
+    ? token.colorBorderSecondary
     : token.colorBorder;
 
   const cardBody = (
@@ -986,11 +1038,21 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
       style={{
         width: INNER_PROXY_W,
         height: INNER_PROXY_H,
-        backgroundColor: missing || isFailedNode ? token.colorErrorBg : token.colorBgContainer,
+        backgroundColor:
+          missing || isFailedNode
+            ? token.colorErrorBg
+            : isActiveHighlight
+            ? token.colorSuccessBg
+            : isTimedOut
+            ? token.colorFillAlter
+            : token.colorBgContainer,
         borderColor,
-        borderWidth: isFailedNode || isTestingNode || isPassedNode || isTraced || isActiveBranch ? 1.5 : 1,
-        opacity: canvasNode.disabled ? 0.5 : 1,
-        boxShadow: isPassedNode || isTraced
+        borderWidth: isFailedNode || isTestingNode || isActiveHighlight || isPassedNode || isTraced ? 1.5 : 1,
+        opacity: canvasNode.disabled ? 0.5 : isTimedOut ? 0.65 : 1,
+        filter: isTimedOut ? 'grayscale(0.85)' : undefined,
+        boxShadow: isActiveHighlight
+          ? '0 0 0 2px color-mix(in srgb, var(--success) 28%, transparent)'
+          : isPassedNode || isTraced
           ? '0 0 0 2px color-mix(in srgb, var(--success) 22%, transparent)'
           : undefined,
       }}
@@ -1163,9 +1225,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
   const [testing, setTesting] = useState(false);
   const [lastTest, setLastTest] = useState<GraphTestResult | null>(null);
   const [testPickerOpen, setTestPickerOpen] = useState(false);
-  const [testMode, setTestMode] = useState<'full' | 'stop-at' | 'custom' | 'auto' | 'single' | 'all'>(
-    graph.kind === 'chain' ? 'full' : 'auto'
-  );
+  const [testMode, setTestMode] = useState<'full' | 'stop-at' | 'custom'>('full');
   const [testStopNodeId, setTestStopNodeId] = useState('');
   const [testSelectedNodeIds, setTestSelectedNodeIds] = useState<string[]>([]);
   const [testBranchOverrides, setTestBranchOverrides] = useState<Record<string, string>>({});
@@ -1261,7 +1321,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     setEdgeTestMap({});
     activeRunIdRef.current = null;
     setTestPickerOpen(false);
-    setTestMode(graph.kind === 'chain' ? 'full' : 'auto');
+    setTestMode('full');
     setTestStopNodeId('');
     setTestSelectedNodeIds([]);
     setTestBranchOverrides({});
@@ -2156,6 +2216,49 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         (e.source === GRAPH_ENTRY_NODE_ID || wiredSet.has(e.source)) &&
         (e.target === GRAPH_EXIT_NODE_ID || wiredSet.has(e.target));
 
+      if (isLB) {
+        const branchNodeId = e.source === GRAPH_ENTRY_NODE_ID ? e.target : e.source;
+        const isActiveEdge = Boolean(currentState?.activeNodeId) && branchNodeId === currentState?.activeNodeId;
+        const branchCanvasNode = draft.nodes.find((n) => n.id === branchNodeId);
+        const branchProxy = branchCanvasNode?.kind === 'proxy' ? proxyMap.get(branchCanvasNode.targetId) : undefined;
+        const branchSubState = branchCanvasNode?.kind === 'graph' ? runtimeStates[branchCanvasNode.targetId] : undefined;
+        const isBranchTimedOut =
+          isEdgeFailed ||
+          (!isEdgeTesting &&
+            !isEdgePassed &&
+            ((branchProxy?.latency !== undefined && branchProxy.latency < 0) ||
+              (branchSubState?.latency !== undefined && branchSubState.latency < 0)));
+
+        const lbStroke = isEdgeTesting
+          ? 'var(--primary)'
+          : isActiveEdge
+          ? 'var(--success)'
+          : isBranchTimedOut
+          ? 'var(--border)'
+          : isWired
+          ? '#0891b2'
+          : 'var(--border)';
+
+        return {
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          type: 'default',
+          animated: isEdgeTesting || isActiveEdge,
+          style: {
+            stroke: lbStroke,
+            strokeWidth: isEdgeTesting ? 3 : isActiveEdge ? 2.8 : isBranchTimedOut ? 1.5 : 1.8,
+            opacity: isEdgeSkipped || isBranchTimedOut ? 0.42 : 1,
+          },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: lbStroke,
+            width: 16,
+            height: 16,
+          },
+        };
+      }
+
       const stroke = isEdgeFailed
         ? 'var(--destructive)'
         : isEdgeTesting
@@ -2256,10 +2359,18 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     });
 
     setRfNodes((prev) => {
-      const prevSelectedIds = new Set(prev.filter((n) => n.selected).map((n) => n.id));
+      const prevById = new Map(prev.map((n) => [n.id, n]));
       return nodes.map((n) => {
-        const keepSelected = prevSelectedIds.has(n.id) && n.selectable !== false;
-        return keepSelected ? { ...n, selected: true } : n;
+        const prevNode = prevById.get(n.id);
+        if (!prevNode) return n;
+        const keepSelected = Boolean(prevNode.selected) && n.selectable !== false;
+        const keepMeasured = prevNode.type === n.type ? prevNode.measured : undefined;
+        return {
+          ...n,
+          ...(keepMeasured ? { measured: keepMeasured } : {}),
+          ...(prevNode.dragging ? { dragging: true } : {}),
+          ...(keepSelected ? { selected: true } : {}),
+        };
       });
     });
     setRfEdges([...edges, ...extraEdges]);
@@ -2602,6 +2713,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         url: draft.probe.url || '',
         intervalSec: draft.probe.intervalSec ?? 0,
         timeoutSec: draft.probe.timeoutSec ?? 0,
+        concurrency: draft.probe.concurrency ?? 8,
       };
     }
     return {
@@ -2609,6 +2721,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       url: draft.loadBalance?.probeUrl || '',
       intervalSec: draft.loadBalance?.probeIntervalSec ?? 0,
       timeoutSec: 0,
+      concurrency: 8,
     };
   }, [draft.probe, draft.loadBalance]);
 
@@ -2622,6 +2735,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               url: prev.loadBalance?.probeUrl || '',
               intervalSec: prev.loadBalance?.probeIntervalSec ?? 0,
               timeoutSec: 0,
+              concurrency: 8,
             };
         const next: GraphProbeConfig = { ...current, ...patch };
         return {
@@ -2687,22 +2801,11 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         ...overrideOpts,
       };
 
-      if (!overrideOpts) {
-        if (!isLB) {
-          if (testMode === 'stop-at' && testStopNodeId) {
-            opts.stopAtNodeId = testStopNodeId;
-          } else if (testMode === 'custom' && testSelectedNodeIds.length > 0) {
-            opts.selectedNodeIds = testSelectedNodeIds;
-          }
-        } else {
-          if (testMode === 'single') {
-            const targetId = testStopNodeId || wiredEnabledNodes[0]?.id || '';
-            if (targetId) {
-              opts.branchOverrides = { ...(opts.branchOverrides || {}), [draft.id]: targetId };
-            }
-          } else if (testMode === 'all') {
-            opts.selectedNodeIds = wiredEnabledNodes.map((n) => n.id);
-          }
+      if (!overrideOpts && !isLB) {
+        if (testMode === 'stop-at' && testStopNodeId) {
+          opts.stopAtNodeId = testStopNodeId;
+        } else if (testMode === 'custom' && testSelectedNodeIds.length > 0) {
+          opts.selectedNodeIds = testSelectedNodeIds;
         }
       }
 
@@ -3174,6 +3277,15 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             >
               {t('graph.stopTest')}
             </Button>
+          ) : isLB ? (
+            <Button
+              size="small"
+              icon={<Play className="w-3.5 h-3.5" />}
+              disabled={!wiringStatus.ready}
+              onClick={() => void runGraphTest()}
+            >
+              {t('graph.testAllNodes')}
+            </Button>
           ) : (
             <div className="inline-flex items-center">
               <Button
@@ -3183,13 +3295,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}
                 onClick={() => void runGraphTest()}
               >
-                {isLB
-                  ? testMode === 'single'
-                    ? t('graph.testSingleNode')
-                    : testMode === 'all'
-                    ? t('graph.testAllNodes')
-                    : t('graph.testLBAuto')
-                  : testMode === 'stop-at'
+                {testMode === 'stop-at'
                   ? t('graph.testStopAt')
                   : testMode === 'custom'
                   ? t('graph.testCustomNodes')
@@ -3203,7 +3309,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 content={
                   <div className="space-y-3 text-xs">
                     <div className="font-semibold text-[12px]">
-                      {isLB ? t('graph.lbTestOptions') : t('graph.chainTestOptions')}
+                      {t('graph.chainTestOptions')}
                     </div>
 
                     <Segmented
@@ -3211,22 +3317,14 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       size="small"
                       value={testMode}
                       onChange={(v) => setTestMode(v as typeof testMode)}
-                      options={
-                        isLB
-                          ? [
-                              { value: 'auto', label: t('graph.modeAuto') },
-                              { value: 'single', label: t('graph.modeSingle') },
-                              { value: 'all', label: t('graph.modeAll') },
-                            ]
-                          : [
-                              { value: 'full', label: t('graph.modeFull') },
-                              { value: 'stop-at', label: t('graph.modeStopAt') },
-                              { value: 'custom', label: t('graph.modeCustom') },
-                            ]
-                      }
+                      options={[
+                        { value: 'full', label: t('graph.modeFull') },
+                        { value: 'stop-at', label: t('graph.modeStopAt') },
+                        { value: 'custom', label: t('graph.modeCustom') },
+                      ]}
                     />
 
-                    {!isLB && testMode === 'stop-at' && (
+                    {testMode === 'stop-at' && (
                       <div>
                         <div className="mb-1 opacity-70">{t('graph.stopAtLabel')}</div>
                         <Select
@@ -3242,7 +3340,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {!isLB && testMode === 'custom' && (
+                    {testMode === 'custom' && (
                       <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1">
                         <div className="opacity-70">{t('graph.customNodesLabel')}</div>
                         {wiredEnabledNodes.map((n, idx) => {
@@ -3270,56 +3368,39 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {isLB && testMode === 'single' && (
-                      <div>
-                        <div className="mb-1 opacity-70">{t('graph.singleBranchLabel')}</div>
-                        <Select
-                          size="small"
-                          className="w-full"
-                          value={testStopNodeId || wiredEnabledNodes[0]?.id || ''}
-                          onChange={setTestStopNodeId}
-                          options={wiredEnabledNodes.map((n) => ({
-                            value: n.id,
-                            label: nodeDisplayLabel(n),
-                          }))}
-                        />
-                      </div>
-                    )}
-
                     {/* Nested LB branch selectors for Chain graphs */}
-                    {!isLB &&
-                      wiredEnabledNodes
-                        .filter((n) => {
-                          if (n.kind !== 'graph') return false;
-                          const sg = allGraphs.find((g) => g.id === n.targetId);
-                          return sg?.kind === 'load-balance';
-                        })
-                        .map((n) => {
-                          const sg = allGraphs.find((g) => g.id === n.targetId)!;
-                          const lbChoices = sg.nodes.filter((sn) => !sn.disabled);
-                          return (
-                            <div key={n.id} className="pt-2 border-t space-y-1" style={{ borderColor: token.colorBorderSecondary }}>
-                              <div className="opacity-70 truncate">
-                                {t('graph.subBranchLabel', { name: sg.name })}
-                              </div>
-                              <Select
-                                size="small"
-                                className="w-full"
-                                value={testBranchOverrides[sg.id] || ''}
-                                onChange={(v) =>
-                                  setTestBranchOverrides((prev) => ({ ...prev, [sg.id]: v }))
-                                }
-                                options={[
-                                  { value: '', label: t('graph.autoBySubStrategy') },
-                                  ...lbChoices.map((sn) => ({
-                                    value: sn.id,
-                                    label: nodeDisplayLabel(sn),
-                                  })),
-                                ]}
-                              />
+                    {wiredEnabledNodes
+                      .filter((n) => {
+                        if (n.kind !== 'graph') return false;
+                        const sg = allGraphs.find((g) => g.id === n.targetId);
+                        return sg?.kind === 'load-balance';
+                      })
+                      .map((n) => {
+                        const sg = allGraphs.find((g) => g.id === n.targetId)!;
+                        const lbChoices = sg.nodes.filter((sn) => !sn.disabled);
+                        return (
+                          <div key={n.id} className="pt-2 border-t space-y-1" style={{ borderColor: token.colorBorderSecondary }}>
+                            <div className="opacity-70 truncate">
+                              {t('graph.subBranchLabel', { name: sg.name })}
                             </div>
-                          );
-                        })}
+                            <Select
+                              size="small"
+                              className="w-full"
+                              value={testBranchOverrides[sg.id] || ''}
+                              onChange={(v) =>
+                                setTestBranchOverrides((prev) => ({ ...prev, [sg.id]: v }))
+                              }
+                              options={[
+                                { value: '', label: t('graph.autoBySubStrategy') },
+                                ...lbChoices.map((sn) => ({
+                                  value: sn.id,
+                                  label: nodeDisplayLabel(sn),
+                                })),
+                              ]}
+                            />
+                          </div>
+                        );
+                      })}
 
                     <div
                       className="rounded-[6px] border px-2 py-1.5 text-[10px] space-y-0.5 opacity-80"
@@ -3958,9 +4039,14 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                 if (n.id === GRAPH_ENTRY_NODE_ID) return '#16a34a';
                 if (n.id === GRAPH_EXIT_NODE_ID) return '#1677ff';
                 const tState = nodeTestMap[`${draft.id}:${n.id}`]?.status;
-                if (tState === 'failed') return '#ef4444';
                 if (tState === 'testing') return '#1677ff';
-                if (tState === 'passed') return '#22c55e';
+                if (isLB && currentState?.activeNodeId === n.id) return '#16a34a';
+                if (tState === 'failed') return isLB ? '#cbd5e1' : '#ef4444';
+                if (tState === 'passed') return isLB ? '#64748b' : '#22c55e';
+                const nodeData = n.data as { latency?: number; subState?: { latency?: number } } | undefined;
+                if ((nodeData?.latency !== undefined && nodeData.latency < 0) || (nodeData?.subState?.latency !== undefined && nodeData.subState.latency < 0)) {
+                  return '#cbd5e1';
+                }
                 if (n.type === 'expandedSubGraph') return 'rgba(114, 46, 209, 0.25)';
                 if (n.type === 'subGraphNode') return '#722ed1';
                 return '#64748b';
@@ -4227,6 +4313,19 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                         />
                       </div>
                     </div>
+                    {isLB && (
+                      <div>
+                        <div className="mb-1 opacity-70">{t('graph.probeConcurrency')}</div>
+                        <InputNumber
+                          disabled={isReadOnly}
+                          min={1}
+                          max={32}
+                          className="w-full font-mono"
+                          value={effectiveProbe.concurrency && effectiveProbe.concurrency > 0 ? effectiveProbe.concurrency : 8}
+                          onChange={(v) => updateProbeConfig({ concurrency: Math.min(32, Math.max(1, Math.floor(Number(v) || 8))) })}
+                        />
+                      </div>
+                    )}
                     <div className="text-[10px] opacity-55 leading-tight">
                       {t('graph.probeHint')}
                     </div>

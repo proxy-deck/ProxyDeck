@@ -138,31 +138,6 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 	}
 }
 
-// TestGraphLatency probes a ProxyGraph (or any Dialer) end-to-end and captures its DialTrace.
-func TestGraphLatency(ctx context.Context, d Dialer, method string, testURL string, timeout time.Duration) model.GraphTestResult {
-	tctx, trace := WithDialTrace(ctx)
-	res := testLatencyWithMethod(tctx, d, method, testURL, timeout)
-	ts := time.Now().Unix()
-	out := model.GraphTestResult{
-		ID:           d.ID(),
-		Latency:      res.Latency,
-		Status:       res.Status,
-		Error:        res.Error,
-		TracePath:    trace.FormatPath(),
-		TraceNodes:   trace.NodeKeys(),
-		LastTestedAt: ts,
-	}
-	if res.Latency <= 0 {
-		if f := trace.FirstFailure(); f != nil {
-			out.FailedNodeID = f.NodeID
-			if f.GraphID != "" && f.NodeID != "" {
-				out.FailedNodeKey = f.GraphID + ":" + f.NodeID
-			}
-		}
-	}
-	return out
-}
-
 type unitDialer struct {
 	id    string
 	name  string
@@ -372,12 +347,12 @@ func TestGraphWithOptions(
 	}
 
 	if cg.graph.Kind == model.GraphKindChain {
-		return testChainGraphWithOptions(ctx, cg, opts, method, testURL, timeout, emit)
+		return testChainGraph(ctx, cg, opts, method, testURL, timeout, emit)
 	}
-	return testLBGraphWithOptions(ctx, cg, opts, method, testURL, timeout, emit)
+	return testLBGraph(ctx, cg, opts, method, testURL, timeout, emit)
 }
 
-func testChainGraphWithOptions(
+func testChainGraph(
 	ctx context.Context,
 	cg *CompiledGraph,
 	opts model.GraphTestOptions,
@@ -388,7 +363,16 @@ func testChainGraphWithOptions(
 ) model.GraphTestResult {
 	cu, ok := cg.root.(*chainUnit)
 	if !ok {
-		return TestGraphLatency(ctx, cg, method, testURL, timeout)
+		res := model.GraphTestResult{
+			ID:           cg.ID(),
+			RunID:        opts.RunID,
+			Latency:      -1,
+			Status:       "timeout",
+			Error:        "链式代理编排未就绪",
+			LastTestedAt: time.Now().Unix(),
+		}
+		emit(model.GraphTestProgress{RunID: opts.RunID, GraphID: cg.ID(), Phase: "done", Result: &res})
+		return res
 	}
 
 	selectedSet := make(map[string]bool, len(opts.SelectedNodeIDs))
@@ -896,7 +880,7 @@ func testChainGraphWithOptions(
 	return res
 }
 
-func testLBGraphWithOptions(
+func testLBGraph(
 	ctx context.Context,
 	cg *CompiledGraph,
 	opts model.GraphTestOptions,
@@ -907,7 +891,16 @@ func testLBGraphWithOptions(
 ) model.GraphTestResult {
 	lb, ok := cg.root.(*lbUnit)
 	if !ok {
-		return TestGraphLatency(ctx, cg, method, testURL, timeout)
+		res := model.GraphTestResult{
+			ID:           cg.ID(),
+			RunID:        opts.RunID,
+			Latency:      -1,
+			Status:       "timeout",
+			Error:        "负载均衡编排未就绪",
+			LastTestedAt: time.Now().Unix(),
+		}
+		emit(model.GraphTestProgress{RunID: opts.RunID, GraphID: cg.ID(), Phase: "done", Result: &res})
+		return res
 	}
 
 	selectedSet := make(map[string]bool, len(opts.SelectedNodeIDs))
@@ -921,9 +914,9 @@ func testLBGraphWithOptions(
 		overrideID = opts.BranchOverrides[cg.ID()]
 	}
 
-	testAllSelected := len(selectedSet) > 0
+	hasSelectedSet := len(selectedSet) > 0
 	var candidates []*lbBranch
-	if testAllSelected {
+	if hasSelectedSet {
 		for _, b := range lb.branches {
 			if !b.unit.Disabled() && selectedSet[b.canvasNodeID] {
 				candidates = append(candidates, b)
@@ -937,8 +930,9 @@ func testLBGraphWithOptions(
 			}
 		}
 	} else {
-		candidates = lb.orderedCandidates()
+		candidates = lb.enabledBranches()
 	}
+	unrestrictedLB := !hasSelectedSet && overrideID == ""
 
 	candidateSet := make(map[string]bool, len(candidates))
 	for _, b := range candidates {
@@ -955,12 +949,17 @@ func testLBGraphWithOptions(
 		if b.unit.Disabled() || !candidateSet[b.canvasNodeID] {
 			status = "skipped"
 		}
+		targetID := ""
+		if b.unit.Kind() == model.CanvasNodeKindProxy {
+			targetID = b.targetID
+		}
 		statuses[i] = model.GraphNodeTestStatus{
-			GraphID: cg.ID(),
-			NodeID:  b.canvasNodeID,
-			NodeKey: cg.ID() + ":" + b.canvasNodeID,
-			Label:   b.unit.Label(),
-			Status:  status,
+			GraphID:  cg.ID(),
+			NodeID:   b.canvasNodeID,
+			NodeKey:  cg.ID() + ":" + b.canvasNodeID,
+			TargetID: targetID,
+			Label:    b.unit.Label(),
+			Status:   status,
 		}
 		statusIdxByID[b.canvasNodeID] = i
 
@@ -1024,214 +1023,259 @@ func testLBGraphWithOptions(
 		hooks = NewOutboundHooks()
 	}
 
+	concurrency := opts.Concurrency
+	if concurrency <= 0 {
+		concurrency = 8
+	}
+	if concurrency > 64 {
+		concurrency = 64
+	}
+	if concurrency > len(candidates) {
+		concurrency = len(candidates)
+	}
+
+	var mu sync.Mutex
+	completedSteps := 0
 	bestLatency := 0
+	var bestBranch *lbBranch
 	bestTracePath := ""
 	bestTraceKeys := []string(nil)
 	firstFailID := ""
 	firstFailKey := ""
 	firstFailErr := ""
 
-	for i, b := range candidates {
-		sIdx := statusIdxByID[b.canvasNodeID]
-		inIdx := inEdgeIdxByID[b.canvasNodeID]
-		outIdx := outEdgeIdxByID[b.canvasNodeID]
-		if err := ctx.Err(); err != nil {
-			for k := i; k < len(candidates); k++ {
-				cid := candidates[k].canvasNodeID
-				statuses[statusIdxByID[cid]].Status = "skipped"
-				edgeStatuses[inEdgeIdxByID[cid]].Status = "skipped"
-				edgeStatuses[outEdgeIdxByID[cid]].Status = "skipped"
-			}
-			firstFailErr = "测试已取消"
-			break
-		}
+	jobs := make(chan int, len(candidates))
+	for i := range candidates {
+		jobs <- i
+	}
+	close(jobs)
 
-		var mu sync.Mutex
-		entryDialPassed := false
-		var outStart time.Time
+	var wg sync.WaitGroup
+	for w := 0; w < concurrency; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				b := candidates[idx]
+				sIdx := statusIdxByID[b.canvasNodeID]
+				inIdx := inEdgeIdxByID[b.canvasNodeID]
+				outIdx := outEdgeIdxByID[b.canvasNodeID]
 
-		statuses[sIdx].Status = "testing"
-		edgeStatuses[inIdx].Status = "testing"
-		emit(model.GraphTestProgress{
-			RunID:        opts.RunID,
-			GraphID:      cg.ID(),
-			Phase:        "step",
-			ActiveNodeID: b.canvasNodeID,
-			ActiveEdge:   edgeStatuses[inIdx].EdgeKey,
-			StepIndex:    i*2 + 1,
-			TotalSteps:   totalSteps,
-			Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
-			Edges:        cloneEdgeStatuses(edgeStatuses),
-		})
+				if err := ctx.Err(); err != nil {
+					mu.Lock()
+					if statuses[sIdx].Status == "pending" {
+						statuses[sIdx].Status = "skipped"
+						edgeStatuses[inIdx].Status = "skipped"
+						edgeStatuses[outIdx].Status = "skipped"
+					}
+					if firstFailErr == "" {
+						firstFailErr = "测试已取消"
+					}
+					mu.Unlock()
+					continue
+				}
 
-		probeEntry := &probeDirectTransport{
-			hooks: hooks,
-			onSuccess: func(ms int) {
+				entryDialPassed := false
+				var outStart time.Time
+				var branchMu sync.Mutex
+
 				mu.Lock()
-				defer mu.Unlock()
-				entryDialPassed = true
-				outStart = time.Now()
-				edgeStatuses[inIdx].Status = "passed"
-				edgeStatuses[inIdx].Latency = ms
-				edgeStatuses[inIdx].Error = ""
-				statuses[sIdx].Status = "passed"
-				statuses[sIdx].Latency = ms
-				statuses[sIdx].Error = ""
-				edgeStatuses[outIdx].Status = "testing"
+				statuses[sIdx].Status = "testing"
+				edgeStatuses[inIdx].Status = "testing"
 				emit(model.GraphTestProgress{
 					RunID:        opts.RunID,
 					GraphID:      cg.ID(),
 					Phase:        "step",
-					ActiveNodeID: model.GraphExitNodeID,
-					ActiveEdge:   edgeStatuses[outIdx].EdgeKey,
-					StepIndex:    i*2 + 2,
+					ActiveNodeID: b.canvasNodeID,
+					ActiveEdge:   edgeStatuses[inIdx].EdgeKey,
+					StepIndex:    completedSteps + 1,
 					TotalSteps:   totalSteps,
 					Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
 					Edges:        cloneEdgeStatuses(edgeStatuses),
 				})
-			},
-		}
+				mu.Unlock()
 
-		td := &transportDialer{
-			id:        cg.ID(),
-			name:      cg.Name(),
-			protocol:  b.unit.Kind(),
-			transport: b.unit.Wrap(probeEntry),
-		}
-		bCtx, bTrace := WithDialTrace(WithBranchOverrides(ctx, opts.BranchOverrides))
-		bRes := testLatencyWithMethod(bCtx, td, method, testURL, timeout)
+				probeEntry := &probeDirectTransport{
+					hooks: hooks,
+					onSuccess: func(ms int) {
+						branchMu.Lock()
+						entryDialPassed = true
+						outStart = time.Now()
+						branchMu.Unlock()
 
-		mu.Lock()
-		if bRes.Latency > 0 {
-			b.failUntil.Store(0)
-			if !testAllSelected && overrideID == "" {
-				lb.activeID.Store(b.canvasNodeID)
-				lb.activeTgt.Store(b.targetID)
-			}
-			statuses[sIdx].Status = "passed"
-			statuses[sIdx].Latency = bRes.Latency
-			statuses[sIdx].Error = ""
-
-			if !entryDialPassed {
-				edgeStatuses[inIdx].Status = "passed"
-				edgeStatuses[inIdx].Latency = bRes.Latency
-				edgeStatuses[inIdx].Error = ""
-				edgeStatuses[outIdx].Status = "passed"
-				edgeStatuses[outIdx].Latency = 1
-				edgeStatuses[outIdx].Error = ""
-			} else {
-				outMs := int(time.Since(outStart).Milliseconds())
-				if outMs < 1 {
-					outMs = 1
+						mu.Lock()
+						edgeStatuses[inIdx].Status = "passed"
+						edgeStatuses[inIdx].Latency = ms
+						edgeStatuses[inIdx].Error = ""
+						statuses[sIdx].Status = "passed"
+						statuses[sIdx].Latency = ms
+						statuses[sIdx].Error = ""
+						edgeStatuses[outIdx].Status = "testing"
+						completedSteps++
+						emit(model.GraphTestProgress{
+							RunID:        opts.RunID,
+							GraphID:      cg.ID(),
+							Phase:        "step",
+							ActiveNodeID: model.GraphExitNodeID,
+							ActiveEdge:   edgeStatuses[outIdx].EdgeKey,
+							StepIndex:    completedSteps,
+							TotalSteps:   totalSteps,
+							Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
+							Edges:        cloneEdgeStatuses(edgeStatuses),
+						})
+						mu.Unlock()
+					},
 				}
-				edgeStatuses[outIdx].Status = "passed"
-				edgeStatuses[outIdx].Latency = outMs
-				edgeStatuses[outIdx].Error = ""
-			}
 
-			keys := append(bTrace.NodeKeys(), cg.ID()+":"+b.canvasNodeID)
-			for _, nk := range bTrace.NodeKeys() {
-				gid, nid, ok := splitNodeKey(nk)
-				if ok && gid != cg.ID() {
-					nestedStatuses[nk] = model.GraphNodeTestStatus{
-						GraphID: gid,
-						NodeID:  nid,
-						NodeKey: nk,
-						Status:  "passed",
-						Latency: bRes.Latency,
+				td := &transportDialer{
+					id:        cg.ID(),
+					name:      cg.Name(),
+					protocol:  b.unit.Kind(),
+					transport: b.unit.Wrap(probeEntry),
+				}
+				bCtx, bTrace := WithDialTrace(WithBranchOverrides(ctx, opts.BranchOverrides))
+				bRes := testLatencyWithMethod(bCtx, td, method, testURL, timeout)
+
+				branchMu.Lock()
+				didEntryPass := entryDialPassed
+				outStartTime := outStart
+				branchMu.Unlock()
+
+				testedAt := time.Now().Unix()
+
+				mu.Lock()
+				if !didEntryPass {
+					completedSteps += 2
+				} else {
+					completedSteps++
+				}
+
+				if bRes.Latency > 0 {
+					b.failUntil.Store(0)
+					if unrestrictedLB && b.unit.Kind() == model.CanvasNodeKindProxy && b.targetID != "" && b.targetID != "DIRECT" && b.targetID != "REJECT" {
+						cg.registry.SetNodeLatency(b.targetID, bRes.Latency, "", testedAt)
+					}
+					statuses[sIdx].Status = "passed"
+					statuses[sIdx].Latency = bRes.Latency
+					statuses[sIdx].Error = ""
+
+					if !didEntryPass {
+						edgeStatuses[inIdx].Status = "passed"
+						edgeStatuses[inIdx].Latency = bRes.Latency
+						edgeStatuses[inIdx].Error = ""
+						edgeStatuses[outIdx].Status = "passed"
+						edgeStatuses[outIdx].Latency = 1
+						edgeStatuses[outIdx].Error = ""
+					} else {
+						outMs := int(time.Since(outStartTime).Milliseconds())
+						if outMs < 1 {
+							outMs = 1
+						}
+						edgeStatuses[outIdx].Status = "passed"
+						edgeStatuses[outIdx].Latency = outMs
+						edgeStatuses[outIdx].Error = ""
+					}
+
+					keys := append(bTrace.NodeKeys(), cg.ID()+":"+b.canvasNodeID)
+					for _, nk := range bTrace.NodeKeys() {
+						gid, nid, ok := splitNodeKey(nk)
+						if ok && gid != cg.ID() {
+							nestedStatuses[nk] = model.GraphNodeTestStatus{
+								GraphID: gid,
+								NodeID:  nid,
+								NodeKey: nk,
+								Status:  "passed",
+								Latency: bRes.Latency,
+							}
+						}
+					}
+
+					if bestLatency == 0 || bRes.Latency < bestLatency {
+						bestLatency = bRes.Latency
+						bestBranch = b
+						bestTracePath = bTrace.FormatPath()
+						bestTraceKeys = keys
+					}
+
+					emit(model.GraphTestProgress{
+						RunID:        opts.RunID,
+						GraphID:      cg.ID(),
+						Phase:        "step",
+						ActiveNodeID: b.canvasNodeID,
+						ActiveEdge:   edgeStatuses[outIdx].EdgeKey,
+						StepIndex:    completedSteps,
+						TotalSteps:   totalSteps,
+						Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
+						Edges:        cloneEdgeStatuses(edgeStatuses),
+					})
+					mu.Unlock()
+					continue
+				}
+
+				// Branch failed.
+				errMsg := bRes.Error
+				if errMsg == "" {
+					errMsg = "连接超时"
+				}
+				if unrestrictedLB {
+					b.failUntil.Store(testedAt + lbFailCooldownSecs)
+					if b.unit.Kind() == model.CanvasNodeKindProxy && b.targetID != "" && b.targetID != "DIRECT" && b.targetID != "REJECT" {
+						cg.registry.SetNodeLatency(b.targetID, -1, errMsg, testedAt)
 					}
 				}
-			}
-
-			if bestLatency == 0 || bRes.Latency < bestLatency {
-				bestLatency = bRes.Latency
-				bestTracePath = bTrace.FormatPath()
-				bestTraceKeys = keys
-			}
-
-			// In failover mode (auto or single override), stop at first healthy branch.
-			if !testAllSelected {
-				for k := i + 1; k < len(candidates); k++ {
-					cid := candidates[k].canvasNodeID
-					statuses[statusIdxByID[cid]].Status = "skipped"
-					edgeStatuses[inEdgeIdxByID[cid]].Status = "skipped"
-					edgeStatuses[outEdgeIdxByID[cid]].Status = "skipped"
+				statuses[sIdx].Status = "failed"
+				statuses[sIdx].Latency = -1
+				statuses[sIdx].Error = errMsg
+				activeFailEdge := edgeStatuses[inIdx].EdgeKey
+				if !didEntryPass {
+					edgeStatuses[inIdx].Status = "failed"
+					edgeStatuses[inIdx].Latency = -1
+					edgeStatuses[inIdx].Error = errMsg
+					edgeStatuses[outIdx].Status = "skipped"
+				} else {
+					edgeStatuses[outIdx].Status = "failed"
+					edgeStatuses[outIdx].Latency = -1
+					edgeStatuses[outIdx].Error = errMsg
+					activeFailEdge = edgeStatuses[outIdx].EdgeKey
 				}
+
+				if f := bTrace.FirstFailure(); f != nil && f.GraphID != "" && f.NodeID != "" && f.GraphID != cg.ID() {
+					fKey := f.GraphID + ":" + f.NodeID
+					nestedStatuses[fKey] = model.GraphNodeTestStatus{
+						GraphID: f.GraphID,
+						NodeID:  f.NodeID,
+						NodeKey: fKey,
+						Label:   f.Label,
+						Status:  "failed",
+						Latency: -1,
+						Error:   f.Error,
+					}
+				}
+				if firstFailID == "" {
+					firstFailID = b.canvasNodeID
+					firstFailKey = cg.ID() + ":" + b.canvasNodeID
+					firstFailErr = fmt.Sprintf("分支「%s」连接失败: %s", b.unit.Label(), errMsg)
+				}
+
+				emit(model.GraphTestProgress{
+					RunID:        opts.RunID,
+					GraphID:      cg.ID(),
+					Phase:        "step",
+					ActiveNodeID: b.canvasNodeID,
+					ActiveEdge:   activeFailEdge,
+					StepIndex:    completedSteps,
+					TotalSteps:   totalSteps,
+					Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
+					Edges:        cloneEdgeStatuses(edgeStatuses),
+				})
+				mu.Unlock()
 			}
+		}()
+	}
+	wg.Wait()
 
-			emit(model.GraphTestProgress{
-				RunID:        opts.RunID,
-				GraphID:      cg.ID(),
-				Phase:        "step",
-				ActiveNodeID: b.canvasNodeID,
-				ActiveEdge:   edgeStatuses[outIdx].EdgeKey,
-				StepIndex:    i*2 + 2,
-				TotalSteps:   totalSteps,
-				Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
-				Edges:        cloneEdgeStatuses(edgeStatuses),
-			})
-			mu.Unlock()
-
-			if !testAllSelected {
-				break
-			}
-			continue
-		}
-
-		// Branch failed.
-		errMsg := bRes.Error
-		if errMsg == "" {
-			errMsg = "连接超时"
-		}
-		if overrideID == "" && !testAllSelected {
-			b.failUntil.Store(time.Now().Unix() + lbFailCooldownSecs)
-		}
-		statuses[sIdx].Status = "failed"
-		statuses[sIdx].Latency = -1
-		statuses[sIdx].Error = errMsg
-		activeFailEdge := edgeStatuses[inIdx].EdgeKey
-		if !entryDialPassed {
-			edgeStatuses[inIdx].Status = "failed"
-			edgeStatuses[inIdx].Latency = -1
-			edgeStatuses[inIdx].Error = errMsg
-			edgeStatuses[outIdx].Status = "skipped"
-		} else {
-			edgeStatuses[outIdx].Status = "failed"
-			edgeStatuses[outIdx].Latency = -1
-			edgeStatuses[outIdx].Error = errMsg
-			activeFailEdge = edgeStatuses[outIdx].EdgeKey
-		}
-
-		if f := bTrace.FirstFailure(); f != nil && f.GraphID != "" && f.NodeID != "" && f.GraphID != cg.ID() {
-			fKey := f.GraphID + ":" + f.NodeID
-			nestedStatuses[fKey] = model.GraphNodeTestStatus{
-				GraphID: f.GraphID,
-				NodeID:  f.NodeID,
-				NodeKey: fKey,
-				Label:   f.Label,
-				Status:  "failed",
-				Latency: -1,
-				Error:   f.Error,
-			}
-		}
-		if firstFailID == "" {
-			firstFailID = b.canvasNodeID
-			firstFailKey = cg.ID() + ":" + b.canvasNodeID
-			firstFailErr = fmt.Sprintf("分支「%s」连接失败: %s", b.unit.Label(), errMsg)
-		}
-
-		emit(model.GraphTestProgress{
-			RunID:        opts.RunID,
-			GraphID:      cg.ID(),
-			Phase:        "step",
-			ActiveNodeID: b.canvasNodeID,
-			ActiveEdge:   activeFailEdge,
-			StepIndex:    i*2 + 2,
-			TotalSteps:   totalSteps,
-			Nodes:        cloneNodeStatuses(statuses, nestedStatuses),
-			Edges:        cloneEdgeStatuses(edgeStatuses),
-		})
-		mu.Unlock()
+	if unrestrictedLB && bestBranch != nil {
+		lb.SetActiveBranch(bestBranch.canvasNodeID, bestBranch.targetID)
 	}
 
 	allStatuses := cloneNodeStatuses(statuses, nestedStatuses)
@@ -1248,6 +1292,10 @@ func testLBGraphWithOptions(
 		res.Status = "online"
 		res.TracePath = bestTracePath
 		res.TraceNodes = bestTraceKeys
+		if bestBranch != nil {
+			res.ActiveNodeID = bestBranch.canvasNodeID
+			res.ActiveTargetID = bestBranch.targetID
+		}
 	} else {
 		res.Latency = -1
 		res.Status = "timeout"

@@ -126,6 +126,7 @@ export interface GraphProbeConfig {
   url?: string;
   intervalSec?: number;
   timeoutSec?: number;
+  concurrency?: number;
 }
 
 export interface LoadBalanceConfig {
@@ -191,6 +192,7 @@ export interface GraphTestOptions {
   method?: 'http' | 'tcp' | string;
   testUrl?: string;
   timeoutSec?: number;
+  concurrency?: number;
   stopAtNodeId?: string;
   selectedNodeIds?: string[];
   branchOverrides?: Record<string, string>;
@@ -201,6 +203,7 @@ export interface GraphNodeTestStatus {
   graphId: string;
   nodeId: string;
   nodeKey: string;
+  targetId?: string;
   label?: string;
   status: 'pending' | 'testing' | 'passed' | 'failed' | 'skipped' | string;
   latency?: number;
@@ -236,6 +239,8 @@ export interface GraphTestResult {
   latency: number;
   status: string;
   error?: string;
+  activeNodeId?: string;
+  activeTargetId?: string;
   tracePath?: string;
   traceNodes?: string[];
   failedNodeId?: string;
