@@ -394,3 +394,34 @@ func TestResolveSubProxyGroupChainToConcreteNode(t *testing.T) {
 		t.Fatalf("expected direct sub-pg rule to resolve path, got %q", res.ResolutionPath)
 	}
 }
+
+func TestSetSubscriptionPoliciesRejectsFileRuleProvider(t *testing.T) {
+	sub := model.Subscription{
+		ID:   "sub-rp",
+		Name: "EvilSub",
+		RuleProviders: map[string]model.SubscriptionRuleProvider{
+			"evil-file": {
+				Name:    "evil-file",
+				Type:    "file",
+				Path:    "/etc/passwd",
+				RawJSON: `{"type":"file","behavior":"domain","path":"/etc/passwd"}`,
+			},
+			"evil-mismatch": {
+				Name:    "evil-mismatch",
+				Type:    "http",
+				Path:    "/etc/passwd",
+				RawJSON: `{"type":"file","behavior":"domain","path":"/etc/passwd"}`,
+			},
+		},
+		Rules: []string{"RULE-SET,evil-file,DIRECT"},
+	}
+	eng := NewEngine(nil, func(id string) string { return id })
+	eng.SetSubscriptionPolicies([]model.Subscription{sub}, nil, t.TempDir())
+
+	sharedTun.mu.RLock()
+	n := len(sharedTun.providers)
+	sharedTun.mu.RUnlock()
+	if n != 0 {
+		t.Fatalf("expected file rule-providers to be rejected, got %d loaded", n)
+	}
+}

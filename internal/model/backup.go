@@ -24,8 +24,9 @@ type BackupTarget struct {
 	S3Bucket    string `json:"s3Bucket,omitempty"`
 	S3Prefix    string `json:"s3Prefix,omitempty"`
 	S3AccessKey string `json:"s3AccessKey,omitempty"`
-	S3SecretKey string `json:"s3SecretKey,omitempty"`
-	S3PathStyle bool   `json:"s3PathStyle,omitempty"`
+	S3SecretKey        string `json:"s3SecretKey,omitempty"`
+	S3PathStyle        bool   `json:"s3PathStyle,omitempty"`
+	EncryptionPassword string `json:"encryptionPassword,omitempty"`
 
 	// Retention & sync status metadata
 	KeepCount      int    `json:"keepCount,omitempty"`

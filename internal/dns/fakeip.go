@@ -39,13 +39,19 @@ func NewFakeIPPool(cidrStr string, maxSize int) (*FakeIPPool, error) {
 		return nil, fmt.Errorf("fake-ip pool requires IPv4 CIDR, got %q", cidrStr)
 	}
 	masked := pfx.Masked()
-	if maxSize <= 0 {
-		maxSize = 65535
-	}
-	// Reserve .0 (network), .1 (gateway/DNS), .2 if available start at .10 or .2
-	start := masked.Addr().Next().Next()
+	// Reserve .0 (network), .1 (TUN gateway), .2 (TUN DNS server); start at .3.
+	start := masked.Addr().Next().Next().Next()
 	if !masked.Contains(start) {
 		start = masked.Addr()
+	}
+	usable := (uint64(1) << (32 - masked.Bits()))
+	if usable > 4 {
+		usable -= 4
+	} else {
+		usable = 1
+	}
+	if maxSize <= 0 || uint64(maxSize) > usable {
+		maxSize = int(usable)
 	}
 	return &FakeIPPool{
 		prefix:   masked,
@@ -78,7 +84,7 @@ func (p *FakeIPPool) Allocate(domain string) (netip.Addr, error) {
 		return entry.ip, nil
 	}
 
-	if len(p.byDomain) >= p.maxSize && len(p.order) > 0 {
+	for len(p.byDomain) >= p.maxSize && len(p.order) > 0 {
 		oldest := p.order[0]
 		p.order = p.order[1:]
 		if oldEntry, ok := p.byDomain[oldest]; ok {
@@ -88,15 +94,26 @@ func (p *FakeIPPool) Allocate(domain string) (netip.Addr, error) {
 		}
 	}
 
+	start := p.prefix.Addr().Next().Next().Next()
+	if !p.prefix.Contains(start) {
+		start = p.prefix.Addr()
+	}
 	candidate := p.next
+	if !p.prefix.Contains(candidate) {
+		candidate = start
+	}
 	var assigned netip.Addr
 	for i := 0; i < p.maxSize+16; i++ {
 		if !p.prefix.Contains(candidate) {
-			candidate = p.prefix.Addr().Next().Next()
+			candidate = start
 		}
-		if _, used := p.byIP[candidate]; !used {
+		if _, used := p.byIP[candidate]; !used && p.prefix.Contains(candidate) {
 			assigned = candidate
-			p.next = candidate.Next()
+			next := candidate.Next()
+			if !p.prefix.Contains(next) {
+				next = start
+			}
+			p.next = next
 			break
 		}
 		candidate = candidate.Next()
@@ -149,7 +166,11 @@ func (p *FakeIPPool) Clear() {
 	p.byDomain = make(map[string]*fakeEntry)
 	p.byIP = make(map[netip.Addr]string)
 	p.order = nil
-	p.next = p.prefix.Addr().Next().Next()
+	start := p.prefix.Addr().Next().Next().Next()
+	if !p.prefix.Contains(start) {
+		start = p.prefix.Addr()
+	}
+	p.next = start
 }
 
 // Entries lists all active Fake-IP mappings formatted for the UI cache table.

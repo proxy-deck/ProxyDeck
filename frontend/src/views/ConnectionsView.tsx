@@ -910,7 +910,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 <button
                   type="button"
                   title={t('conn.hideProcess', { process: log.process })}
-                  onClick={() => hideLogProcess(log.process)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    hideLogProcess(log.process);
+                  }}
                   aria-label={t('conn.hideProcessAria', { process: log.process })}
                   className="inline-flex items-center justify-center rounded p-0.5 opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 cursor-pointer transition-opacity shrink-0"
                   style={{ color: 'inherit', background: 'none', border: 0 }}

@@ -208,3 +208,32 @@ func TestSOCKS5HTTPChainLoadBalanceAndLatency(t *testing.T) {
 		t.Fatalf("expected online latency result, got %+v", res)
 	}
 }
+
+func TestCyclicProxyGroupsDoNotStackOverflow(t *testing.T) {
+	reg := NewRegistry(NewOutboundHooks())
+	groupA := NewSelectorDialer("grp-a", "GroupA", []string{"grp-b"}, "grp-b", reg)
+	groupB := NewFallbackDialer("grp-b", "GroupB", []string{"grp-a"}, reg)
+	groupC := NewLoadBalanceDialer("grp-c", "GroupC", "round-robin", []string{"grp-a"}, reg)
+
+	reg.mu.Lock()
+	reg.dialers["grp-a"] = groupA
+	reg.dialers["grp-b"] = groupB
+	reg.dialers["grp-c"] = groupC
+	reg.mu.Unlock()
+
+	if groupA.SupportUDP() {
+		t.Fatalf("expected cyclic SupportUDP to return false")
+	}
+	if groupB.SupportUDP() {
+		t.Fatalf("expected cyclic SupportUDP to return false")
+	}
+	if groupC.SupportUDP() {
+		t.Fatalf("expected cyclic SupportUDP to return false")
+	}
+	if _, err := groupA.DialContext(context.Background(), "tcp", "127.0.0.1:1"); err == nil {
+		t.Fatalf("expected cyclic DialContext to fail cleanly")
+	}
+	if _, err := groupC.ListenPacket(context.Background(), "127.0.0.1:1"); err == nil {
+		t.Fatalf("expected cyclic ListenPacket to fail cleanly")
+	}
+}

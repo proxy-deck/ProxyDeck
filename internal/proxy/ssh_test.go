@@ -5,9 +5,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,7 +162,23 @@ func (s *mockSSHServer) Close() {
 	s.dropAllConnections()
 }
 
+func useTempKnownHosts(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "ssh_known_hosts")
+	sshKnownHostsMu.Lock()
+	prev := sshKnownHostsPathOverride
+	sshKnownHostsPathOverride = p
+	sshKnownHostsMu.Unlock()
+	t.Cleanup(func() {
+		sshKnownHostsMu.Lock()
+		sshKnownHostsPathOverride = prev
+		sshKnownHostsMu.Unlock()
+	})
+	return p
+}
+
 func TestSSHPersistentPoolDirectChainedAndRebuild(t *testing.T) {
+	useTempKnownHosts(t)
 	echoAddr, stopEcho := startEchoServer(t)
 	defer stopEcho()
 
@@ -362,6 +381,7 @@ func TestSSHPersistentPoolDirectChainedAndRebuild(t *testing.T) {
 }
 
 func TestSSHKeepaliveAndServerDropRecovery(t *testing.T) {
+	useTempKnownHosts(t)
 	echoAddr, stopEcho := startEchoServer(t)
 	defer stopEcho()
 
@@ -410,5 +430,118 @@ func TestSSHKeepaliveAndServerDropRecovery(t *testing.T) {
 	assertEcho(t, d, echoAddr)
 	if got := sshSrv.handshakes.Load(); got != 2 {
 		t.Fatalf("expected transparent reconnect with 2nd handshake after drop, got %d", got)
+	}
+}
+
+func TestSSHKeyAuthDoesNotFallbackToPassword(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	const passphrase = "my-key-passphrase"
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte(passphrase))
+	if err != nil {
+		t.Fatalf("marshal encrypted key: %v", err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatalf("write key file: %v", err)
+	}
+	d := NewSSHDialer(model.ProxyNode{
+		ID:             "ssh-key",
+		Name:           "KeyOnly",
+		Protocol:       "SSH",
+		Host:           "127.0.0.1",
+		Port:           22,
+		Username:       "root",
+		AuthType:       "PrivateKey",
+		PrivateKeyPath: keyPath,
+		Password:       passphrase,
+	}, nil)
+	cfg, err := d.buildSSHConfig()
+	if err != nil {
+		t.Fatalf("buildSSHConfig: %v", err)
+	}
+	if len(cfg.Auth) != 1 {
+		t.Fatalf("expected only 1 auth method (publickey, no password fallback), got %d", len(cfg.Auth))
+	}
+}
+
+func startMockSSHServerAtAddr(t *testing.T, addr, password string) *mockSSHServer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ssh host key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("ssh signer: %v", err)
+	}
+	cfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if string(pass) == password {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("invalid password")
+		},
+	}
+	cfg.AddHostKey(signer)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("listen mock ssh on %s: %v", addr, err)
+	}
+	h, pStr, _ := net.SplitHostPort(ln.Addr().String())
+	p, _ := strconv.Atoi(pStr)
+	srv := &mockSSHServer{host: h, port: p, ln: ln}
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go srv.handleConn(raw, cfg)
+		}
+	}()
+	return srv
+}
+
+func TestSSHTOFUAndMITMRejection(t *testing.T) {
+	useTempKnownHosts(t)
+	echoAddr, stopEcho := startEchoServer(t)
+	defer stopEcho()
+
+	srv1 := startMockSSHServerAtAddr(t, "127.0.0.1:0", "secret")
+	addr := srv1.ln.Addr().String()
+	node := model.ProxyNode{
+		ID:       "ssh-tofu",
+		Name:     "SSH-TOFU",
+		Protocol: "SSH",
+		Host:     srv1.host,
+		Port:     srv1.port,
+		Username: "root",
+		Password: "secret",
+		AuthType: "Password",
+	}
+
+	// First connect records host key (TOFU).
+	d1 := NewSSHDialer(node, NewOutboundHooks())
+	assertEcho(t, d1, echoAddr)
+	_ = d1.Close()
+
+	// Second connect with the same server succeeds.
+	d2 := NewSSHDialer(node, NewOutboundHooks())
+	assertEcho(t, d2, echoAddr)
+	_ = d2.Close()
+
+	// Restart a different server (new host key) on the exact same host:port -> MITM must be rejected.
+	srv1.Close()
+	srv2 := startMockSSHServerAtAddr(t, addr, "secret")
+	defer srv2.Close()
+
+	d3 := NewSSHDialer(node, NewOutboundHooks())
+	defer func() { _ = d3.Close() }()
+	_, err := d3.DialContext(context.Background(), "tcp", echoAddr)
+	if err == nil || !strings.Contains(err.Error(), "host key mismatch") {
+		t.Fatalf("expected SSH host key mismatch error on changed key, got %v", err)
 	}
 }

@@ -524,6 +524,7 @@ export interface BackupTarget {
   s3AccessKey?: string;
   s3SecretKey?: string;
   s3PathStyle?: boolean;
+  encryptionPassword?: string;
   keepCount?: number;
   lastSyncAt?: string;
   lastSyncAction?: 'uploaded' | 'restored' | 'error' | string;

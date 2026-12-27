@@ -34,8 +34,26 @@ func (e *Engine) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.
 	// payload aliases the gVisor receive buffer, which is released and zeroed as
 	// soon as this callback returns; copy it before handing off to the goroutine.
 	query := append([]byte(nil), payload...)
+	e.mu.Lock()
+	ctx := e.runCtx
+	sem := e.dnsSem
+	e.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		default:
+			slog.Warn("TUN DNS concurrency limit reached, dropping query")
+			return
+		}
+	}
 	go func() {
-		reply, err := e.dns.HandleDNS(context.Background(), query)
+		if sem != nil {
+			defer func() { <-sem }()
+		}
+		reply, err := e.dns.HandleDNS(ctx, query)
 		if err != nil || len(reply) == 0 {
 			return
 		}
@@ -255,7 +273,16 @@ func (e *Engine) NewPacketConnectionEx(ctx context.Context, pc N.PacketConn, sou
 
 		dialer, ok := e.registry.Get(target)
 		if !ok || !dialer.SupportUDP() {
-			dialer, _ = e.registry.Get("DIRECT")
+			if target != "DIRECT" {
+				slog.Warn("TUN UDP blocked: selected proxy does not support UDP", "process", procName, "pid", pid, "target", target, "domain", domain, "port", destination.Port)
+				closeErr = proxy.ErrRejected
+				return
+			}
+			dialer, ok = e.registry.Get("DIRECT")
+			if !ok {
+				closeErr = proxy.ErrRejected
+				return
+			}
 		}
 		isDirect := dialer == nil || dialer.ID() == "DIRECT"
 

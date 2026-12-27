@@ -79,6 +79,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<BackupSnapshotInfo[]>([]);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const loadReqIdRef = React.useRef(0);
 
   useEffect(() => {
     if (open && target) {
@@ -90,15 +91,20 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const loadSnapshots = async (targetId: string) => {
     if (!isWailsRuntime() || !targetId) return;
+    const reqId = ++loadReqIdRef.current;
     setLoadingSnapshots(true);
     try {
       const list = await api.backup.listSnapshots(targetId);
+      if (loadReqIdRef.current !== reqId) return;
       setSnapshots(list);
     } catch (err) {
+      if (loadReqIdRef.current !== reqId) return;
       const msg = err instanceof Error ? err.message : String(err);
       message.error(t('backup.listFailed', { error: msg }));
     } finally {
-      setLoadingSnapshots(false);
+      if (loadReqIdRef.current === reqId) {
+        setLoadingSnapshots(false);
+      }
     }
   };
 
@@ -412,6 +418,23 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           </div>
         </div>
       )}
+
+      <div className="border-t border-black/[0.05] dark:border-white/[0.06] pt-3 space-y-2.5">
+        <div>
+          <div className="mb-1.5" style={{ color: token.colorTextSecondary }}>
+            {t('backup.encryptionPassword')}
+          </div>
+          <Input.Password
+            value={draft.encryptionPassword || ''}
+            onChange={(e) => setDraft({ ...draft, encryptionPassword: e.target.value })}
+            placeholder={t('backup.encryptionPasswordPlaceholder')}
+            className="font-mono"
+          />
+          <div className="text-[11px] mt-1" style={{ color: token.colorTextTertiary }}>
+            {t('backup.encryptionPasswordHint')}
+          </div>
+        </div>
+      </div>
 
       <div className="border-t border-black/[0.05] dark:border-white/[0.06] pt-3 space-y-2.5">
         <div className="flex items-center justify-between gap-3">

@@ -253,7 +253,7 @@ func (t *DialTrace) RecordNodeKey(graphID, nodeID string) {
 
 // RecordFailure records the first failure encountered on a hop during this dial.
 func (t *DialTrace) RecordFailure(graphID, graphName, nodeID, label, errMsg string) {
-	if t == nil || t.failure != nil {
+	if t == nil {
 		return
 	}
 	t.mu.Lock()

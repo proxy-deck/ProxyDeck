@@ -177,14 +177,40 @@ func normalizeTarget(t model.BackupTarget) model.BackupTarget {
 	return t
 }
 
-// ListTargets returns all configured (or default placeholder) backup targets.
+// MaskedSecretSentinel replaces stored secret values in API responses and events
+// so plaintext credentials never leak to the WebView.
+const MaskedSecretSentinel = "••••••••"
+
+func maskTargetSecrets(t model.BackupTarget) model.BackupTarget {
+	if t.S3SecretKey != "" {
+		t.S3SecretKey = MaskedSecretSentinel
+	}
+	if t.EncryptionPassword != "" {
+		t.EncryptionPassword = MaskedSecretSentinel
+	}
+	return t
+}
+
+func maskTargetsSecrets(list []model.BackupTarget) []model.BackupTarget {
+	out := make([]model.BackupTarget, len(list))
+	for i, t := range list {
+		out[i] = maskTargetSecrets(t)
+	}
+	return out
+}
+
+// ListTargets returns all configured (or default placeholder) backup targets with secrets masked.
 func (s *BackupService) ListTargets() ([]model.BackupTarget, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.loadTargetsLocked()
+	targets, err := s.loadTargetsLocked()
+	if err != nil {
+		return nil, err
+	}
+	return maskTargetsSecrets(targets), nil
 }
 
-// SaveTarget creates or updates a backup target and returns the updated list.
+// SaveTarget creates or updates a backup target and returns the updated masked list.
 func (s *BackupService) SaveTarget(target model.BackupTarget) ([]model.BackupTarget, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -201,6 +227,31 @@ func (s *BackupService) SaveTarget(target model.BackupTarget) ([]model.BackupTar
 	if target.ID == "" {
 		target.ID = fmt.Sprintf("%s-%d", target.Provider, time.Now().UnixMilli())
 	}
+
+	existingIdx := -1
+	for i := range targets {
+		if targets[i].ID == target.ID {
+			existingIdx = i
+			break
+		}
+	}
+	if existingIdx >= 0 {
+		// Preserve stored secrets when the UI sends back the masked sentinel.
+		if target.S3SecretKey == MaskedSecretSentinel {
+			target.S3SecretKey = targets[existingIdx].S3SecretKey
+		}
+		if target.EncryptionPassword == MaskedSecretSentinel {
+			target.EncryptionPassword = targets[existingIdx].EncryptionPassword
+		}
+	} else {
+		if target.S3SecretKey == MaskedSecretSentinel {
+			target.S3SecretKey = ""
+		}
+		if target.EncryptionPassword == MaskedSecretSentinel {
+			target.EncryptionPassword = ""
+		}
+	}
+
 	if target.Provider == model.BackupProviderICloud {
 		target.Configured = true
 	} else {
@@ -210,32 +261,26 @@ func (s *BackupService) SaveTarget(target model.BackupTarget) ([]model.BackupTar
 		target.Enabled = false
 	}
 
-	found := false
-	for i := range targets {
-		if targets[i].ID == target.ID {
-			// Preserve sync metadata if not overwritten by caller.
-			if target.LastSyncAt == "" {
-				target.LastSyncAt = targets[i].LastSyncAt
-			}
-			if target.LastSyncAction == "" {
-				target.LastSyncAction = targets[i].LastSyncAction
-			}
-			if target.LastSyncError == "" {
-				target.LastSyncError = targets[i].LastSyncError
-			}
-			targets[i] = target
-			found = true
-			break
+	if existingIdx >= 0 {
+		// Preserve sync metadata if not overwritten by caller.
+		if target.LastSyncAt == "" {
+			target.LastSyncAt = targets[existingIdx].LastSyncAt
 		}
-	}
-	if !found {
+		if target.LastSyncAction == "" {
+			target.LastSyncAction = targets[existingIdx].LastSyncAction
+		}
+		if target.LastSyncError == "" {
+			target.LastSyncError = targets[existingIdx].LastSyncError
+		}
+		targets[existingIdx] = target
+	} else {
 		targets = append(targets, target)
 	}
 
 	if err := s.db.SaveBackupTargets(targets); err != nil {
 		return nil, err
 	}
-	return targets, nil
+	return maskTargetsSecrets(targets), nil
 }
 
 // ToggleTarget enables or disables a configured backup target.
@@ -267,7 +312,7 @@ func (s *BackupService) ToggleTarget(id string, enabled bool) ([]model.BackupTar
 	if err := s.db.SaveBackupTargets(targets); err != nil {
 		return nil, err
 	}
-	return targets, nil
+	return maskTargetsSecrets(targets), nil
 }
 
 // DeleteTarget removes a backup target by ID.
@@ -292,14 +337,21 @@ func (s *BackupService) DeleteTarget(id string) ([]model.BackupTarget, error) {
 		return nil, err
 	}
 	if len(next) == 0 {
-		return defaultBackupTargets(), nil
+		return maskTargetsSecrets(defaultBackupTargets()), nil
 	}
-	return next, nil
+	return maskTargetsSecrets(next), nil
 }
 
 // TestTarget tests connectivity and permissions using the provided target settings.
 func (s *BackupService) TestTarget(target model.BackupTarget) error {
 	target = normalizeTarget(target)
+	if target.ID != "" && target.S3SecretKey == MaskedSecretSentinel {
+		if existing, err := s.findTarget(target.ID); err == nil {
+			target.S3SecretKey = existing.S3SecretKey
+		} else {
+			return err
+		}
+	}
 	p, err := backup.NewProvider(target)
 	if err != nil {
 		return err
@@ -349,7 +401,7 @@ func (s *BackupService) updateTargetSyncStatus(id, action, syncErr string) {
 			slog.Warn("persist backup sync status failed", "target_id", id, "error", err)
 		}
 		if s.eventEmitter != nil {
-			s.eventEmitter("backup:updated", targets)
+			s.eventEmitter("backup:updated", maskTargetsSecrets(targets))
 		}
 	}
 }
@@ -367,7 +419,7 @@ func (s *BackupService) UploadBackup(targetID string) (model.BackupSnapshotInfo,
 	}
 
 	now := time.Now()
-	data, err := backup.EncodeEnvelope(s.store.Get(), now)
+	data, err := backup.EncodeEnvelopeEncrypted(s.store.Get(), now, target.EncryptionPassword)
 	if err != nil {
 		s.updateTargetSyncStatus(targetID, "error", err.Error())
 		return model.BackupSnapshotInfo{}, err
@@ -434,14 +486,37 @@ func (s *BackupService) RestoreBackup(targetID string, key string) (model.Config
 		s.updateTargetSyncStatus(targetID, "error", err.Error())
 		return model.Config{}, err
 	}
-	env, err := backup.DecodeEnvelope(raw)
+	env, err := backup.DecodeEnvelopeWithPassword(raw, target.EncryptionPassword)
 	if err != nil {
 		s.updateTargetSyncStatus(targetID, "error", err.Error())
 		return model.Config{}, err
 	}
+	if err := model.DetectGraphCycles(env.Config.ProxyGraphs); err != nil {
+		err = fmt.Errorf("备份配置包含循环引用的代理编排：%w", err)
+		s.updateTargetSyncStatus(targetID, "error", err.Error())
+		return model.Config{}, err
+	}
+	prevCfg := s.store.Get()
 	if err := s.store.Save(env.Config); err != nil {
 		s.updateTargetSyncStatus(targetID, "error", err.Error())
 		return model.Config{}, err
+	}
+	// Persist restored subscription rule patches to disk and clean up removed ones.
+	restoredSubIDs := make(map[string]bool, len(env.Config.Subscriptions))
+	for _, sub := range env.Config.Subscriptions {
+		restoredSubIDs[sub.ID] = true
+		if sub.RulePatch != nil && !sub.RulePatch.IsEmpty() {
+			if _, err := s.store.SaveRulePatch(sub.ID, *sub.RulePatch); err != nil {
+				slog.Warn("restore subscription rule patch failed", "sub_id", sub.ID, "error", err)
+			}
+		} else {
+			_ = s.store.DeleteRulePatch(sub.ID)
+		}
+	}
+	for _, oldSub := range prevCfg.Subscriptions {
+		if !restoredSubIDs[oldSub.ID] {
+			_ = s.store.DeleteRulePatch(oldSub.ID)
+		}
 	}
 	restored := s.store.Get()
 

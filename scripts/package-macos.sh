@@ -64,6 +64,15 @@ elif [[ -f "${ICON_SRC}" ]]; then
   ICON_KEY=$'  <key>CFBundleIconFile</key>\n  <string>icons.icns</string>'
 fi
 
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
+ESC_APP_NAME="$(xml_escape "${APP_NAME}")"
+ESC_BUNDLE_ID="$(xml_escape "${BUNDLE_ID}")"
+ESC_VERSION="$(xml_escape "${VERSION}")"
+ESC_MIN_SYSTEM_VERSION="$(xml_escape "${MIN_SYSTEM_VERSION}")"
+
 cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -72,24 +81,24 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
   <key>CFBundleExecutable</key>
-  <string>${APP_NAME}</string>
+  <string>${ESC_APP_NAME}</string>
   <key>CFBundleIdentifier</key>
-  <string>${BUNDLE_ID}</string>
+  <string>${ESC_BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>${APP_NAME}</string>
+  <string>${ESC_APP_NAME}</string>
   <key>CFBundleDisplayName</key>
-  <string>${APP_NAME}</string>
+  <string>${ESC_APP_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>${VERSION}</string>
+  <string>${ESC_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>${VERSION}</string>
+  <string>${ESC_VERSION}</string>
 ${ICON_KEY}
   <key>LSMinimumSystemVersion</key>
-  <string>${MIN_SYSTEM_VERSION}</string>
+  <string>${ESC_MIN_SYSTEM_VERSION}</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>
@@ -101,7 +110,11 @@ ${ICON_KEY}
 PLIST
 
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "${APP_PATH}"
+  if [ -f "${RESOURCES_DIR}/proxydeck-helper" ]; then
+    codesign --force --sign - "${RESOURCES_DIR}/proxydeck-helper"
+  fi
+  codesign --force --sign - "${MACOS_DIR}/${APP_NAME}"
+  codesign --force --sign - "${APP_PATH}"
 fi
 
 echo "==> Packaged ${APP_PATH} (version ${VERSION})"

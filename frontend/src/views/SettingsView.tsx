@@ -1149,7 +1149,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
               {t('settings.saveHint')}
             </span>
-            <Button type="primary" onClick={() => onSaveSettings(settingsDraft)} className="shrink-0 self-end sm:self-auto">
+            <Button
+              type="primary"
+              onClick={() => {
+                void Promise.resolve(onSaveSettings(settingsDraft)).catch(() => {});
+              }}
+              className="shrink-0 self-end sm:self-auto"
+            >
               {t('settings.saveBtn')}
             </Button>
           </div>

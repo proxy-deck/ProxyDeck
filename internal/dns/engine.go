@@ -155,7 +155,9 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte) ([]byte, error)
 		return nil, fmt.Errorf("unpack dns query: %w", err)
 	}
 	if len(req.Question) == 0 {
-		return rawQuery, nil
+		resp := new(mdns.Msg)
+		resp.SetRcode(&req, mdns.RcodeFormatError)
+		return resp.Pack()
 	}
 	q := req.Question[0]
 	domain := strings.TrimSuffix(strings.ToLower(q.Name), ".")
@@ -180,8 +182,15 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte) ([]byte, error)
 		if router.MatchWildcard(r.Domain, domain) {
 			ip := net.ParseIP(strings.TrimSpace(r.IP))
 			if ip != nil {
+				isV4 := ip.To4() != nil
+				qMatch := q.Qtype == mdns.TypeANY || (isV4 && q.Qtype == mdns.TypeA) || (!isV4 && q.Qtype == mdns.TypeAAAA)
+				if !qMatch {
+					resp := new(mdns.Msg)
+					resp.SetReply(&req)
+					return resp.Pack()
+				}
 				resp := buildSingleIPResponse(&req, q, ip, 60)
-				e.appendLog(domain, qtypeStr,"STATIC", ip.String(), "命中固定 DNS 解析规则", int(time.Since(start).Milliseconds()))
+				e.appendLog(domain, qtypeStr, "STATIC", ip.String(), "命中固定 DNS 解析规则", int(time.Since(start).Milliseconds()))
 				return resp.Pack()
 			}
 		}
@@ -199,10 +208,12 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte) ([]byte, error)
 			resp, err := e.querySystemDirect(ctx, sysServer, rawQuery)
 			if err == nil && resp != nil {
 				replyIP := firstIPFromMsg(resp)
-				e.appendLog(domain, qtypeStr,"EXCLUDED", replyIP, fmt.Sprintf("匹配排除规则 %s → 系统本地 DNS", pat), int(time.Since(start).Milliseconds()))
+				e.appendLog(domain, qtypeStr, "EXCLUDED", replyIP, fmt.Sprintf("匹配排除规则 %s → 系统本地 DNS", pat), int(time.Since(start).Milliseconds()))
 				return resp.Pack()
 			}
-			break
+			failResp := new(mdns.Msg)
+			failResp.SetRcode(&req, mdns.RcodeServerFailure)
+			return failResp.Pack()
 		}
 	}
 
@@ -214,13 +225,16 @@ func (e *Engine) HandleDNS(ctx context.Context, rawQuery []byte) ([]byte, error)
 				return nil, err
 			}
 			resp := buildSingleIPResponse(&req, q, net.IP(fakeAddr.AsSlice()), 1)
-			e.appendLog(domain, qtypeStr,"FAKE-IP", fakeAddr.String(), "Fake-IP 分配（由代理端远端解析）", int(time.Since(start).Milliseconds()))
+			e.appendLog(domain, qtypeStr, "FAKE-IP", fakeAddr.String(), "Fake-IP 分配（由代理端远端解析）", int(time.Since(start).Milliseconds()))
 			return resp.Pack()
 		}
-		// Return empty NOERROR for AAAA/HTTPS/SVCB in Fake-IP mode to keep traffic on IPv4 Fake-IP.
-		resp := new(mdns.Msg)
-		resp.SetReply(&req)
-		return resp.Pack()
+		// Return empty NOERROR only for AAAA/HTTPS/SVCB in Fake-IP mode to keep traffic on IPv4 Fake-IP.
+		// Allow TXT/MX/SRV/PTR/etc. to proceed to upstream DoH.
+		if q.Qtype == mdns.TypeAAAA || q.Qtype == mdns.TypeHTTPS || q.Qtype == mdns.TypeSVCB {
+			resp := new(mdns.Msg)
+			resp.SetReply(&req)
+			return resp.Pack()
+		}
 	}
 
 	// Stage 4: Local DoH + smart TTL cache.

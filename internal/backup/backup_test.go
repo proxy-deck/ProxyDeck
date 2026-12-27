@@ -184,3 +184,63 @@ func TestS3ProviderMockServer(t *testing.T) {
 		t.Fatalf("Delete failed: %v", err)
 	}
 }
+
+func TestEncryptedEnvelopeRoundTripAndFailures(t *testing.T) {
+	cfg := model.Config{
+		Proxies: []model.ProxyNode{{
+			ID:       "p-secret",
+			Name:     "SecretNode",
+			Protocol: "SOCKS5",
+			Host:     "example.com",
+			Port:     1080,
+			Password: "super-secret-password",
+		}},
+	}
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+
+	enc, err := EncodeEnvelopeEncrypted(cfg, now, "correct-horse-battery-staple")
+	if err != nil {
+		t.Fatalf("EncodeEnvelopeEncrypted failed: %v", err)
+	}
+	if strings.Contains(string(enc), "super-secret-password") {
+		t.Fatalf("encrypted envelope must not contain plaintext password")
+	}
+
+	// Decrypt with right password.
+	env, err := DecodeEnvelopeWithPassword(enc, "correct-horse-battery-staple")
+	if err != nil {
+		t.Fatalf("DecodeEnvelopeWithPassword failed: %v", err)
+	}
+	if len(env.Config.Proxies) != 1 || env.Config.Proxies[0].Password != "super-secret-password" {
+		t.Fatalf("unexpected decrypted config: %+v", env.Config.Proxies)
+	}
+
+	// Wrong password fails.
+	if _, err := DecodeEnvelopeWithPassword(enc, "wrong-password"); err == nil {
+		t.Fatalf("expected wrong password to fail")
+	}
+
+	// Missing password fails.
+	if _, err := DecodeEnvelopeWithPassword(enc, ""); err == nil {
+		t.Fatalf("expected missing password to fail")
+	}
+
+	// Tampered ciphertext fails.
+	tampered := strings.Replace(string(enc), `"ciphertext": "`, `"ciphertext": "AA`, 1)
+	if _, err := DecodeEnvelopeWithPassword([]byte(tampered), "correct-horse-battery-staple"); err == nil {
+		t.Fatalf("expected tampered ciphertext to fail")
+	}
+
+	// Backwards-compatible plaintext snapshot still decodes.
+	plain, err := EncodeEnvelope(cfg, now)
+	if err != nil {
+		t.Fatalf("EncodeEnvelope failed: %v", err)
+	}
+	envPlain, err := DecodeEnvelopeWithPassword(plain, "")
+	if err != nil {
+		t.Fatalf("expected plaintext backup to decode: %v", err)
+	}
+	if len(envPlain.Config.Proxies) != 1 || envPlain.Config.Proxies[0].ID != "p-secret" {
+		t.Fatalf("unexpected plaintext decoded config: %+v", envPlain.Config.Proxies)
+	}
+}

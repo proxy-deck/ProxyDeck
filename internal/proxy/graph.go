@@ -600,6 +600,8 @@ func (u *lbUnit) orderedCandidates() []*lbBranch {
 			w := b.weight
 			if w < 1 {
 				w = 1
+			} else if w > 100 {
+				w = 100
 			}
 			for k := 0; k < w; k++ {
 				slots = append(slots, b)
@@ -726,7 +728,10 @@ func (t *lbTransport) DialTCP(ctx context.Context, addr string) (net.Conn, error
 			}
 			return nil, ErrRejected
 		}
-		if errors.Is(err, context.Canceled) {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
 		if !pinned {
@@ -1033,6 +1038,8 @@ func compileSingleGraph(g model.ProxyGraph, compiled map[string]*CompiledGraph, 
 		w := n.Weight
 		if w < 1 {
 			w = 1
+		} else if w > 100 {
+			w = 100
 		}
 		branches = append(branches, &lbBranch{
 			canvasNodeID: n.ID,

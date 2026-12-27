@@ -140,7 +140,22 @@ func (e *Engine) SetSubscriptionPolicies(subs []model.Subscription, nodes []mode
 					mapping["interval"] = rp.Interval
 				}
 			}
-			if homeDir != "" && rp.Type == "http" {
+			// Never allow untrusted local file paths from subscriptions.
+			delete(mapping, "path")
+			rpType := strings.ToLower(strings.TrimSpace(rp.Type))
+			if rawType, ok := mapping["type"].(string); ok && strings.TrimSpace(rawType) != "" {
+				rpType = strings.ToLower(strings.TrimSpace(rawType))
+			}
+			if rpType != "http" && rpType != "inline" {
+				slog.Warn("rejected unsupported subscription rule-provider type", "sub_id", sub.ID, "provider", name, "type", rpType)
+				continue
+			}
+			mapping["type"] = rpType
+			if rpType == "http" {
+				if homeDir == "" {
+					slog.Warn("skipped http subscription rule-provider without home dir", "sub_id", sub.ID, "provider", name)
+					continue
+				}
 				safeName := sanitizeFileName(name)
 				mapping["path"] = filepath.Join(homeDir, "rule-providers", sanitizeFileName(sub.ID), safeName)
 			}
@@ -185,8 +200,14 @@ func (e *Engine) SetSubscriptionPolicies(subs []model.Subscription, nodes []mode
 	}
 
 	t.mu.Lock()
+	oldProviders := t.providers
 	t.providers = nextProviders
 	t.mu.Unlock()
+	for _, p := range oldProviders {
+		if closer, ok := p.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
+	}
 
 	e.mu.Lock()
 	e.subPolicies = nextPolicies

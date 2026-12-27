@@ -350,8 +350,7 @@ func (d *SSHDialer) buildSSHConfig() (*ssh.ClientConfig, error) {
 			return nil, fmt.Errorf("parse ssh private key: %w", err)
 		}
 		authMethods = append(authMethods, ssh.PublicKeys(signer))
-	}
-	if d.node.Password != "" {
+	} else if d.node.Password != "" {
 		authMethods = append(authMethods, ssh.Password(d.node.Password))
 	}
 	if len(authMethods) == 0 {
@@ -364,7 +363,7 @@ func (d *SSHDialer) buildSSHConfig() (*ssh.ClientConfig, error) {
 	return &ssh.ClientConfig{
 		User:            user,
 		Auth:            authMethods,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: tofuHostKeyCallback(),
 		Timeout:         d.timeout(),
 	}, nil
 }
@@ -681,4 +680,11 @@ func (c *sshScopedConn) Close() error {
 	err := c.Conn.Close()
 	_ = c.client.Close()
 	return err
+}
+
+func (c *sshScopedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
 }

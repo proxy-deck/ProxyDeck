@@ -179,3 +179,31 @@ func TestMergeDefaultDohServers(t *testing.T) {
 		t.Fatalf("expected existing entries preserved first, got %+v %+v", merged[0], merged[1])
 	}
 }
+
+func TestStoreSaveFailureDoesNotCorruptMemory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	origTheme := s.Get().Settings.ThemeMode
+
+	// Replace config file with a directory to force saveLocked() rename/write failure.
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove config: %v", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("mkdir blocking config: %v", err)
+	}
+	err = s.Update(func(c *model.Config) error {
+		c.Settings.ThemeMode = "corrupted-theme"
+		return nil
+	})
+	if err == nil {
+		t.Fatalf("expected Update to fail when config path is a directory")
+	}
+	if got := s.Get().Settings.ThemeMode; got != origTheme {
+		t.Fatalf("expected in-memory ThemeMode rolled back to %q, got %q", origTheme, got)
+	}
+}

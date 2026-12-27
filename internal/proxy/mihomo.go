@@ -138,6 +138,13 @@ func (c *closingConn) Close() error {
 	return err
 }
 
+func (c *closingConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
 func normalizeMihomoType(proto string) string {
 	switch strings.ToLower(strings.TrimSpace(proto)) {
 	case "shadowsocks", "ss":

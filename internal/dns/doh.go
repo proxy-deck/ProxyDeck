@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	mdns "github.com/miekg/dns"
@@ -16,28 +17,68 @@ import (
 	"proxydeck/internal/proxy"
 )
 
-// DoHClient executes RFC 8484 DNS-over-HTTPS queries through a chosen proxy.Dialer.
-type DoHClient struct{}
+type dohTransportEntry struct {
+	dialer proxy.Dialer
+	tr     *http.Transport
+}
 
-func NewDoHClient() *DoHClient { return &DoHClient{} }
+// DoHClient executes RFC 8484 DNS-over-HTTPS queries through a chosen proxy.Dialer.
+type DoHClient struct {
+	mu         sync.Mutex
+	transports map[string]dohTransportEntry
+}
+
+func NewDoHClient() *DoHClient {
+	return &DoHClient{
+		transports: make(map[string]dohTransportEntry),
+	}
+}
+
+func (c *DoHClient) getTransport(dialer proxy.Dialer) *http.Transport {
+	key := "DIRECT"
+	if dialer != nil {
+		key = dialer.ID()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.transports[key]; ok {
+		if entry.dialer == dialer {
+			return entry.tr
+		}
+		entry.tr.CloseIdleConnections()
+	}
+	tr := &http.Transport{
+		DisableKeepAlives: false,
+		MaxIdleConns:      32,
+		IdleConnTimeout:   90 * time.Second,
+		ForceAttemptHTTP2: true,
+	}
+	if dialer != nil {
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		}
+	}
+	c.transports[key] = dohTransportEntry{dialer: dialer, tr: tr}
+	return tr
+}
+
+// Close closes idle connections on all cached transports.
+func (c *DoHClient) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, entry := range c.transports {
+		entry.tr.CloseIdleConnections()
+		delete(c.transports, k)
+	}
+}
 
 // Query sends a raw DNS wire-format query to dohURL via dialer.
 func (c *DoHClient) Query(ctx context.Context, dohURL string, rawQuery []byte, dialer proxy.Dialer) (*mdns.Msg, error) {
 	qctx, cancel := context.WithTimeout(ctx, model.DefaultHTTPTimeout)
 	defer cancel()
 
-	transport := &http.Transport{
-		DisableKeepAlives: false,
-	}
-	if dialer != nil {
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, addr)
-		}
-	}
-	defer transport.CloseIdleConnections()
-
 	client := &http.Client{
-		Transport: transport,
+		Transport: c.getTransport(dialer),
 		Timeout:   model.DefaultHTTPTimeout,
 	}
 	req, err := http.NewRequestWithContext(qctx, http.MethodPost, dohURL, bytes.NewReader(rawQuery))

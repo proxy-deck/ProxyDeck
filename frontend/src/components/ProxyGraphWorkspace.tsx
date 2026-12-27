@@ -1353,7 +1353,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
     setTestProgress(null);
     setNodeTestMap({});
     setEdgeTestMap({});
-    activeRunIdRef.current = null;
+    if (activeRunIdRef.current) {
+      if (onCancelGraphTest) {
+        void onCancelGraphTest(activeRunIdRef.current);
+      }
+      activeRunIdRef.current = null;
+    }
+    setTesting(false);
     setTestPickerOpen(false);
     setTestMode('full');
     setTestStopNodeId('');
@@ -2516,10 +2522,12 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       if (!conn.source || !conn.target || conn.source === conn.target) return;
       if (conn.source === GRAPH_EXIT_NODE_ID || conn.target === GRAPH_ENTRY_NODE_ID) return;
 
+      let cycleWarn = false;
+      let changed = false;
       setDraft((prev) => {
         if (prev.kind === 'chain') {
           if (chainEdgeCreatesLoop(prev.edges, conn.source!, conn.target!)) {
-            message.warning(t('graph.chainCycleWarn'));
+            cycleWarn = true;
             return prev;
           }
           // Enforce single outgoing per source and single incoming per target
@@ -2531,6 +2539,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             source: conn.source!,
             target: conn.target!,
           };
+          changed = true;
           return { ...prev, edges: [...filtered, nextEdge] };
         }
         // LB canvas: deduplicate exact edge
@@ -2542,11 +2551,16 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           source: conn.source!,
           target: conn.target!,
         };
+        changed = true;
         return { ...prev, edges: [...prev.edges, nextEdge] };
       });
-      setDirty(true);
+      if (cycleWarn) {
+        message.warning(t('graph.chainCycleWarn'));
+      } else if (changed) {
+        setDirty(true);
+      }
     },
-    [message]
+    [isReadOnly, message, t]
   );
 
   const handleEdgesDelete: OnEdgesDelete = useCallback((deleted) => {
@@ -2557,7 +2571,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       edges: prev.edges.filter((e) => !delIds.has(e.id)),
     }));
     setDirty(true);
-  }, []);
+  }, [isReadOnly]);
 
   const handleNodesDelete: OnNodesDelete = useCallback((deleted) => {
     if (isReadOnly) return;
@@ -2848,6 +2862,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
         const res = onTestGraphWithOptions
           ? await onTestGraphWithOptions(draft.id, opts)
           : await onTestGraph(draft.id);
+        if (activeRunIdRef.current !== runId) return;
         setLastTest(res);
         if (Array.isArray(res.nodeResults) && res.nodeResults.length > 0) {
           const map: Record<string, GraphNodeTestStatus> = {};
@@ -2869,10 +2884,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
           message.warning(res.error ? t('graph.testFailed', { error: res.error }) : t('graph.testTimeout'));
         }
       } catch (err) {
+        if (activeRunIdRef.current !== runId) return;
         message.error(t('graph.testFailed', { error: String(err) }));
       } finally {
-        setTesting(false);
-        activeRunIdRef.current = null;
+        if (activeRunIdRef.current === runId) {
+          setTesting(false);
+          activeRunIdRef.current = null;
+        }
       }
     },
     [

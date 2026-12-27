@@ -230,6 +230,27 @@ type listBucketResultV2 struct {
 	} `xml:"Contents"`
 }
 
+const (
+	maxS3ListBytes     int64 = 16 << 20 // 16 MiB
+	maxS3DownloadBytes int64 = 64 << 20 // 64 MiB
+)
+
+func (p *S3Provider) validateKey(key string) error {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return errors.New("备份对象 Key 不能为空")
+	}
+	for _, seg := range strings.Split(k, "/") {
+		if seg == ".." {
+			return errors.New("非法的备份对象 Key")
+		}
+	}
+	if p.cfg.Prefix != "" && !strings.HasPrefix(k, p.cfg.Prefix+"/") {
+		return errors.New("备份对象 Key 超出配置的 Prefix 范围")
+	}
+	return nil
+}
+
 func (p *S3Provider) List(ctx context.Context) ([]model.BackupSnapshotInfo, error) {
 	q := url.Values{}
 	q.Set("list-type", "2")
@@ -246,9 +267,12 @@ func (p *S3Provider) List(ctx context.Context) ([]model.BackupSnapshotInfo, erro
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return nil, fmt.Errorf("S3 列表查询失败（HTTP %d）：%s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxS3ListBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(raw)) > maxS3ListBytes {
+		return nil, errors.New("S3 列表响应过大")
 	}
 	var parsed listBucketResultV2
 	if err := xml.Unmarshal(raw, &parsed); err != nil {
@@ -276,8 +300,8 @@ func (p *S3Provider) List(ctx context.Context) ([]model.BackupSnapshotInfo, erro
 }
 
 func (p *S3Provider) Download(ctx context.Context, key string) ([]byte, error) {
-	if strings.TrimSpace(key) == "" {
-		return nil, errors.New("备份对象 Key 不能为空")
+	if err := p.validateKey(key); err != nil {
+		return nil, err
 	}
 	resp, err := p.do(ctx, http.MethodGet, key, nil, nil, "")
 	if err != nil {
@@ -288,12 +312,19 @@ func (p *S3Provider) Download(ctx context.Context, key string) ([]byte, error) {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return nil, fmt.Errorf("S3 下载失败（HTTP %d）：%s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxS3DownloadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxS3DownloadBytes {
+		return nil, errors.New("备份文件超出 64 MiB 限制")
+	}
+	return data, nil
 }
 
 func (p *S3Provider) Delete(ctx context.Context, key string) error {
-	if strings.TrimSpace(key) == "" {
-		return errors.New("备份对象 Key 不能为空")
+	if err := p.validateKey(key); err != nil {
+		return err
 	}
 	resp, err := p.do(ctx, http.MethodDelete, key, nil, nil, "")
 	if err != nil {

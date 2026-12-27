@@ -223,7 +223,11 @@ func (s *Store) Path() string {
 func (s *Store) Get() model.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return cloneConfig(s.cfg)
+	cp, err := cloneConfig(s.cfg)
+	if err != nil {
+		return s.cfg
+	}
+	return cp
 }
 
 // Update atomically applies mutator to the config and persists it to disk.
@@ -231,22 +235,43 @@ func (s *Store) Update(mutator func(cfg *model.Config) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	draft := cloneConfig(s.cfg)
+	draft, err := cloneConfig(s.cfg)
+	if err != nil {
+		return fmt.Errorf("clone config: %w", err)
+	}
 	if err := mutator(&draft); err != nil {
 		return err
 	}
+	// Validate draft is JSON-serializable before replacing in-memory config.
+	if _, err := cloneConfig(draft); err != nil {
+		return fmt.Errorf("invalid config update: %w", err)
+	}
+	prev := s.cfg
 	s.cfg = draft
 	s.normalizeLocked()
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.cfg = prev
+		return err
+	}
+	return nil
 }
 
 // Save replaces the entire config and writes it atomically.
 func (s *Store) Save(cfg model.Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cfg = cloneConfig(cfg)
+	draft, err := cloneConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+	prev := s.cfg
+	s.cfg = draft
 	s.normalizeLocked()
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.cfg = prev
+		return err
+	}
+	return nil
 }
 
 func (s *Store) load() error {
@@ -427,9 +452,14 @@ func (s *Store) saveLocked() error {
 	return nil
 }
 
-func cloneConfig(src model.Config) model.Config {
-	data, _ := json.Marshal(src)
+func cloneConfig(src model.Config) (model.Config, error) {
+	data, err := json.Marshal(src)
+	if err != nil {
+		return model.Config{}, err
+	}
 	var dst model.Config
-	_ = json.Unmarshal(data, &dst)
-	return dst
+	if err := json.Unmarshal(data, &dst); err != nil {
+		return model.Config{}, err
+	}
+	return dst, nil
 }

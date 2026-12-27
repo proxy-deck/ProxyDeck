@@ -151,3 +151,49 @@ func TestMakeNodeIDIgnoresIndex(t *testing.T) {
 		t.Fatalf("expected different node IDs across subscriptions, got %q", idAtZero)
 	}
 }
+
+func TestParseDuplicateNodesGetUniqueIDs(t *testing.T) {
+	yml := `
+proxies:
+  - name: "DupNode"
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw1
+  - name: "DupNode"
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw2
+`
+	nodes, err := ParseSubscription([]byte(yml), "sub-dup", "DupSub")
+	if err != nil {
+		t.Fatalf("ParseSubscription failed: %v", err)
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("expected 2 nodes, got %d", len(nodes))
+	}
+	if nodes[0].ID == nodes[1].ID {
+		t.Fatalf("expected distinct IDs for duplicate nodes, both got %q", nodes[0].ID)
+	}
+}
+
+func TestParseLegacySSAndIPv6(t *testing.T) {
+	legacy := "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-256-gcm:secretpw@1.2.3.4:8388")) + "#LegacySS\n" +
+		"ss://" + base64.RawURLEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:pw6@[::1]:9443")) + "#IPv6SS\n"
+	nodes, err := ParseSubscription([]byte(legacy), "sub-ss", "SS")
+	if err != nil {
+		t.Fatalf("ParseSubscription legacy ss failed: %v", err)
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("expected 2 ss nodes, got %d", len(nodes))
+	}
+	if nodes[0].Host != "1.2.3.4" || nodes[0].Port != 8388 || nodes[0].Password != "secretpw" {
+		t.Fatalf("unexpected legacy ss node: %+v", nodes[0])
+	}
+	if nodes[1].Host != "::1" || nodes[1].Port != 9443 || nodes[1].Extra.Cipher != "chacha20-ietf-poly1305" {
+		t.Fatalf("unexpected ipv6 ss node: %+v", nodes[1])
+	}
+}

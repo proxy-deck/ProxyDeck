@@ -55,10 +55,43 @@ func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+const (
+	maxConfigBodyBytes  int64 = 32 << 20 // 32 MiB
+	maxDefaultBodyBytes int64 = 1 << 20  // 1 MiB
+)
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return false
+	}
+	return true
+}
+
+func validateConfigSSHKeys(r *http.Request, cfg model.Config) error {
+	peerUID, ok := peerUIDFromContext(r.Context())
+	if !ok || peerUID == 0 {
+		return nil
+	}
+	for _, p := range cfg.Proxies {
+		if strings.TrimSpace(p.PrivateKeyPath) == "" {
+			continue
+		}
+		if err := validateSSHKeyOwnership(p.PrivateKeyPath, peerUID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleTUNStart(w http.ResponseWriter, r *http.Request) {
 	var req StartTUNRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxConfigBodyBytes, &req) {
+		return
+	}
+	if err := validateConfigSSHKeys(r, req.Config); err != nil {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: err.Error()})
 		return
 	}
 	if err := s.applyConfig(req.Config); err != nil {
@@ -102,8 +135,11 @@ func (s *Server) handleTUNStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleConfigSync(w http.ResponseWriter, r *http.Request) {
 	var cfg model.Config
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxConfigBodyBytes, &cfg) {
+		return
+	}
+	if err := validateConfigSSHKeys(r, cfg); err != nil {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: err.Error()})
 		return
 	}
 	if err := s.applyConfig(cfg); err != nil {
@@ -115,8 +151,7 @@ func (s *Server) handleConfigSync(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProxyLatency(w http.ResponseWriter, r *http.Request) {
 	var req LatencyTestRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
 	if len(req.IDs) == 0 {
@@ -147,8 +182,7 @@ func (s *Server) handleProxyLatency(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProxyGraphTestStream(w http.ResponseWriter, r *http.Request) {
 	var req GraphTestRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
 	if strings.TrimSpace(req.ID) == "" {
@@ -215,8 +249,7 @@ func (s *Server) handleProxyGraphTestStream(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleSubscriptionFetch(w http.ResponseWriter, r *http.Request) {
 	var req FetchSubscriptionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
 	if strings.TrimSpace(req.URL) == "" {
@@ -289,8 +322,7 @@ func (s *Server) handleConnLogs(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleConnLogsQuery(w http.ResponseWriter, r *http.Request) {
 	var q model.ConnectionLogQuery
-	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &q) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.tracker.QueryLogs(q))
@@ -303,8 +335,7 @@ func (s *Server) handleConnLogsClear(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleConnClose(w http.ResponseWriter, r *http.Request) {
 	var req IDRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
 	ok := s.tracker.Close(req.ID)
@@ -318,16 +349,27 @@ func (s *Server) handleConnCloseAll(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleConnKillPID(w http.ResponseWriter, r *http.Request) {
 	var req PIDRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
-	n := s.tracker.CloseByPID(req.PID)
-	if req.PID > 0 {
-		if err := sys.KillProcess(req.PID); err != nil {
-			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
+	if req.PID <= 0 {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid pid"})
+		return
+	}
+	if peerUID, ok := peerUIDFromContext(r.Context()); ok && peerUID != 0 {
+		if targetUID, ok := processOwnerUID(req.PID); !ok || targetUID != peerUID {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "refused to kill process not owned by caller"})
 			return
 		}
+	}
+	n := s.tracker.CloseByPID(req.PID)
+	if n == 0 {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "refused to kill untracked process"})
+		return
+	}
+	if err := sys.KillProcess(req.PID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
+		return
 	}
 	writeJSON(w, http.StatusOK, CloseCountResponse{Closed: n})
 }
@@ -338,8 +380,7 @@ func (s *Server) handleDNSLogs(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleDNSLogsQuery(w http.ResponseWriter, r *http.Request) {
 	var q model.DNSLogQuery
-	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &q) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.dns.QueryLogs(q))
@@ -356,8 +397,7 @@ func (s *Server) handleDNSCache(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleDNSCacheEdit(w http.ResponseWriter, r *http.Request) {
 	var req EditCacheRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
 	ok := s.dns.EditCacheEntry(req.Domain, req.IP, req.TTL)
@@ -366,8 +406,7 @@ func (s *Server) handleDNSCacheEdit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDNSCacheDelete(w http.ResponseWriter, r *http.Request) {
 	var req DomainRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
 		return
 	}
 	s.dns.DeleteCacheEntry(req.Domain)

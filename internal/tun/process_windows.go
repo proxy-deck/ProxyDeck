@@ -18,9 +18,11 @@ var (
 )
 
 const (
-	tcpTableOwnerPIDAll = 5
-	udpTableOwnerPID    = 1
-	afINET              = 2
+	tcpTableOwnerPIDAll     = 5
+	udpTableOwnerPID        = 1
+	afINET                  = 2
+	afINET6                 = 23
+	errorInsufficientBuffer = 122
 )
 
 // FindProcessByPort resolves the local process owning a source TCP/UDP port on Windows.
@@ -40,53 +42,76 @@ func FindProcessByPort(network string, _ string, srcPort uint16) (string, int) {
 	return processNameByPID(pid), int(pid)
 }
 
-func lookupTCPPID(srcPort uint16) uint32 {
+func getExtendedTable(proc *windows.LazyProc, af uintptr, tableClass uintptr) []byte {
 	var size uint32
-	_, _, _ = procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, afINET, tcpTableOwnerPIDAll, 0)
-	if size == 0 {
-		return 0
+	for attempt := 0; attempt < 6; attempt++ {
+		if size == 0 {
+			ret, _, _ := proc.Call(0, uintptr(unsafe.Pointer(&size)), 0, af, tableClass, 0)
+			if size == 0 || (ret != 0 && ret != errorInsufficientBuffer) {
+				return nil
+			}
+		}
+		buf := make([]byte, size)
+		ret, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, af, tableClass, 0)
+		if ret == 0 {
+			return buf
+		}
+		if ret != errorInsufficientBuffer {
+			return nil
+		}
 	}
-	buf := make([]byte, size)
-	ret, _, _ := procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, afINET, tcpTableOwnerPIDAll, 0)
-	if ret != 0 || len(buf) < 4 {
+	return nil
+}
+
+func lookupTCPPID(srcPort uint16) uint32 {
+	if pid := scanTCPTable(afINET, 24, 8, 20, srcPort); pid != 0 {
+		return pid
+	}
+	// MIB_TCP6ROW_OWNER_PID: 56 bytes, LocalPort @ +20, OwningPid @ +52
+	return scanTCPTable(afINET6, 56, 20, 52, srcPort)
+}
+
+func scanTCPTable(af uintptr, rowSize, portOff, pidOff int, srcPort uint16) uint32 {
+	buf := getExtendedTable(procGetExtendedTcpTable, af, tcpTableOwnerPIDAll)
+	if len(buf) < 4 {
 		return 0
 	}
 	count := binary.LittleEndian.Uint32(buf[:4])
-	const rowSize = 24 // MIB_TCPROW_OWNER_PID
 	for i := uint32(0); i < count; i++ {
 		off := 4 + int(i)*rowSize
 		if off+rowSize > len(buf) {
 			break
 		}
-		port := binary.BigEndian.Uint16(buf[off+8 : off+10])
+		port := binary.BigEndian.Uint16(buf[off+portOff : off+portOff+2])
 		if port == srcPort {
-			return binary.LittleEndian.Uint32(buf[off+20 : off+24])
+			return binary.LittleEndian.Uint32(buf[off+pidOff : off+pidOff+4])
 		}
 	}
 	return 0
 }
 
 func lookupUDPPID(srcPort uint16) uint32 {
-	var size uint32
-	_, _, _ = procGetExtendedUdpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, afINET, udpTableOwnerPID, 0)
-	if size == 0 {
-		return 0
+	if pid := scanUDPTable(afINET, 12, 4, 8, srcPort); pid != 0 {
+		return pid
 	}
-	buf := make([]byte, size)
-	ret, _, _ := procGetExtendedUdpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, afINET, udpTableOwnerPID, 0)
-	if ret != 0 || len(buf) < 4 {
+	// MIB_UDP6ROW_OWNER_PID: 28 bytes, LocalPort @ +20, OwningPid @ +24
+	return scanUDPTable(afINET6, 28, 20, 24, srcPort)
+}
+
+func scanUDPTable(af uintptr, rowSize, portOff, pidOff int, srcPort uint16) uint32 {
+	buf := getExtendedTable(procGetExtendedUdpTable, af, udpTableOwnerPID)
+	if len(buf) < 4 {
 		return 0
 	}
 	count := binary.LittleEndian.Uint32(buf[:4])
-	const rowSize = 12 // MIB_UDPROW_OWNER_PID
 	for i := uint32(0); i < count; i++ {
 		off := 4 + int(i)*rowSize
 		if off+rowSize > len(buf) {
 			break
 		}
-		port := binary.BigEndian.Uint16(buf[off+4 : off+6])
+		port := binary.BigEndian.Uint16(buf[off+portOff : off+portOff+2])
 		if port == srcPort {
-			return binary.LittleEndian.Uint32(buf[off+8 : off+12])
+			return binary.LittleEndian.Uint32(buf[off+pidOff : off+pidOff+4])
 		}
 	}
 	return 0

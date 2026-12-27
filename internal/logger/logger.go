@@ -163,7 +163,7 @@ func parseLevel(raw string) slog.Level {
 func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return raw
+		return "[redacted-url]"
 	}
 	u.User = nil
 	if u.RawQuery != "" {
@@ -186,7 +186,7 @@ type rotatingWriter struct {
 }
 
 func newRotatingWriter(path string, maxSize int64, maxBackups int) (*rotatingWriter, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create log dir: %w", err)
 	}
 	rw := &rotatingWriter{
@@ -201,10 +201,11 @@ func newRotatingWriter(path string, maxSize int64, maxBackups int) (*rotatingWri
 }
 
 func (w *rotatingWriter) open() error {
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("open log file %s: %w", w.path, err)
 	}
+	_ = os.Chmod(w.path, 0o600)
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
@@ -225,7 +226,12 @@ func (w *rotatingWriter) Write(p []byte) (int, error) {
 		}
 	}
 	if w.maxSize > 0 && w.size+int64(len(p)) > w.maxSize {
-		_ = w.rotate()
+		if err := w.rotate(); err != nil {
+			return 0, err
+		}
+	}
+	if w.file == nil {
+		return 0, os.ErrClosed
 	}
 	n, err := w.file.Write(p)
 	w.size += int64(n)

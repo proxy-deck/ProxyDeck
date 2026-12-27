@@ -57,8 +57,12 @@ func (d *SelectorDialer) SetSelected(memberID string) {
 }
 
 func (d *SelectorDialer) SupportUDP() bool {
-	if target, ok := d.registry.Get(d.Selected()); ok && target.ID() != d.id {
-		return target.SupportUDP()
+	return d.supportUDPVisited(map[string]bool{d.id: true})
+}
+
+func (d *SelectorDialer) supportUDPVisited(visited map[string]bool) bool {
+	if target, ok := d.registry.Get(d.Selected()); ok {
+		return supportUDPVisited(target, visited)
 	}
 	return false
 }
@@ -68,30 +72,75 @@ func (d *SelectorDialer) DialContext(ctx context.Context, network, addr string) 
 }
 
 func (d *SelectorDialer) DialThrough(ctx context.Context, upstream ContextDialer, network, addr string) (net.Conn, error) {
-	targetID := d.Selected()
-	if targetID == d.id {
-		return nil, fmt.Errorf("selector group %q refers to itself", d.name)
-	}
-	target, ok := d.registry.Get(targetID)
+	nextCtx, ok := enterDialGroup(ctx, d.id)
 	if !ok {
+		return nil, fmt.Errorf("selector group %q detected cycle", d.name)
+	}
+	targetID := d.Selected()
+	target, exists := d.registry.Get(targetID)
+	if !exists {
 		return nil, fmt.Errorf("selector group %q target %q unavailable", d.name, targetID)
 	}
 	if upstream != nil {
-		return target.DialThrough(ctx, upstream, network, addr)
+		return target.DialThrough(nextCtx, upstream, network, addr)
 	}
-	return target.DialContext(ctx, network, addr)
+	return target.DialContext(nextCtx, network, addr)
 }
 
 func (d *SelectorDialer) ListenPacket(ctx context.Context, addr string) (net.PacketConn, error) {
-	targetID := d.Selected()
-	if targetID == d.id {
-		return nil, fmt.Errorf("selector group %q refers to itself", d.name)
-	}
-	target, ok := d.registry.Get(targetID)
+	nextCtx, ok := enterDialGroup(ctx, d.id)
 	if !ok {
+		return nil, fmt.Errorf("selector group %q detected cycle", d.name)
+	}
+	targetID := d.Selected()
+	target, exists := d.registry.Get(targetID)
+	if !exists {
 		return nil, fmt.Errorf("selector group %q target %q unavailable", d.name, targetID)
 	}
-	return target.ListenPacket(ctx, addr)
+	return target.ListenPacket(nextCtx, addr)
+}
+
+type dialVisitedKey struct{}
+
+func enterDialGroup(ctx context.Context, groupID string) (context.Context, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	visited, _ := ctx.Value(dialVisitedKey{}).(map[string]bool)
+	if visited != nil && visited[groupID] {
+		return ctx, false
+	}
+	next := make(map[string]bool, len(visited)+1)
+	for k, v := range visited {
+		next[k] = v
+	}
+	next[groupID] = true
+	return context.WithValue(ctx, dialVisitedKey{}, next), true
+}
+
+func supportUDPVisited(d Dialer, visited map[string]bool) bool {
+	if d == nil {
+		return false
+	}
+	id := d.ID()
+	if visited[id] {
+		return false
+	}
+	next := make(map[string]bool, len(visited)+1)
+	for k, v := range visited {
+		next[k] = v
+	}
+	next[id] = true
+	switch g := d.(type) {
+	case *SelectorDialer:
+		return g.supportUDPVisited(next)
+	case *FallbackDialer:
+		return g.supportUDPVisited(next)
+	case *LoadBalanceDialer:
+		return g.supportUDPVisited(next)
+	default:
+		return d.SupportUDP()
+	}
 }
 
 // FallbackDialer tries members strictly in order until one succeeds (Clash `fallback` group).
@@ -117,11 +166,15 @@ func (d *FallbackDialer) Protocol() string { return "FALLBACK" }
 func (d *FallbackDialer) Close() error     { return nil }
 
 func (d *FallbackDialer) SupportUDP() bool {
+	return d.supportUDPVisited(map[string]bool{d.id: true})
+}
+
+func (d *FallbackDialer) supportUDPVisited(visited map[string]bool) bool {
 	for _, m := range d.members {
-		if m == d.id {
+		if visited[m] {
 			continue
 		}
-		if md, ok := d.registry.Get(m); ok && md.SupportUDP() {
+		if md, ok := d.registry.Get(m); ok && supportUDPVisited(md, visited) {
 			return true
 		}
 	}
@@ -133,13 +186,20 @@ func (d *FallbackDialer) DialContext(ctx context.Context, network, addr string) 
 }
 
 func (d *FallbackDialer) DialThrough(ctx context.Context, upstream ContextDialer, network, addr string) (net.Conn, error) {
+	nextCtx, ok := enterDialGroup(ctx, d.id)
+	if !ok {
+		return nil, fmt.Errorf("fallback group %q detected cycle", d.name)
+	}
 	var lastErr error
 	for _, m := range d.members {
+		if err := nextCtx.Err(); err != nil {
+			return nil, err
+		}
 		if m == d.id {
 			continue
 		}
-		md, ok := d.registry.Get(m)
-		if !ok {
+		md, exists := d.registry.Get(m)
+		if !exists {
 			continue
 		}
 		var (
@@ -147,9 +207,9 @@ func (d *FallbackDialer) DialThrough(ctx context.Context, upstream ContextDialer
 			err  error
 		)
 		if upstream != nil {
-			conn, err = md.DialThrough(ctx, upstream, network, addr)
+			conn, err = md.DialThrough(nextCtx, upstream, network, addr)
 		} else {
-			conn, err = md.DialContext(ctx, network, addr)
+			conn, err = md.DialContext(nextCtx, network, addr)
 		}
 		if err == nil {
 			return conn, nil
@@ -163,16 +223,23 @@ func (d *FallbackDialer) DialThrough(ctx context.Context, upstream ContextDialer
 }
 
 func (d *FallbackDialer) ListenPacket(ctx context.Context, addr string) (net.PacketConn, error) {
+	nextCtx, ok := enterDialGroup(ctx, d.id)
+	if !ok {
+		return nil, fmt.Errorf("fallback group %q detected cycle", d.name)
+	}
 	var lastErr error
 	for _, m := range d.members {
+		if err := nextCtx.Err(); err != nil {
+			return nil, err
+		}
 		if m == d.id {
 			continue
 		}
-		md, ok := d.registry.Get(m)
-		if !ok || !md.SupportUDP() {
+		md, exists := d.registry.Get(m)
+		if !exists || !supportUDPVisited(md, map[string]bool{d.id: true}) {
 			continue
 		}
-		pc, err := md.ListenPacket(ctx, addr)
+		pc, err := md.ListenPacket(nextCtx, addr)
 		if err == nil {
 			return pc, nil
 		}

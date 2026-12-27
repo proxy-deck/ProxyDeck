@@ -521,6 +521,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       rules,
       simOpen,
       simResult,
+      subscriptions,
       t,
       token.colorTextSecondary,
     ]

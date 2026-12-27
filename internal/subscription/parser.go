@@ -99,6 +99,7 @@ func ParseSubscriptionFull(body []byte, subID, subName string) (*ParsedSubscript
 			}
 		}
 		if len(nodes) > 0 {
+			dedupeNodeIDs(nodes)
 			groups := parseClashProxyGroups(cc.ProxyGroups)
 			rules := cleanClashRules(cc.Rules)
 			providers := parseClashRuleProviders(cc.RuleProviders)
@@ -141,7 +142,30 @@ func ParseSubscriptionFull(body []byte, subID, subName string) (*ParsedSubscript
 	if len(nodes) == 0 {
 		return nil, errors.New("no supported proxy nodes found in subscription")
 	}
+	dedupeNodeIDs(nodes)
 	return &ParsedSubscription{Nodes: nodes}, nil
+}
+
+func dedupeNodeIDs(nodes []model.ProxyNode) {
+	seen := make(map[string]int, len(nodes))
+	for i := range nodes {
+		base := nodes[i].ID
+		if seen[base] == 0 {
+			seen[base] = 1
+			continue
+		}
+		n := seen[base] + 1
+		for {
+			candidate := fmt.Sprintf("%s-%d", base, n)
+			if seen[candidate] == 0 {
+				nodes[i].ID = candidate
+				seen[base] = n
+				seen[candidate] = 1
+				break
+			}
+			n++
+		}
+	}
 }
 
 // ParseSubscription parses either Clash YAML or a Base64/plain URI list into ProxyNodes.

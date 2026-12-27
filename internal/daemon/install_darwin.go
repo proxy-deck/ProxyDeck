@@ -27,6 +27,11 @@ func IsInstalled() bool {
 	return true
 }
 
+// shellSingleQuote safely wraps a string in POSIX single quotes for /bin/sh.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
 // Install installs proxydeck-helper as a macOS LaunchDaemon (one-time admin password prompt).
 func Install(sourceBinPath string) error {
 	if sourceBinPath == "" {
@@ -39,6 +44,12 @@ func Install(sourceBinPath string) error {
 	if _, err := os.Stat(sourceBinPath); err != nil {
 		return fmt.Errorf("未找到守护进程二进制 %s：%w", sourceBinPath, err)
 	}
+
+	_, trustJSON, err := prepareInstallTrust()
+	if err != nil {
+		return fmt.Errorf("准备客户端信任策略失败：%w", err)
+	}
+	trustPath := DefaultTrustFilePath()
 
 	plistContent := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -64,22 +75,28 @@ func Install(sourceBinPath string) error {
 </plist>
 `, helperLabel, helperBinPath, DefaultSocketPath())
 
-	tmpPlist := filepath.Join(os.TempDir(), helperLabel+".plist")
-	if err := os.WriteFile(tmpPlist, []byte(plistContent), 0o644); err != nil {
-		return fmt.Errorf("写入临时 plist 失败：%w", err)
-	}
-	defer func() { _ = os.Remove(tmpPlist) }()
-
 	shellCmd := fmt.Sprintf(
 		`mkdir -p /Library/PrivilegedHelperTools && `+
 			`launchctl bootout system/%s 2>/dev/null || true; `+
-			`cp %q %q && chown root:wheel %q && chmod 755 %q && `+
-			`cp %q %q && chown root:wheel %q && chmod 644 %q && `+
-			`launchctl bootstrap system %q`,
+			`cp %s %s && chown root:wheel %s && chmod 755 %s && `+
+			`cat <<'PROXYDECK_TRUST_EOF' > %s`+"\n"+
+			`%s`+
+			`PROXYDECK_TRUST_EOF`+"\n"+
+			`chown root:wheel %s && chmod 600 %s && `+
+			`cat <<'PROXYDECK_PLIST_EOF' > %s`+"\n"+
+			`%s`+
+			`PROXYDECK_PLIST_EOF`+"\n"+
+			`chown root:wheel %s && chmod 644 %s && `+
+			`launchctl bootstrap system %s`,
 		helperLabel,
-		sourceBinPath, helperBinPath, helperBinPath, helperBinPath,
-		tmpPlist, helperPlistPath, helperPlistPath, helperPlistPath,
-		helperPlistPath,
+		shellSingleQuote(sourceBinPath), shellSingleQuote(helperBinPath), shellSingleQuote(helperBinPath), shellSingleQuote(helperBinPath),
+		shellSingleQuote(trustPath),
+		trustJSON,
+		shellSingleQuote(trustPath), shellSingleQuote(trustPath),
+		shellSingleQuote(helperPlistPath),
+		plistContent,
+		shellSingleQuote(helperPlistPath), shellSingleQuote(helperPlistPath),
+		shellSingleQuote(helperPlistPath),
 	)
 
 	return runWithMacAdmin(shellCmd)
@@ -89,11 +106,15 @@ func Install(sourceBinPath string) error {
 func Uninstall() error {
 	shellCmd := fmt.Sprintf(
 		`launchctl bootout system/%s 2>/dev/null || true; `+
-			`rm -f %q %q %q`,
+			`rm -f %s %s %s %s`,
 		helperLabel,
-		helperPlistPath, helperBinPath, DefaultSocketPath(),
+		shellSingleQuote(helperPlistPath), shellSingleQuote(helperBinPath), shellSingleQuote(DefaultTrustFilePath()), shellSingleQuote(DefaultSocketPath()),
 	)
-	return runWithMacAdmin(shellCmd)
+	err := runWithMacAdmin(shellCmd)
+	if err == nil {
+		removeClientToken()
+	}
+	return err
 }
 
 func runWithMacAdmin(shellCmd string) error {
@@ -117,7 +138,6 @@ func findSiblingHelper() (string, error) {
 	candidates := []string{
 		filepath.Join(dir, "proxydeck-helper"),
 		filepath.Join(dir, "..", "Resources", "proxydeck-helper"),
-		filepath.Join("bin", "proxydeck-helper"),
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {

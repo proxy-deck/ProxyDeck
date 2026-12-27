@@ -12,6 +12,9 @@ import (
 func (d *DB) ListBackupTargets() ([]model.BackupTarget, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return nil, errDBClosed
+	}
 
 	rows, err := d.sqlDB.Query(
 		`SELECT config_json FROM backup_targets ORDER BY sort_order ASC, id ASC`,
@@ -40,6 +43,9 @@ func (d *DB) ListBackupTargets() ([]model.BackupTarget, error) {
 func (d *DB) SaveBackupTargets(targets []model.BackupTarget) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
 
 	tx, err := d.sqlDB.Begin()
 	if err != nil {

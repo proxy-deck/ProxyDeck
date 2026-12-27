@@ -2,17 +2,35 @@ package subscription
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	"proxydeck/internal/logger"
 	"proxydeck/internal/model"
 )
+
+const maxSubscriptionBytes = 16 << 20 // 16 MiB
+
+func redactURLErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		safe := *ue
+		safe.URL = logger.RedactURL(ue.URL)
+		return &safe
+	}
+	return err
+}
 
 // FetchResult holds the parsed nodes, policy, and metadata from a subscription pull.
 type FetchResult struct {
@@ -92,6 +110,10 @@ func (m *Manager) FetchWithDialer(
 	}
 
 	redactedURL := logger.RedactURL(subURL)
+	parsedURL, err := url.Parse(strings.TrimSpace(subURL))
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return nil, fmt.Errorf("invalid subscription url scheme: only http/https allowed")
+	}
 	start := time.Now()
 	slog.Info("subscription fetch started", "sub_id", subID, "name", subName, "url", redactedURL, "timeout", timeout.String(), "via_proxy", viaProxy)
 
@@ -99,16 +121,18 @@ func (m *Manager) FetchWithDialer(
 	defer cancel()
 	req, err := http.NewRequestWithContext(fctx, http.MethodGet, subURL, nil)
 	if err != nil {
-		slog.Error("subscription request build failed", "sub_id", subID, "url", redactedURL, "via_proxy", viaProxy, "error", err)
-		return nil, fmt.Errorf("invalid subscription url: %w", err)
+		safeErr := redactURLErr(err)
+		slog.Error("subscription request build failed", "sub_id", subID, "url", redactedURL, "via_proxy", viaProxy, "error", safeErr)
+		return nil, fmt.Errorf("invalid subscription url: %w", safeErr)
 	}
 	req.Header.Set("User-Agent", "clash-verge/v2.6.0")
 	req.Header.Set("Accept", "application/yaml,text/plain,*/*")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		slog.Error("subscription HTTP request failed", "sub_id", subID, "name", subName, "url", redactedURL, "via_proxy", viaProxy, "duration_ms", time.Since(start).Milliseconds(), "error", err)
-		return nil, fmt.Errorf("fetch subscription: %w", err)
+		safeErr := redactURLErr(err)
+		slog.Error("subscription HTTP request failed", "sub_id", subID, "name", subName, "url", redactedURL, "via_proxy", viaProxy, "duration_ms", time.Since(start).Milliseconds(), "error", safeErr)
+		return nil, fmt.Errorf("fetch subscription: %w", safeErr)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -116,10 +140,13 @@ func (m *Manager) FetchWithDialer(
 		slog.Error("subscription HTTP bad status", "sub_id", subID, "name", subName, "url", redactedURL, "via_proxy", viaProxy, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("subscription HTTP %s", resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBytes+1))
 	if err != nil {
 		slog.Error("subscription body read failed", "sub_id", subID, "name", subName, "url", redactedURL, "via_proxy", viaProxy, "status", resp.StatusCode, "error", err)
 		return nil, fmt.Errorf("read subscription body: %w", err)
+	}
+	if len(body) > maxSubscriptionBytes {
+		return nil, errors.New("subscription response exceeds 16 MiB limit")
 	}
 	parsed, err := ParseSubscriptionFull(body, subID, subName)
 	if err != nil {

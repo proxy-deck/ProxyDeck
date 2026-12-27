@@ -47,8 +47,15 @@ func (d *LoadBalanceDialer) Protocol() string { return "LB" }
 func (d *LoadBalanceDialer) Close() error     { return nil }
 
 func (d *LoadBalanceDialer) SupportUDP() bool {
+	return d.supportUDPVisited(map[string]bool{d.id: true})
+}
+
+func (d *LoadBalanceDialer) supportUDPVisited(visited map[string]bool) bool {
 	for _, m := range d.members {
-		if md, ok := d.registry.Get(m); ok && md.SupportUDP() {
+		if visited[m] {
+			continue
+		}
+		if md, ok := d.registry.Get(m); ok && supportUDPVisited(md, visited) {
 			return true
 		}
 	}
@@ -116,14 +123,21 @@ func (d *LoadBalanceDialer) DialContext(ctx context.Context, network, addr strin
 }
 
 func (d *LoadBalanceDialer) DialThrough(ctx context.Context, upstream ContextDialer, network, addr string) (net.Conn, error) {
+	nextCtx, ok := enterDialGroup(ctx, d.id)
+	if !ok {
+		return nil, fmt.Errorf("proxy group %s detected cycle", d.name)
+	}
 	candidates := d.orderedCandidates()
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("proxy group %s has no available members", d.name)
 	}
 	var lastErr error
 	for _, m := range candidates {
-		md, ok := d.registry.Get(m)
-		if !ok {
+		if err := nextCtx.Err(); err != nil {
+			return nil, err
+		}
+		md, exists := d.registry.Get(m)
+		if !exists {
 			continue
 		}
 		counter := d.getActive(m)
@@ -131,9 +145,9 @@ func (d *LoadBalanceDialer) DialThrough(ctx context.Context, upstream ContextDia
 		var conn net.Conn
 		var err error
 		if upstream != nil {
-			conn, err = md.DialThrough(ctx, upstream, network, addr)
+			conn, err = md.DialThrough(nextCtx, upstream, network, addr)
 		} else {
-			conn, err = md.DialContext(ctx, network, addr)
+			conn, err = md.DialContext(nextCtx, network, addr)
 		}
 		if err == nil {
 			return &countedConn{Conn: conn, counter: counter}, nil
@@ -148,14 +162,21 @@ func (d *LoadBalanceDialer) DialThrough(ctx context.Context, upstream ContextDia
 }
 
 func (d *LoadBalanceDialer) ListenPacket(ctx context.Context, addr string) (net.PacketConn, error) {
+	nextCtx, ok := enterDialGroup(ctx, d.id)
+	if !ok {
+		return nil, fmt.Errorf("proxy group %s detected cycle", d.name)
+	}
 	candidates := d.orderedCandidates()
 	var lastErr error
 	for _, m := range candidates {
-		md, ok := d.registry.Get(m)
-		if !ok || !md.SupportUDP() {
+		if err := nextCtx.Err(); err != nil {
+			return nil, err
+		}
+		md, exists := d.registry.Get(m)
+		if !exists || !supportUDPVisited(md, map[string]bool{d.id: true}) {
 			continue
 		}
-		pc, err := md.ListenPacket(ctx, addr)
+		pc, err := md.ListenPacket(nextCtx, addr)
 		if err == nil {
 			return pc, nil
 		}
@@ -178,6 +199,13 @@ func (c *countedConn) Close() error {
 		c.counter.Add(-1)
 	})
 	return c.Conn.Close()
+}
+
+func (c *countedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
 }
 
 // ChainDialer routes connections sequentially through multiple proxy hops.

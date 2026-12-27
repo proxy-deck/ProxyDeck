@@ -220,6 +220,9 @@ var (
 	activeWidgetMu sync.Mutex
 	activeWidget   *TaskbarWidget
 
+	taskbarWndProcOnce sync.Once
+	taskbarWndProcCB   uintptr
+
 	enumSiblingOnce     sync.Once
 	enumSiblingCallback uintptr
 	enumSiblingMu       sync.Mutex
@@ -339,6 +342,13 @@ func (w *TaskbarWidget) runLoop() {
 	defer runtime.UnlockOSThread()
 	defer close(w.doneCh)
 	defer w.releaseFonts()
+	defer func() {
+		activeWidgetMu.Lock()
+		if activeWidget == w {
+			activeWidget = nil
+		}
+		activeWidgetMu.Unlock()
+	}()
 
 	className, _ := windows.UTF16PtrFromString("ProxyDeckTaskbarSpeed")
 	winTitle, _ := windows.UTF16PtrFromString("ProxyDeck Speed")
@@ -349,14 +359,23 @@ func (w *TaskbarWidget) runLoop() {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	cursor, _, _ := procLoadCursorW.Call(0, 32649) // IDC_HAND
 
+	taskbarWndProcOnce.Do(func() {
+		taskbarWndProcCB = syscall.NewCallback(taskbarWndProc)
+	})
 	wc := wndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
-		lpfnWndProc:   syscall.NewCallback(taskbarWndProc),
+		lpfnWndProc:   taskbarWndProcCB,
 		hInstance:     windows.Handle(hInst),
 		hCursor:       windows.Handle(cursor),
 		lpszClassName: className,
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	select {
+	case <-w.stopCh:
+		return
+	default:
+	}
 
 	exStyle := uintptr(wsExLayered | wsExToolWindow | wsExNoActivate | wsExTopMost)
 	style := uintptr(wsPopup | wsClipSibs)
@@ -374,6 +393,14 @@ func (w *TaskbarWidget) runLoop() {
 	hwnd := windows.Handle(hwndPtr)
 	w.hwnd.Store(hwndPtr)
 	defer w.hwnd.Store(0)
+
+	// Re-check stopCh after publishing hwnd to avoid Stop() racing before hwnd was stored.
+	select {
+	case <-w.stopCh:
+		procDestroyWindow.Call(hwndPtr)
+		return
+	default:
+	}
 
 	w.lightTheme = isTaskbarLightTheme()
 	w.attachAndLayout(hwnd)
@@ -474,10 +501,12 @@ func (w *TaskbarWidget) attachAndLayout(hwnd windows.Handle) bool {
 	procGetWindowRect.Call(hTaskbar, uintptr(unsafe.Pointer(&tbRect)))
 	procGetWindowRect.Call(hNotify, uintptr(unsafe.Pointer(&tnRect)))
 
-	dpiRaw, _, _ := procGetDpiForWindow.Call(hTaskbar)
-	dpi := uint32(dpiRaw)
-	if dpi == 0 {
-		dpi = 96
+	var dpi uint32 = 96
+	if procGetDpiForWindow.Find() == nil {
+		dpiRaw, _, _ := procGetDpiForWindow.Call(hTaskbar)
+		if dpiRaw != 0 {
+			dpi = uint32(dpiRaw)
+		}
 	}
 	scale := func(px int32) int32 {
 		return int32((int64(px)*int64(dpi) + 48) / 96)
@@ -631,7 +660,6 @@ func (w *TaskbarWidget) render(hwnd windows.Handle) {
 	clear(pixels)
 
 	oldFont, _, _ := procSelectObject.Call(memDC, uintptr(w.font))
-	defer procSelectObject.Call(memDC, oldFont)
 
 	procSetBkMode.Call(memDC, transparentBk)
 	// Draw white text on black so we can extract clean alpha from luminance.
@@ -664,6 +692,8 @@ func (w *TaskbarWidget) render(hwnd windows.Handle) {
 	drawFlags := uintptr(dtRight | dtVCenter | dtSingleLine | dtNoClip | dtNoPrefix)
 	procDrawTextW.Call(memDC, uintptr(unsafe.Pointer(upPtr)), uintptr(len(upLine)-1), uintptr(unsafe.Pointer(&rcUp)), drawFlags)
 	procDrawTextW.Call(memDC, uintptr(unsafe.Pointer(downPtr)), uintptr(len(downLine)-1), uintptr(unsafe.Pointer(&rcDown)), drawFlags)
+	// Deselect w.font immediately before UpdateLayeredWindow can trigger attachAndLayout -> rebuildFonts.
+	procSelectObject.Call(memDC, oldFont)
 
 	// Convert grayscale mask into premultiplied ARGB with theme-appropriate text color.
 	var tr, tg, tb uint32

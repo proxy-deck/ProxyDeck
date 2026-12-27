@@ -95,3 +95,31 @@ func TestTrackerQueryLogsAggregatesRepeats(t *testing.T) {
 		t.Fatalf("unexpected direct page: %+v", direct)
 	}
 }
+
+type closeWriteMockConn struct {
+	net.Conn
+	called bool
+}
+
+func (m *closeWriteMockConn) CloseWrite() error {
+	m.called = true
+	return nil
+}
+
+func TestTrackedConnForwardsCloseWrite(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer func() { _ = c1.Close(); _ = c2.Close() }()
+	mock := &closeWriteMockConn{Conn: c1}
+	trk := NewTracker(5)
+	wrapped := trk.TrackConn(mock, func(_, _ int64) {})
+	cw, ok := wrapped.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatalf("expected trackedConn to implement CloseWrite() error")
+	}
+	if err := cw.CloseWrite(); err != nil {
+		t.Fatalf("CloseWrite returned error: %v", err)
+	}
+	if !mock.called {
+		t.Fatalf("expected CloseWrite to delegate to underlying conn")
+	}
+}

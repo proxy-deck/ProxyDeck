@@ -2,7 +2,9 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,8 @@ import (
 
 	"proxydeck/internal/model"
 )
+
+var errDBClosed = errors.New("sqlite database is closed")
 
 const (
 	// DefaultLogMaxRows is the hard cap for each SQLite log table.
@@ -57,7 +61,8 @@ func DefaultDBPath() (string, error) {
 // Open opens (or creates) a SQLite database at path and applies the schema.
 // If path is empty, DefaultDBPath is used.
 func Open(path string) (*DB, error) {
-	if path == "" {
+	isDefaultPath := path == ""
+	if isDefaultPath {
 		var err error
 		path, err = DefaultDBPath()
 		if err != nil {
@@ -68,8 +73,18 @@ func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create db dir %s: %w", dir, err)
 	}
+	// Only tighten permissions on our own default app config dir; callers such as
+	// proxydeck-helper may place the DB in a shared system dir (e.g. /var/run).
+	if isDefaultPath {
+		_ = os.Chmod(dir, 0o700)
+	}
 
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)", path)
+	// Escape special URI characters (?, #, %) while keeping path separators intact.
+	uriPath := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	if len(path) >= 2 && path[1] == ':' {
+		uriPath.Path = "/" + filepath.ToSlash(path)
+	}
+	dsn := uriPath.String() + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
@@ -87,6 +102,9 @@ func Open(path string) (*DB, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		_ = os.Chmod(p, 0o600)
+	}
 	return d, nil
 }
 
@@ -99,6 +117,9 @@ func (d *DB) Path() string {
 func (d *DB) SetMaxLogs(limit int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return
+	}
 	if limit <= 0 {
 		limit = DefaultLogMaxRows
 	}
@@ -130,6 +151,9 @@ func (d *DB) Close() error {
 func (d *DB) InsertConnectionLog(entry model.ConnectionLog) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
 	_, err := d.sqlDB.Exec(
 		`INSERT INTO connection_logs (id, time, process, pid, domain, port, protocol, ip, action, target_label, reason_type, reason, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -187,6 +211,9 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return model.ConnectionLogPage{}, errDBClosed
+	}
 
 	cacheKey := connLogCacheKey{
 		version: d.connLogVersion,
@@ -368,6 +395,9 @@ func (d *DB) QueryConnectionLogs(q model.ConnectionLogQuery) (model.ConnectionLo
 func (d *DB) ClearConnectionLogs() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
 	_, err := d.sqlDB.Exec(`DELETE FROM connection_logs`)
 	if err == nil {
 		d.connLogInserts = 0
@@ -381,6 +411,9 @@ func (d *DB) ClearConnectionLogs() error {
 func (d *DB) InsertDNSLog(entry model.DNSLogEntry) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
 	_, err := d.sqlDB.Exec(
 		`INSERT INTO dns_logs (id, time, domain, qtype, mode, reply_ip, detail, latency_ms, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -425,6 +458,9 @@ func (d *DB) QueryDNSLogs(q model.DNSLogQuery) (model.DNSLogPage, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return model.DNSLogPage{}, errDBClosed
+	}
 
 	var allTotal int
 	_ = d.sqlDB.QueryRow(`SELECT COUNT(*) FROM dns_logs`).Scan(&allTotal)
@@ -496,6 +532,9 @@ func (d *DB) QueryDNSLogs(q model.DNSLogQuery) (model.DNSLogPage, error) {
 func (d *DB) ClearDNSLogs() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
 	_, err := d.sqlDB.Exec(`DELETE FROM dns_logs`)
 	return err
 }

@@ -73,6 +73,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         intervalHours: Number(intervalHours) || 12,
         proxyId: proxyId === 'DIRECT' ? '' : proxyId,
       });
+    } catch {
+      // Error toast is already surfaced by the caller; keep modal open.
     } finally {
       setSaving(false);
     }

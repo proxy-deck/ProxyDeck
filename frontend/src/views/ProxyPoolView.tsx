@@ -2779,8 +2779,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
         editing={editingProxy}
         onCancel={() => setProxyModalOpen(false)}
         onSave={async (node) => {
-          await onSaveProxy(node);
-          setProxyModalOpen(false);
+          try {
+            await onSaveProxy(node);
+            setProxyModalOpen(false);
+          } catch {
+            // Keep modal open so the user can fix validation/save errors.
+          }
         }}
       />
 

@@ -42,6 +42,9 @@ const (
 func (d *DB) LoadConfig() (model.Config, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return model.Config{}, false, errDBClosed
+	}
 
 	exists, err := d.hasConfigDataLocked()
 	if err != nil {
@@ -94,6 +97,9 @@ func (d *DB) LoadConfig() (model.Config, bool, error) {
 func (d *DB) SaveConfig(cfg model.Config) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
 
 	tx, err := d.sqlDB.Begin()
 	if err != nil {

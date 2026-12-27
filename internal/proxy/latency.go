@@ -114,7 +114,7 @@ func testLatencyWithMethod(ctx context.Context, d Dialer, method string, testURL
 		slog.Warn("proxy latency probe failed", "method", "http", "proxy_id", d.ID(), "proxy_name", d.Name(), "url", testURL, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 		return model.LatencyResult{ID: d.ID(), Latency: -1, Status: "timeout", Error: err.Error()}
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 	_ = resp.Body.Close()
 
 	ms := int(time.Since(start).Milliseconds())

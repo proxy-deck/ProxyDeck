@@ -20,15 +20,19 @@ type cacheEntry struct {
 	hits       int64
 }
 
+const defaultMaxCacheEntries = 4096
+
 // Cache stores resolved DNS records with TTL expiration and manual editing support.
 type Cache struct {
-	mu      sync.RWMutex
-	entries map[string]*cacheEntry
+	mu         sync.RWMutex
+	entries    map[string]*cacheEntry
+	maxEntries int
 }
 
 func NewCache() *Cache {
 	return &Cache{
-		entries: make(map[string]*cacheEntry),
+		entries:    make(map[string]*cacheEntry),
+		maxEntries: defaultMaxCacheEntries,
 	}
 }
 
@@ -80,14 +84,35 @@ func (c *Cache) Set(domain, recordType, ip, fakeIP string, ttlSec int, source st
 	if recordType == "" {
 		recordType = "A"
 	}
+	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, exists := c.entries[dom]; !exists && c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
+		for k, e := range c.entries {
+			if now.After(e.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= c.maxEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, e := range c.entries {
+				if oldestKey == "" || e.expiresAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = e.expiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(c.entries, oldestKey)
+			}
+		}
+	}
 	c.entries[dom] = &cacheEntry{
 		domain:     dom,
 		recordType: recordType,
 		ip:         ip,
 		fakeIP:     fakeIP,
-		expiresAt:  time.Now().Add(time.Duration(ttlSec) * time.Second),
+		expiresAt:  now.Add(time.Duration(ttlSec) * time.Second),
 		maxTTL:     ttlSec,
 		source:     source,
 		hits:       1,

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { System, Window } from '@wailsio/runtime';
 import { AppProvider, useApp, useThemeToken } from './components/ui';
 import { api, isWailsRuntime } from './api/client';
@@ -27,6 +27,8 @@ const SettingsView = lazy(() =>
 
 const ViewLoadingFallback: React.FC = () => {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   return (
     <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
       {t('common.loadView')}
@@ -62,9 +64,13 @@ const TelemetryLogPoller: React.FC = () => {
     if (!isWailsRuntime()) return;
     if (!shouldPollConnLogs && !shouldPollDnsLogs && !shouldPollDnsCache) return;
     let cancelled = false;
+    let connInFlight = false;
+    let dnsLogInFlight = false;
+    let dnsCacheInFlight = false;
     const refresh = () => {
       const tel = useTelemetryStore.getState();
-      if (shouldPollConnLogs) {
+      if (shouldPollConnLogs && !connInFlight) {
+        connInFlight = true;
         api.conn
           .queryLogs(connLogQuery)
           .then((page) => {
@@ -79,9 +85,13 @@ const TelemetryLogPoller: React.FC = () => {
               });
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            connInFlight = false;
+          });
       }
-      if (shouldPollDnsLogs) {
+      if (shouldPollDnsLogs && !dnsLogInFlight) {
+        dnsLogInFlight = true;
         api.dns
           .queryLogs(dnsLogQuery)
           .then((page) => {
@@ -89,15 +99,22 @@ const TelemetryLogPoller: React.FC = () => {
               tel.setDnsLogs(page.items, { total: page.total, allTotal: page.allTotal });
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            dnsLogInFlight = false;
+          });
       }
-      if (shouldPollDnsCache) {
+      if (shouldPollDnsCache && !dnsCacheInFlight) {
+        dnsCacheInFlight = true;
         api.dns
           .listCache()
           .then((items) => {
             if (!cancelled) tel.setDnsCache(items);
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            dnsCacheInFlight = false;
+          });
       }
     };
     refresh();
@@ -114,6 +131,8 @@ const TelemetryLogPoller: React.FC = () => {
 /** Sub-nav bar isolated from ProxyDeckShell so telemetry count ticks never re-render the shell. */
 const AppSubNavBar: React.FC = () => {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const activeNav = useUIStore((s) => s.activeNav);
   const proxySubTab = useUIStore((s) => s.proxySubTab);
   const connSubTab = useUIStore((s) => s.connSubTab);
@@ -257,6 +276,8 @@ const ConnectedConnectionsView: React.FC<{
 }> = ({ resolveTargetLabel, resolveTargetColor }) => {
   const { message } = useApp();
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const activeTab = useUIStore((s) => s.connSubTab);
   const setPresetRuleDraft = useUIStore((s) => s.setPresetRuleDraft);
   const dnsMode = useConfigStore((s) => s.dnsConfig.mode);
@@ -278,6 +299,7 @@ const ConnectedConnectionsView: React.FC<{
   const setConnections = useTelemetryStore((s) => s.setConnections);
   const setConnLogQuery = useTelemetryStore((s) => s.setConnLogQuery);
   const clearConnLogs = useTelemetryStore((s) => s.clearConnLogs);
+  const rangeReqIdRef = useRef(0);
 
   // Lazy-load traffic history & active connections when entering the Connections view.
   useEffect(() => {
@@ -317,9 +339,19 @@ const ConnectedConnectionsView: React.FC<{
       primaryColor={primaryColor}
       onTogglePause={toggleLivePaused}
       onChangeRange={async (range) => {
+        const reqId = ++rangeReqIdRef.current;
         setTrafficRange(range);
         if (isWailsRuntime()) {
-          setTrafficHistory(await api.conn.getHistory(range));
+          try {
+            const hist = await api.conn.getHistory(range);
+            if (rangeReqIdRef.current === reqId) {
+              setTrafficHistory(hist);
+            }
+          } catch (err) {
+            if (rangeReqIdRef.current === reqId) {
+              message.error(formatErr(err));
+            }
+          }
         }
       }}
       onCloseConn={async (id) => {
@@ -399,6 +431,8 @@ const ConnectedConnectionsView: React.FC<{
 const ConnectedDnsView: React.FC = () => {
   const { message } = useApp();
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const activeTab = useUIStore((s) => s.dnsSubTab);
   const dnsConfig = useConfigStore((s) => s.dnsConfig);
   const staticDns = useConfigStore((s) => s.staticDns);
@@ -565,6 +599,8 @@ const ProxyDeckShell: React.FC = () => {
   const { message, modal } = useApp();
   const { token } = useThemeToken();
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const activeNav = useUIStore((s) => s.activeNav);
   const proxySubTab = useUIStore((s) => s.proxySubTab);
@@ -668,7 +704,7 @@ const ProxyDeckShell: React.FC = () => {
       setStaticDns(stDns);
       setExcludedDomains(excl);
     } catch (err) {
-      message.error(t('app.initFailed', { error: String(err) }));
+      message.error(tRef.current('app.initFailed', { error: String(err) }));
     } finally {
       setRuntimeLoaded(true);
     }
@@ -684,7 +720,6 @@ const ProxyDeckShell: React.FC = () => {
     setSettings,
     setStaticDns,
     setSubscriptions,
-    t,
   ]);
 
   useEffect(() => {
@@ -905,6 +940,7 @@ const ProxyDeckShell: React.FC = () => {
       message.success(node.id ? t('app.nodeUpdated', { name: node.name }) : t('app.nodeAdded', { name: node.name }));
     } catch (err) {
       message.error(t('app.nodeSaveFailed', { error: String(err) }));
+      throw err;
     }
   }, [message, setProxies, t]);
 

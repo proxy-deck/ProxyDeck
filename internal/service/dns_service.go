@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
 	"proxydeck/internal/config"
 	"proxydeck/internal/daemon"
 	"proxydeck/internal/dns"
+	"proxydeck/internal/logger"
 	"proxydeck/internal/model"
 )
 
@@ -49,9 +51,9 @@ func (s *DNSService) TestResolve(domain, qtype string, cfg model.DNSConfig) mode
 	slog.Info("testing DNS DoH resolution", "domain", domain, "qtype", qtype, "selected_doh", cfg.SelectedDohID, "doh_proxy", cfg.DohProxyID)
 	res := s.engine.TestDoH(context.Background(), domain, qtype, cfg)
 	if res.Status == "error" {
-		slog.Warn("DNS DoH test failed", "domain", res.Domain, "qtype", res.QType, "doh_url", res.DohURL, "proxy", res.Proxy, "latency_ms", res.LatencyMs, "error", res.Error)
+		slog.Warn("DNS DoH test failed", "domain", res.Domain, "qtype", res.QType, "doh_url", logger.RedactURL(res.DohURL), "proxy", res.Proxy, "latency_ms", res.LatencyMs, "error", res.Error)
 	} else {
-		slog.Info("DNS DoH test completed", "domain", res.Domain, "qtype", res.QType, "doh_url", res.DohURL, "proxy", res.Proxy, "latency_ms", res.LatencyMs, "answers", len(res.Answers))
+		slog.Info("DNS DoH test completed", "domain", res.Domain, "qtype", res.QType, "doh_url", logger.RedactURL(res.DohURL), "proxy", res.Proxy, "latency_ms", res.LatencyMs, "answers", len(res.Answers))
 	}
 	return res
 }
@@ -97,17 +99,18 @@ func (s *DNSService) SetMode(mode string) (model.DNSConfig, error) {
 	return next, nil
 }
 
-func (s *DNSService) AddDohServer(name, url string) (model.DNSConfig, error) {
-	u := strings.TrimSpace(url)
-	if !strings.HasPrefix(u, "https://") {
-		return model.DNSConfig{}, errors.New("DoH 地址必须以 https:// 开头")
+func (s *DNSService) AddDohServer(name, rawURL string) (model.DNSConfig, error) {
+	u := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return model.DNSConfig{}, errors.New("DoH 地址必须为有效的 https:// URL")
 	}
 	n := strings.TrimSpace(name)
 	if n == "" {
 		n = "自定义 DoH"
 	}
 	var next model.DNSConfig
-	err := s.store.Update(func(root *model.Config) error {
+	err = s.store.Update(func(root *model.Config) error {
 		id := fmt.Sprintf("doh-%d", time.Now().UnixNano())
 		root.DNS.DohServers = append(root.DNS.DohServers, model.DohServer{
 			ID:   id,

@@ -3,6 +3,7 @@ package subscription
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 	switch {
 	case strings.HasPrefix(raw, "trojan://"):
 		u, err := url.Parse(raw)
-		if err != nil {
+		if err != nil || u.Hostname() == "" {
 			return model.ProxyNode{}, false
 		}
 		port, _ := strconv.Atoi(u.Port())
@@ -131,7 +132,7 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 					pass = parts[1]
 				}
 			}
-		} else if host == "" {
+		} else if host == "" || u.Port() == "" {
 			rest := strings.TrimPrefix(raw, "ss://")
 			rest = strings.SplitN(rest, "#", 2)[0]
 			decoded, err := decodeBase64Flexible(rest)
@@ -143,12 +144,12 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 				return model.ProxyNode{}, false
 			}
 			cp := strings.SplitN(atParts[0], ":", 2)
-			hp := strings.SplitN(atParts[1], ":", 2)
-			if len(cp) != 2 || len(hp) != 2 {
+			hpHost, hpPort, splitErr := net.SplitHostPort(atParts[1])
+			if len(cp) != 2 || splitErr != nil || hpHost == "" {
 				return model.ProxyNode{}, false
 			}
-			cipher, pass, host = cp[0], cp[1], hp[0]
-			port, _ = strconv.Atoi(hp[1])
+			cipher, pass, host = cp[0], cp[1], hpHost
+			port, _ = strconv.Atoi(hpPort)
 		}
 		if host == "" || port <= 0 || cipher == "" {
 			return model.ProxyNode{}, false
@@ -297,7 +298,7 @@ func parseProxyURI(raw, subID, subName string, idx int) (model.ProxyNode, bool) 
 
 	case strings.HasPrefix(raw, "socks5://"), strings.HasPrefix(raw, "http://"), strings.HasPrefix(raw, "https://"):
 		u, err := url.Parse(raw)
-		if err != nil {
+		if err != nil || u.Hostname() == "" {
 			return model.ProxyNode{}, false
 		}
 		port, _ := strconv.Atoi(u.Port())

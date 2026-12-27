@@ -127,7 +127,20 @@ func ipcResponseAttrs(respBody any) []any {
 // Client communicates with the privileged proxydeck-helper daemon over a Unix domain socket.
 type Client struct {
 	socketPath string
+	token      string
 	httpClient *http.Client
+}
+
+// SetToken overrides the IPC bearer token sent in X-ProxyDeck-Token headers.
+func (c *Client) SetToken(token string) {
+	c.token = strings.TrimSpace(token)
+}
+
+func (c *Client) resolveToken() string {
+	if c.token != "" {
+		return c.token
+	}
+	return readClientToken()
 }
 
 // NewClient creates a daemon IPC client bound to socketPath.
@@ -192,6 +205,9 @@ func (c *Client) doJSONWithClient(client *http.Client, ctx context.Context, meth
 	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if tok := c.resolveToken(); tok != "" {
+		req.Header.Set(AuthTokenHeader, tok)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -314,6 +330,9 @@ func (c *Client) TestGraphLatencyStream(
 		return model.GraphTestResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if tok := c.resolveToken(); tok != "" {
+		req.Header.Set(AuthTokenHeader, tok)
+	}
 
 	// Disable fixed client timeout so multi-hop progressive tests rely on ctx deadline/cancellation.
 	streamClient := *c.httpClient

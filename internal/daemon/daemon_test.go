@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -241,4 +243,129 @@ func TestDaemonGraphTestStream(t *testing.T) {
 	}
 	// Ensure logRequestMiddleware's statusRecorder preserves http.Flusher for real-time NDJSON streaming.
 	var _ http.Flusher = (*statusRecorder)(nil)
+}
+
+func TestDaemonSecurityHardening(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "sec.sock")
+	srv, err := NewServer(sock)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = srv.Stop() }()
+
+	cli := NewClient(sock)
+
+	// 1. Refuse killing untracked PIDs.
+	var killResp ErrorResponse
+	if err := cli.doJSON(context.Background(), http.MethodPost, "/v1/conn/kill-pid", PIDRequest{PID: 999999}, &killResp); err == nil {
+		t.Fatalf("expected kill-pid for untracked PID to fail")
+	}
+
+	// 2. Reject oversized body on default endpoint (> 1 MiB).
+	bigPayload := make([]byte, maxDefaultBodyBytes+1024)
+	for i := range bigPayload {
+		bigPayload[i] = 'a'
+	}
+	var dummy map[string]any
+	if err := cli.doJSON(context.Background(), http.MethodPost, "/v1/conn/close", IDRequest{ID: string(bigPayload)}, &dummy); err == nil {
+		t.Fatalf("expected oversized request body to be rejected")
+	}
+}
+
+func TestDaemonTokenAndPeerExeAuth(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "auth.sock")
+	srv, err := NewServer(sock)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	myExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	myExe = canonicalExePath(myExe)
+	myHash, err := computeFileSHA256(myExe)
+	if err != nil {
+		t.Fatalf("computeFileSHA256: %v", err)
+	}
+	myUID := uint32(os.Getuid())
+	const validToken = "test-secret-token"
+	srv.SetTrust(&ClientTrust{
+		Token:            validToken,
+		AllowedExePath:   myExe,
+		AllowedExeSHA256: myHash,
+		AllowedUID:       &myUID,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = srv.Stop() }()
+
+	cli := NewClient(sock)
+	cli.SetToken("")
+	cfg := config.DefaultConfig()
+
+	// 1. /v1/ping stays reachable without token.
+	if _, err := cli.Ping(context.Background()); err != nil {
+		t.Fatalf("expected /v1/ping without token to succeed, got %v", err)
+	}
+
+	// 2. Missing token -> rejected (401).
+	cli.SetToken("invalid")
+	if err := cli.SyncConfig(context.Background(), cfg); err == nil {
+		t.Fatalf("expected SyncConfig with wrong token to fail")
+	}
+
+	// 3. Valid token + matching exe path + matching SHA-256 -> succeeds.
+	cli.SetToken(validToken)
+	if err := cli.SyncConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("expected SyncConfig with valid token & matching exe to succeed, got %v", err)
+	}
+
+	// 4. Wrong AllowedExeSHA256 -> rejected (403).
+	srv.SetTrust(&ClientTrust{
+		Token:            validToken,
+		AllowedExePath:   myExe,
+		AllowedExeSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+		AllowedUID:       &myUID,
+	})
+	if err := cli.SyncConfig(context.Background(), cfg); err == nil {
+		t.Fatalf("expected SyncConfig with mismatched exe SHA-256 to fail")
+	}
+
+	// 5. Wrong AllowedExePath -> rejected (403).
+	srv.SetTrust(&ClientTrust{
+		Token:            validToken,
+		AllowedExePath:   "/nonexistent/ProxyDeck",
+		AllowedExeSHA256: myHash,
+		AllowedUID:       &myUID,
+	})
+	if err := cli.SyncConfig(context.Background(), cfg); err == nil {
+		t.Fatalf("expected SyncConfig with mismatched exe path to fail")
+	}
+
+	// 6. On darwin as non-root, reject root-owned SSH PrivateKeyPath (/etc/hosts).
+	if runtime.GOOS == "darwin" && os.Getuid() != 0 {
+		srv.SetTrust(&ClientTrust{
+			Token:            validToken,
+			AllowedExePath:   myExe,
+			AllowedExeSHA256: myHash,
+			AllowedUID:       &myUID,
+		})
+		badCfg := config.DefaultConfig()
+		badCfg.Proxies = append(badCfg.Proxies, model.ProxyNode{
+			ID:             "evil-ssh",
+			Name:           "EvilSSH",
+			Protocol:       "SSH",
+			Host:           "127.0.0.1",
+			Port:           22,
+			AuthType:       "PrivateKey",
+			PrivateKeyPath: "/etc/hosts",
+		})
+		if err := cli.SyncConfig(context.Background(), badCfg); err == nil {
+			t.Fatalf("expected SyncConfig with root-owned SSH PrivateKeyPath to fail")
+		}
+	}
 }

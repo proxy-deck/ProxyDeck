@@ -328,9 +328,7 @@ func (s *ProxyService) fetchSubscription(ctx context.Context, subURL, subID, sub
 				if ping.Version != "" && ping.Version != daemon.HelperVersion {
 					return nil, errors.New("后台守护服务版本过旧，不支持通过代理更新订阅，请前往「应用设置」重新安装 / 更新后台服务")
 				}
-				if s.onChange != nil {
-					s.onChange()
-				}
+				s.syncHelperOnly()
 			}
 			res, err := s.helper.FetchSubscription(ctx, subURL, subID, subName, proxyID, model.DefaultHTTPTimeout)
 			if err != nil {
@@ -512,7 +510,22 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 	err = s.store.Update(func(cfg *model.Config) error {
 		for i := range cfg.Subscriptions {
 			if cfg.Subscriptions[i].ID == id {
-				cfg.Subscriptions[i] = updated
+				cur := cfg.Subscriptions[i]
+				cur.NodeCount = len(fetched.Nodes)
+				if fetched.UserInfo.TotalGB > 0 || fetched.UserInfo.UsedGB > 0 {
+					cur.UsedGB = fetched.UserInfo.UsedGB
+					cur.TotalGB = fetched.UserInfo.TotalGB
+				}
+				if fetched.UserInfo.ExpireDate != "" {
+					cur.ExpireDate = fetched.UserInfo.ExpireDate
+				}
+				cur.LastUpdated = fetched.Fetched.Format("2006-01-02 15:04:05")
+				cur.ProxyGroups = mergePreservedGroupSelections(cur.ProxyGroups, fetched.ProxyGroups)
+				cur.Rules = fetched.Rules
+				cur.RuleProviders = fetched.RuleProviders
+				cur.SubRules = fetched.SubRules
+				cfg.Subscriptions[i] = cur
+				updated = cur
 				break
 			}
 		}

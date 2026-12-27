@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	singtun "github.com/sagernet/sing-tun"
@@ -33,7 +34,9 @@ type Engine struct {
 	mu             sync.Mutex
 	running        bool
 	lastErr        string
+	runCtx         context.Context
 	cancel         context.CancelFunc
+	dnsSem         chan struct{}
 	tunDev         singtun.Tun
 	stack          singtun.Stack
 	netMonitor     singtun.NetworkUpdateMonitor
@@ -61,6 +64,7 @@ func NewEngine(
 		dns:            dnsEng,
 		tracker:        trk,
 		resolveLabelFn: resolveLabelFn,
+		dnsSem:         make(chan struct{}, 256),
 	}
 }
 
@@ -132,8 +136,14 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return fmt.Errorf("start default interface monitor: %w", err)
 	}
 
-	var ownTunName string
-	e.installOutboundOverrides(ifaceFinder, ifaceMon, func() string { return ownTunName })
+	var ownTunName atomic.Value
+	ownTunName.Store("")
+	e.installOutboundOverrides(ifaceFinder, ifaceMon, func() string {
+		if v, ok := ownTunName.Load().(string); ok {
+			return v
+		}
+		return ""
+	})
 	e.registry.ResetPooledConnections()
 
 	prefixStr := dnsCfg.FakeIPCidr
@@ -208,7 +218,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return fmt.Errorf("create TUN device: %w", err)
 	}
 	if name, nameErr := tunDev.Name(); nameErr == nil && name != "" {
-		ownTunName = name
+		ownTunName.Store(name)
 		ifaceMon.RegisterMyInterface(name)
 	}
 
@@ -259,6 +269,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		slog.Warn("apply TUN system DNS warning", "dns_server", dnsServerIP.String(), "error", err)
 	}
 
+	e.runCtx = ctx
 	e.cancel = cancel
 	e.tunDev = tunDev
 	e.stack = stack
@@ -267,7 +278,8 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 	e.ifaceFinder = ifaceFinder
 	e.running = true
 	e.lastErr = ""
-	slog.Info("TUN engine started", "tun_name", ownTunName, "default_iface", defaultIfaceName, "cidr", inet4Prefix.String(), "dns_ip", dnsServerIP.String(), "mtu", mtu)
+	tunNameLog, _ := ownTunName.Load().(string)
+	slog.Info("TUN engine started", "tun_name", tunNameLog, "default_iface", defaultIfaceName, "cidr", inet4Prefix.String(), "dns_ip", dnsServerIP.String(), "mtu", mtu)
 	go e.pruneDeadProcessConnections(ctx)
 	return nil
 }
@@ -315,6 +327,7 @@ func (e *Engine) Stop() error {
 		e.cancel()
 		e.cancel = nil
 	}
+	e.runCtx = nil
 	if e.tracker != nil {
 		e.tracker.CloseAll()
 	}

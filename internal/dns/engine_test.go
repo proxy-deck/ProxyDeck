@@ -218,3 +218,31 @@ func TestDoHResolve(t *testing.T) {
 		t.Fatalf("expected validation error for empty domain, got %+v", empty)
 	}
 }
+
+func TestFakeIPSkipsDNSServerAndEvictsSmallCIDR(t *testing.T) {
+	pool, err := NewFakeIPPool("198.18.0.1/16", 100)
+	if err != nil {
+		t.Fatalf("NewFakeIPPool: %v", err)
+	}
+	first, err := pool.Allocate("first.example")
+	if err != nil {
+		t.Fatalf("Allocate first: %v", err)
+	}
+	if first.String() == "198.18.0.2" || first.String() == "198.18.0.1" {
+		t.Fatalf("first Fake-IP must not collide with gateway/DNS server, got %s", first)
+	}
+
+	small, err := NewFakeIPPool("198.18.1.0/24", 65535)
+	if err != nil {
+		t.Fatalf("NewFakeIPPool /24: %v", err)
+	}
+	for i := 0; i < 300; i++ {
+		dom := "d" + string(rune('a'+(i%26))) + "." + netip.AddrFrom4([4]byte{1, 2, byte(i >> 8), byte(i)}).String()
+		if _, err := small.Allocate(dom); err != nil {
+			t.Fatalf("expected /24 pool to evict instead of exhaust at i=%d: %v", i, err)
+		}
+		if i%5 == 0 {
+			small.Delete(dom)
+		}
+	}
+}

@@ -278,6 +278,13 @@ func (c *trackedConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (c *trackedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
 // ActiveList returns a snapshot of all currently tracked connections.
 func (t *Tracker) ActiveList() []model.ActiveConnection {
 	now := time.Now().Unix()

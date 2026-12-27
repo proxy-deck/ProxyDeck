@@ -23,13 +23,14 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const HelperVersion = "1.0.9"
+const HelperVersion = "1.1.0"
 
 // Server runs the privileged TUN/gVisor/DNS/proxy core and serves control requests
 // over a local Unix domain socket.
 type Server struct {
 	socketPath string
 	mu         sync.RWMutex
+	applyMu    sync.Mutex
 	cfg        model.Config
 
 	registry *proxy.Registry
@@ -40,10 +41,12 @@ type Server struct {
 	tun      *tun.Engine
 	db       *storage.DB
 
-	httpSrv  *http.Server
-	listener net.Listener
-	lastErr  string
-	lastSnap model.TelemetrySnapshot
+	httpSrv   *http.Server
+	listener  net.Listener
+	trust     *ClientTrust
+	hashCache *exeHashCache
+	lastErr   string
+	lastSnap  model.TelemetrySnapshot
 }
 
 // NewServer initializes a daemon server with default config.
@@ -90,8 +93,22 @@ func NewServer(socketPath string) (*Server, error) {
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
+	s.hashCache = &exeHashCache{}
+	if socketPath == DefaultSocketPath() {
+		if trust, err := loadTrustFile(DefaultTrustFilePath()); err != nil {
+			slog.Error("load helper trust file failed", "path", DefaultTrustFilePath(), "error", err)
+			return nil, err
+		} else if trust != nil {
+			s.trust = trust
+			slog.Info("helper client trust policy loaded", "path", DefaultTrustFilePath(), "allowed_exe", trust.AllowedExePath)
+		}
+	}
+
 	s.httpSrv = &http.Server{
-		Handler: logRequestMiddleware(mux),
+		Handler:           logRequestMiddleware(s.authMiddleware(mux)),
+		ConnContext:       peerConnContext,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 		// No fixed Read/WriteTimeout: the GUI passes per-request timeouts for
 		// long-running operations (latency tests/subscription fetches), and
 		// r.Context() is canceled when the client disconnects.
@@ -122,15 +139,9 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Stop stops TUN (restoring system DNS/routes), closes the socket, and cleans up resources.
+// Stop stops the HTTP server first (preventing in-flight requests from restarting TUN),
+// then stops TUN (restoring system DNS/routes), closes the socket, and cleans up resources.
 func (s *Server) Stop() error {
-	s.tracker.Stop()
-	_ = s.tun.Stop()
-	_ = s.registry.Close()
-	if s.db != nil {
-		_ = s.db.Close()
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = s.httpSrv.Shutdown(ctx)
@@ -142,10 +153,20 @@ func (s *Server) Stop() error {
 	}
 	s.mu.Unlock()
 	_ = os.Remove(s.socketPath)
+
+	s.tracker.Stop()
+	_ = s.tun.Stop()
+	_ = s.registry.Close()
+	if s.db != nil {
+		_ = s.db.Close()
+	}
 	return nil
 }
 
 func (s *Server) applyConfig(cfg model.Config) error {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+
 	s.mu.Lock()
 	s.cfg = cfg
 	s.mu.Unlock()
