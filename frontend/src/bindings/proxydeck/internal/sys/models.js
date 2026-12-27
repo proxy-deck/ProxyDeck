@@ -4,8 +4,8 @@
 
 /**
  * TaskbarWidget tracks live speed display state on non-Windows platforms.
- * On macOS, it drives a dedicated fixed-width NSStatusItem with two stacked
- * speed rows and colored diagonal arrows beside the ProxyDeck tray icon.
+ * On macOS, it drives a single unified NSStatusItem containing both the
+ * ProxyDeck template icon and two stacked speed rows with diagonal arrows.
  * @typedef { {
  * } } TaskbarWidget
  */

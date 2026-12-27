@@ -277,6 +277,9 @@ func (w *TaskbarWidget) Start() {
 // SetBaseIcon is a no-op on Windows where the taskbar widget draws directly.
 func (w *TaskbarWidget) SetBaseIcon(_ []byte) {}
 
+// SetMenuItems is a no-op on Windows where Wails manages the system tray menu.
+func (w *TaskbarWidget) SetMenuItems(_ []TrayMenuItem) {}
+
 // SetIconHandler is a no-op on Windows where the taskbar widget draws directly.
 func (w *TaskbarWidget) SetIconHandler(_ func([]byte)) {}
 

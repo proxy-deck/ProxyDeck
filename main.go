@@ -316,47 +316,56 @@ func main() {
 		app.Event.Emit("window:fullscreen", false)
 	})
 
-	// Taskbar traffic speed indicator (Windows taskbar next to system tray).
-	taskbarWidget = sys.NewTaskbarWidget(showMainWindow)
-	taskbarWidget.SetPrimaryColor(cfg.Settings.PrimaryColor)
-	taskbarWidget.SetVisible(cfg.Settings.ShowTaskbarSpeed)
-	taskbarWidget.Start()
-	appSvc.SetTaskbarWidget(taskbarWidget)
-
-	// System tray menu.
-	tray := app.SystemTray.New()
-	if runtime.GOOS == "darwin" {
-		tray.SetTemplateIcon(trayTemplateIcon)
-		tray.SetLabel("")
-	} else {
-		tray.SetIcon(trayIcon)
-		tray.SetLabel("ProxyDeck")
-	}
-	menu := app.NewMenu()
-	menu.Add("显示主窗口").OnClick(func(_ *application.Context) {
-		showMainWindow()
-	})
-	menu.Add("开启 / 停止 TUN").OnClick(func(_ *application.Context) {
-		_, _ = appSvc.ToggleTUN(!tunEng.IsRunning())
-	})
-	speedMenuLabel := "显示 / 隐藏任务栏网速"
-	if runtime.GOOS == "darwin" {
-		speedMenuLabel = "显示 / 隐藏菜单栏网速"
-	}
-	menu.Add(speedMenuLabel).OnClick(func(_ *application.Context) {
+	toggleSpeed := func() {
 		next := !taskbarWidget.IsVisible()
 		taskbarWidget.SetVisible(next)
 		_ = store.Update(func(c *model.Config) error {
 			c.Settings.ShowTaskbarSpeed = next
 			return nil
 		})
-	})
-	menu.AddSeparator()
-	menu.Add("退出 ProxyDeck").OnClick(func(_ *application.Context) {
-		appSvc.Quit()
-	})
-	tray.SetMenu(menu)
-	tray.OnClick(showMainWindow)
+	}
+
+	// Taskbar / menu bar traffic speed indicator.
+	// On macOS, icon and speed are merged into a single unified NSStatusItem so
+	// macOS can never split or interleave them with other menu bar apps.
+	taskbarWidget = sys.NewTaskbarWidget(showMainWindow)
+	taskbarWidget.SetPrimaryColor(cfg.Settings.PrimaryColor)
+	taskbarWidget.SetVisible(cfg.Settings.ShowTaskbarSpeed)
+	if runtime.GOOS == "darwin" {
+		taskbarWidget.SetBaseIcon(trayTemplateIcon)
+		taskbarWidget.SetMenuItems([]sys.TrayMenuItem{
+			{Label: "显示主窗口", OnClick: showMainWindow},
+			{Label: "开启 / 停止 TUN", OnClick: func() { _, _ = appSvc.ToggleTUN(!tunEng.IsRunning()) }},
+			{Label: "显示 / 隐藏菜单栏网速", OnClick: toggleSpeed},
+			{Separator: true},
+			{Label: "退出 ProxyDeck", OnClick: func() { appSvc.Quit() }},
+		})
+	}
+	taskbarWidget.Start()
+	appSvc.SetTaskbarWidget(taskbarWidget)
+
+	// System tray menu (non-macOS; macOS uses the unified NSStatusItem above).
+	if runtime.GOOS != "darwin" {
+		tray := app.SystemTray.New()
+		tray.SetIcon(trayIcon)
+		tray.SetLabel("ProxyDeck")
+		menu := app.NewMenu()
+		menu.Add("显示主窗口").OnClick(func(_ *application.Context) {
+			showMainWindow()
+		})
+		menu.Add("开启 / 停止 TUN").OnClick(func(_ *application.Context) {
+			_, _ = appSvc.ToggleTUN(!tunEng.IsRunning())
+		})
+		menu.Add("显示 / 隐藏任务栏网速").OnClick(func(_ *application.Context) {
+			toggleSpeed()
+		})
+		menu.AddSeparator()
+		menu.Add("退出 ProxyDeck").OnClick(func(_ *application.Context) {
+			appSvc.Quit()
+		})
+		tray.SetMenu(menu)
+		tray.OnClick(showMainWindow)
+	}
 
 	// Emit telemetry snapshots to frontend every 1s while visible (preferring helper daemon when running).
 	trk.Start(tunEng.IsRunning, ruleEng.HitsSnapshot, func(snap model.TelemetrySnapshot) {

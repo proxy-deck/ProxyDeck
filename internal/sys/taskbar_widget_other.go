@@ -8,29 +8,54 @@ import (
 )
 
 // TaskbarWidget tracks live speed display state on non-Windows platforms.
-// On macOS, it drives a dedicated fixed-width NSStatusItem with two stacked
-// speed rows and colored diagonal arrows beside the ProxyDeck tray icon.
+// On macOS, it drives a single unified NSStatusItem containing both the
+// ProxyDeck template icon and two stacked speed rows with diagonal arrows.
 type TaskbarWidget struct {
-	mu      sync.Mutex
-	visible bool
-	started bool
-	up      int64
-	down    int64
-	lastKey string
-	onLabel func(string)
+	mu        sync.Mutex
+	visible   bool
+	started   bool
+	up        int64
+	down      int64
+	lastKey   string
+	onClick   func()
+	onLabel   func(string)
+	baseIcon  []byte
+	menuItems []TrayMenuItem
 }
 
-func NewTaskbarWidget(_ func()) *TaskbarWidget    { return &TaskbarWidget{} }
-func (w *TaskbarWidget) SetPrimaryColor(_ string) {}
-func (w *TaskbarWidget) SetBaseIcon(_ []byte)     {}
-func (w *TaskbarWidget) SetIconHandler(_ func([]byte)) {
+func NewTaskbarWidget(onClick func()) *TaskbarWidget {
+	return &TaskbarWidget{onClick: onClick}
 }
+func (w *TaskbarWidget) SetPrimaryColor(_ string) {}
+func (w *TaskbarWidget) SetBaseIcon(icon []byte) {
+	w.mu.Lock()
+	w.baseIcon = icon
+	w.mu.Unlock()
+	setNativeMenuBarIcon(icon)
+}
+func (w *TaskbarWidget) SetMenuItems(items []TrayMenuItem) {
+	w.mu.Lock()
+	w.menuItems = items
+	onClick := w.onClick
+	w.mu.Unlock()
+	setNativeMenuBarMenu(onClick, items)
+}
+func (w *TaskbarWidget) SetIconHandler(_ func([]byte)) {}
 
 func (w *TaskbarWidget) Start() {
 	w.mu.Lock()
 	w.started = true
 	visible := w.visible
+	icon := w.baseIcon
+	items := w.menuItems
+	onClick := w.onClick
 	w.mu.Unlock()
+	if len(icon) > 0 {
+		setNativeMenuBarIcon(icon)
+	}
+	if len(items) > 0 || onClick != nil {
+		setNativeMenuBarMenu(onClick, items)
+	}
 	initNativeMenuBarSpeed(visible)
 	w.emit(true)
 }
