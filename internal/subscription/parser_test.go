@@ -139,3 +139,15 @@ proxies:
 		t.Fatalf("ReparseNodeRaw failed: ok=%v node=%+v", ok, reparsed)
 	}
 }
+
+func TestMakeNodeIDIgnoresIndex(t *testing.T) {
+	idAtZero := makeNodeID("sub-1", "HK 01", "hk.example.com", 443, 0)
+	idAtFive := makeNodeID("sub-1", "HK 01", "hk.example.com", 443, 5)
+	if idAtZero != idAtFive {
+		t.Fatalf("expected stable node ID regardless of index, got %q vs %q", idAtZero, idAtFive)
+	}
+	idOtherSub := makeNodeID("sub-2", "HK 01", "hk.example.com", 443, 0)
+	if idAtZero == idOtherSub {
+		t.Fatalf("expected different node IDs across subscriptions, got %q", idAtZero)
+	}
+}

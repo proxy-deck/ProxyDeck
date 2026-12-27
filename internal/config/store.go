@@ -41,6 +41,47 @@ func DefaultFlagFont() string {
 	return "twemoji"
 }
 
+func defaultLANRule() model.RoutingRule {
+	return model.RoutingRule{
+		ID:        model.DefaultLANRuleID,
+		Name:      model.DefaultLANRuleName,
+		Processes: []string{},
+		Dests: []string{
+			"localhost",
+			"*.local",
+			"*.lan",
+			"*.home.arpa",
+			"127.0.0.0/8",
+			"10.0.0.0/8",
+			"172.16.0.0/12",
+			"192.168.0.0/16",
+			"169.254.0.0/16",
+			"100.64.0.0/10",
+			"224.0.0.0/4",
+			"255.255.255.255/32",
+			"::1/128",
+			"fc00::/7",
+			"fe80::/10",
+			"ff00::/8",
+		},
+		Target:  "DIRECT",
+		Enabled: true,
+		Hits:    0,
+	}
+}
+
+func defaultCatchAllRule() model.RoutingRule {
+	return model.RoutingRule{
+		ID:        model.DefaultRuleID,
+		Name:      model.DefaultRuleName,
+		Processes: []string{},
+		Dests:     []string{"*"},
+		Target:    "DIRECT",
+		Enabled:   true,
+		Hits:      0,
+	}
+}
+
 // DefaultConfig creates a clean default configuration aligned with the ProxyDeck prototype.
 func DefaultConfig() model.Config {
 	tunName := "utun"
@@ -52,15 +93,8 @@ func DefaultConfig() model.Config {
 		Subscriptions: []model.Subscription{},
 		ProxyGraphs:   []model.ProxyGraph{},
 		Rules: []model.RoutingRule{
-			{
-				ID:        model.DefaultRuleID,
-				Name:      model.DefaultRuleName,
-				Processes: []string{},
-				Dests:     []string{"*"},
-				Target:    "DIRECT",
-				Enabled:   true,
-				Hits:      0,
-			},
+			defaultLANRule(),
+			defaultCatchAllRule(),
 		},
 		DNS: model.DNSConfig{
 			Mode:           "fake-ip",
@@ -284,7 +318,7 @@ func (s *Store) normalizeLocked() {
 		}
 	}
 	if len(catchAll) == 0 {
-		catchAll = def.Rules
+		catchAll = []model.RoutingRule{defaultCatchAllRule()}
 	}
 	s.cfg.Rules = append(normal, catchAll...)
 

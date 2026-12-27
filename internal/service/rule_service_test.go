@@ -182,8 +182,8 @@ func TestSaveRuleAllowsCatchAllSubscriptionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save catch-all with subscription policy: %v", err)
 	}
-	if len(rules) != 2 {
-		t.Fatalf("expected 2 rules, got %d", len(rules))
+	if len(rules) != 3 {
+		t.Fatalf("expected 3 rules, got %d", len(rules))
 	}
 	last := rules[len(rules)-1]
 	if last.ID != model.DefaultRuleID {
@@ -213,11 +213,11 @@ func TestSaveRuleAllowsCatchAllSubscriptionPolicy(t *testing.T) {
 		t.Fatalf("reload store: %v", err)
 	}
 	reloadedRules := reloadedStore.Get().Rules
-	if len(reloadedRules) != 2 {
-		t.Fatalf("expected 2 rules after reload, got %d: %+v", len(reloadedRules), reloadedRules)
+	if len(reloadedRules) != 3 {
+		t.Fatalf("expected 3 rules after reload, got %d: %+v", len(reloadedRules), reloadedRules)
 	}
-	if reloadedRules[1].ID != model.DefaultRuleID || !reloadedRules[1].IsSubscriptionPolicy() {
-		t.Fatalf("expected subscription-policy catch-all preserved at bottom after reload, got %+v", reloadedRules[1])
+	if reloadedRules[2].ID != model.DefaultRuleID || !reloadedRules[2].IsSubscriptionPolicy() {
+		t.Fatalf("expected subscription-policy catch-all preserved at bottom after reload, got %+v", reloadedRules[2])
 	}
 
 	// Switching catch-all to override mode and then back to a fixed target must work cleanly.

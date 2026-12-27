@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, RoutingRule, RuleMatchResult, Subscription } from '../types';
-import { isCatchAllRule, latencyColorClass } from '../utils/format';
+import { DEFAULT_LAN_RULE_ID, isCatchAllRule, latencyColorClass } from '../utils/format';
 import { TargetPickerModal, TargetPickerTrigger } from '../components/TargetPickerModal';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 import { RuleModal, setLastRuleTarget } from './RuleModal';
@@ -57,6 +57,7 @@ const getRuleName = (rule: RoutingRule, t: TFunction): string => {
   const explicit = (rule.name || '').trim();
   if (explicit) {
     if (isCatchAllRule(rule) && explicit === '默认规则') return t('rules.defaultRuleName');
+    if (rule.id === DEFAULT_LAN_RULE_ID && explicit === 'LAN 直连') return t('rules.defaultLanRuleName');
     return explicit;
   }
   if (isCatchAllRule(rule)) return t('rules.defaultRuleName');
@@ -847,6 +848,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
           flexColumnId="dests"
           stickyRightColumnId="enabled"
           scrollToKey={highlightedRuleId}
+          animateReorder
           getRowProps={getRuleRowProps}
           emptyContent={<Empty description={t('rules.empty')} />}
         />

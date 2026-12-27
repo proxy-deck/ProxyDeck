@@ -233,13 +233,21 @@ const AppSubNavBar: React.FC = () => {
 
 /** Connects ProxyPoolView to live proxyLatencies & graphRuntimeStates without re-rendering ProxyDeckShell. */
 const ConnectedProxyPoolView: React.FC<
-  Omit<React.ComponentProps<typeof ProxyPoolView>, 'proxies' | 'graphRuntimeStates'>
+  Omit<React.ComponentProps<typeof ProxyPoolView>, 'proxies' | 'graphRuntimeStates' | 'probingGraphIds'>
 > = (props) => {
   const baseProxies = useConfigStore((s) => s.proxies);
   const needsLiveLatency = props.activeTab !== 'subs';
   const proxies = useProxiesWithLatency(baseProxies, needsLiveLatency);
   const graphRuntimeStates = useTelemetryStore((s) => s.graphRuntimeStates);
-  return <ProxyPoolView {...props} proxies={proxies} graphRuntimeStates={graphRuntimeStates} />;
+  const probingGraphIds = useTelemetryStore((s) => s.probingGraphIds);
+  return (
+    <ProxyPoolView
+      {...props}
+      proxies={proxies}
+      graphRuntimeStates={graphRuntimeStates}
+      probingGraphIds={probingGraphIds}
+    />
+  );
 };
 
 /** Connects ConnectionsView to high-frequency telemetry without re-rendering ProxyDeckShell. */
@@ -717,6 +725,14 @@ const ProxyDeckShell: React.FC = () => {
     const unsubGraph = api.subscribeGraphLatency((res) => {
       useTelemetryStore.getState().setGraphLatency(res);
     });
+    const unsubGraphProgress = api.subscribeGraphTestProgress((ev) => {
+      if (!ev.graphId) return;
+      if (ev.phase === 'start' || ev.phase === 'step') {
+        useTelemetryStore.getState().setGraphProbing(ev.graphId, true);
+      } else if (ev.phase === 'done') {
+        useTelemetryStore.getState().setGraphProbing(ev.graphId, false);
+      }
+    });
     return () => {
       if (flushTimer !== null) {
         window.clearTimeout(flushTimer);
@@ -725,6 +741,7 @@ const ProxyDeckShell: React.FC = () => {
       pending = [];
       unsub();
       unsubGraph();
+      unsubGraphProgress();
     };
   }, []);
 

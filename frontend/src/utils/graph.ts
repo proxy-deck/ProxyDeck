@@ -466,6 +466,23 @@ export function countIncomingGraphRefs(graphs: ProxyGraph[]): Record<string, num
   return counts;
 }
 
+/**
+ * Maps each graph ID to the IDs of other ProxyGraphs that reference it.
+ */
+export function mapIncomingGraphReferrers(graphs: ProxyGraph[]): Record<string, string[]> {
+  const referrers: Record<string, string[]> = {};
+  for (const g of graphs) {
+    const seen = new Set<string>();
+    for (const n of g.nodes) {
+      if (n.kind === 'graph' && n.targetId && n.targetId !== g.id && !seen.has(n.targetId)) {
+        seen.add(n.targetId);
+        (referrers[n.targetId] ||= []).push(g.id);
+      }
+    }
+  }
+  return referrers;
+}
+
 export interface GraphPreviewItem {
   name: string;
   isGraph: boolean;

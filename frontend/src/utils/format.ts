@@ -130,6 +130,7 @@ export const latencyErrorLabel = (errorText?: string, tr: TFunction = t): string
 };
 
 export const DEFAULT_RULE_ID = 'rule-catchall';
+export const DEFAULT_LAN_RULE_ID = 'rule-lan';
 
 export const isCatchAllRule = (rule?: RoutingRule): boolean =>
   Boolean(

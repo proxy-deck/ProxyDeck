@@ -87,6 +87,7 @@ export interface TelemetryState {
   completedTestIds: Record<string, boolean>;
   trackingTestJob: boolean;
   graphRuntimeStates: Record<string, GraphRuntimeState>;
+  probingGraphIds: Record<string, boolean>;
   connLogs: ConnectionLog[];
   connLogMeta: ConnLogMeta;
   connLogQuery: ConnectionLogQuery;
@@ -102,6 +103,7 @@ export interface TelemetryState {
   endTestJobTracking: () => void;
   seedProxyLatencies: (proxies: ProxyNode[]) => void;
   setGraphLatency: (res: GraphTestResult) => void;
+  setGraphProbing: (graphId: string, probing: boolean) => void;
   setGraphRuntimeStates: (
     next:
       | Record<string, GraphRuntimeState>
@@ -146,6 +148,7 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
   completedTestIds: {},
   trackingTestJob: false,
   graphRuntimeStates: {},
+  probingGraphIds: {},
   connLogs: [],
   connLogMeta: EMPTY_CONN_LOG_META,
   connLogQuery: { limit: 100 },
@@ -303,17 +306,39 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
     }),
 
   setGraphLatency: (res) =>
-    set((s) => ({
-      graphRuntimeStates: {
-        ...s.graphRuntimeStates,
-        [res.id]: {
-          ...(s.graphRuntimeStates[res.id] || { id: res.id, ready: true, latency: 0 }),
-          latency: res.latency,
-          lastTestedAt: res.lastTestedAt || Math.floor(Date.now() / 1000),
-          error: res.latency > 0 ? '' : res.error || '',
+    set((s) => {
+      const nextProbing = s.probingGraphIds[res.id]
+        ? (() => {
+            const copy = { ...s.probingGraphIds };
+            delete copy[res.id];
+            return copy;
+          })()
+        : s.probingGraphIds;
+      return {
+        probingGraphIds: nextProbing,
+        graphRuntimeStates: {
+          ...s.graphRuntimeStates,
+          [res.id]: {
+            ...(s.graphRuntimeStates[res.id] || { id: res.id, ready: true, latency: 0 }),
+            latency: res.latency,
+            lastTestedAt: res.lastTestedAt || Math.floor(Date.now() / 1000),
+            error: res.latency > 0 ? '' : res.error || '',
+          },
         },
-      },
-    })),
+      };
+    }),
+
+  setGraphProbing: (graphId, probing) =>
+    set((s) => {
+      if (Boolean(s.probingGraphIds[graphId]) === probing) return s;
+      const next = { ...s.probingGraphIds };
+      if (probing) {
+        next[graphId] = true;
+      } else {
+        delete next[graphId];
+      }
+      return { probingGraphIds: next };
+    }),
 
   setGraphRuntimeStates: (next) =>
     set((s) => ({

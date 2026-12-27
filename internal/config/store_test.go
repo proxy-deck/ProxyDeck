@@ -19,8 +19,8 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 	}
 
 	cfg := s.Get()
-	if len(cfg.Rules) != 1 || !model.IsCatchAllRule(cfg.Rules[0]) {
-		t.Fatalf("expected default catch-all rule, got %+v", cfg.Rules)
+	if len(cfg.Rules) != 2 || cfg.Rules[0].ID != model.DefaultLANRuleID || cfg.Rules[0].Target != "DIRECT" || !model.IsCatchAllRule(cfg.Rules[1]) {
+		t.Fatalf("expected default LAN rule followed by catch-all rule, got %+v", cfg.Rules)
 	}
 	if len(cfg.DNS.DohServers) != len(DefaultDohServers()) || len(cfg.DNS.DohServers) < 100 {
 		t.Fatalf("expected %d default DoH servers (>=100), got %d", len(DefaultDohServers()), len(cfg.DNS.DohServers))
@@ -79,7 +79,7 @@ func TestStoreCreateUpdateReload(t *testing.T) {
 	if reloaded.Settings.LatencyTestTimeoutSec != 12 {
 		t.Fatalf("latencyTestTimeoutSec not persisted: %+v", reloaded.Settings)
 	}
-	if len(reloaded.Rules) != 2 || !model.IsCatchAllRule(reloaded.Rules[1]) {
+	if len(reloaded.Rules) != 3 || !model.IsCatchAllRule(reloaded.Rules[2]) {
 		t.Fatalf("catch-all rule not kept at bottom: %+v", reloaded.Rules)
 	}
 }

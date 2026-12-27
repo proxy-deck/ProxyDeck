@@ -3188,7 +3188,7 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
                     ? t('graph.testSingleNode')
                     : testMode === 'all'
                     ? t('graph.testAllNodes')
-                    : t('graph.testChain')
+                    : t('graph.testLBAuto')
                   : testMode === 'stop-at'
                   ? t('graph.testStopAt')
                   : testMode === 'custom'

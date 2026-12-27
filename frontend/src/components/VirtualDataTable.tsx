@@ -72,6 +72,8 @@ export interface VirtualDataTableProps<T> {
   headerHeight?: number;
   /** Optional row key to scroll into view when set. */
   scrollToKey?: string | null;
+  /** Animate row position swaps smoothly when existing rows are reordered. */
+  animateReorder?: boolean;
   /** Optional key to trigger a clean scroll-to-top or refresh when needed */
   className?: string;
 }
@@ -96,6 +98,7 @@ export function VirtualDataTable<T>({
   stickyRightColumnId,
   headerHeight = 38,
   scrollToKey,
+  animateReorder = false,
   className = '',
 }: VirtualDataTableProps<T>) {
   const { token } = useThemeToken();
@@ -417,6 +420,84 @@ export function VirtualDataTable<T>({
   const virtualItems = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
 
+  const rowElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const prevRowPositionsRef = useRef<{ tableId: string; order: Map<string, number>; y: Map<string, number> } | null>(
+    null
+  );
+
+  const setRowRef = useCallback((rowKey: string, el: HTMLDivElement | null) => {
+    if (el) {
+      rowElementsRef.current.set(rowKey, el);
+    } else {
+      rowElementsRef.current.delete(rowKey);
+    }
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const nextOrder = new Map<string, number>();
+    const nextY = new Map<string, number>();
+    virtualItems.forEach((vItem) => {
+      const row = rows[vItem.index];
+      if (!row) return;
+      nextOrder.set(row.id, vItem.index);
+      nextY.set(row.id, vItem.start);
+    });
+
+    const prev = prevRowPositionsRef.current;
+    prevRowPositionsRef.current = { tableId, order: nextOrder, y: nextY };
+
+    if (!animateReorder || !prev || prev.tableId !== tableId) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    let movedCount = 0;
+    const moves: { el: HTMLDivElement; fromY: number; toY: number }[] = [];
+
+    nextOrder.forEach((newIdx, key) => {
+      const oldIdx = prev.order.get(key);
+      if (oldIdx === undefined || oldIdx === newIdx) return;
+      const toY = nextY.get(key);
+      const oldY = prev.y.get(key);
+      const el = rowElementsRef.current.get(key);
+      if (toY === undefined || oldY === undefined || !el) return;
+
+      let fromY = oldY;
+      const runningAnims =
+        typeof el.getAnimations === 'function' ? el.getAnimations().filter((a) => a.id === 'vdt-reorder') : [];
+      if (runningAnims.length > 0) {
+        const computed = window.getComputedStyle(el).transform;
+        if (computed && computed !== 'none') {
+          const match = computed.match(/matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([^)]+)\)/);
+          if (match) {
+            const parsed = Number.parseFloat(match[1]);
+            if (Number.isFinite(parsed)) fromY = parsed;
+          }
+        }
+        runningAnims.forEach((a) => a.cancel());
+      }
+
+      if (Math.abs(fromY - toY) < 1) return;
+      movedCount += 1;
+      moves.push({ el, fromY, toY });
+    });
+
+    if (movedCount === 0 || movedCount > MAX_ANIMATED_DIFF) return;
+
+    moves.forEach(({ el, fromY, toY }) => {
+      if (typeof el.animate !== 'function') return;
+      el.animate(
+        [
+          { transform: `translateY(${fromY}px)`, zIndex: 10 },
+          { transform: `translateY(${toY}px)`, zIndex: 10 },
+        ],
+        {
+          id: 'vdt-reorder',
+          duration: 240,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        }
+      );
+    });
+  }, [animateReorder, rows, tableId, virtualItems]);
+
   const headerGroups = table.getHeaderGroups();
 
   return (
@@ -557,6 +638,7 @@ export function VirtualDataTable<T>({
               return (
                 <div
                   key={rowKey}
+                  ref={(el) => setRowRef(rowKey, el)}
                   {...extraProps}
                   onClick={(e) => {
                     if (isExiting) return;

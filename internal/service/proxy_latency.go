@@ -154,6 +154,10 @@ func (s *ProxyService) runLatencyBatch(ids []string, concurrency int) ([]model.L
 }
 
 func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int, method string, testURL string, extraAttrs ...any) ([]model.LatencyResult, error) {
+	return s.runLatencyBatchWithOptionsSem(ids, concurrency, nil, method, testURL, extraAttrs...)
+}
+
+func (s *ProxyService) runLatencyBatchWithOptionsSem(ids []string, concurrency int, sem chan struct{}, method string, testURL string, extraAttrs ...any) ([]model.LatencyResult, error) {
 	if len(ids) == 0 {
 		return []model.LatencyResult{}, nil
 	}
@@ -190,8 +194,14 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
+				if sem != nil {
+					sem <- struct{}{}
+				}
 				id := ids[idx]
 				res := s.testOneLatency(id, method, testURL, extraAttrs...)
+				if sem != nil {
+					<-sem
+				}
 				res.LastTestedAt = time.Now().Unix()
 				results[idx] = res
 				s.registry.SetNodeLatency(res.ID, res.Latency, res.Error, res.LastTestedAt)
@@ -201,6 +211,103 @@ func (s *ProxyService) runLatencyBatchWithOptions(ids []string, concurrency int,
 	}
 	wg.Wait()
 	return results, nil
+}
+
+func (s *ProxyService) graphNodeProbeSem() chan struct{} {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if s.nodeProbeSem == nil {
+		s.nodeProbeSem = make(chan struct{}, maxGlobalGraphNodeProbes)
+	}
+	return s.nodeProbeSem
+}
+
+// probeGraphFull probes a ProxyGraph end-to-end. For load-balance graphs, it first
+// refreshes all enabled branch nodes (bounded by a shared global semaphore) and any
+// referenced sub-graphs so lowest-latency selection picks the fastest branch, then
+// runs an end-to-end graph latency test. Shared by both manual card tests and the
+// background scheduled prober.
+func (s *ProxyService) probeGraphFull(ctx context.Context, id string, method string, probeURL string, timeout time.Duration, skipSubGraphs map[string]struct{}) (model.GraphTestResult, error) {
+	cfg := s.store.Get()
+	var target *model.ProxyGraph
+	for i := range cfg.ProxyGraphs {
+		if cfg.ProxyGraphs[i].ID == id {
+			target = &cfg.ProxyGraphs[i]
+			break
+		}
+	}
+	if target == nil || target.Kind != model.GraphKindLoadBalance || target.LoadBalance == nil {
+		return s.testGraphWithOptions(id, method, probeURL, timeout)
+	}
+
+	branches, ready, _ := model.ExtractWiredLBBranches(*target)
+	if !ready || len(branches) == 0 {
+		return s.testGraphWithOptions(id, method, probeURL, timeout)
+	}
+
+	proxySet := make(map[string]struct{}, len(cfg.Proxies))
+	for _, p := range cfg.Proxies {
+		proxySet[p.ID] = struct{}{}
+	}
+
+	var proxyIDs []string
+	seenProxy := make(map[string]struct{})
+	var subGraphIDs []string
+	seenSub := make(map[string]struct{})
+	seenSub[id] = struct{}{}
+	for _, b := range branches {
+		if b.Disabled || b.TargetID == "" || b.TargetID == "DIRECT" || b.TargetID == "REJECT" {
+			continue
+		}
+		if b.Kind == model.CanvasNodeKindGraph {
+			if _, skip := skipSubGraphs[b.TargetID]; skip {
+				continue
+			}
+			if _, dup := seenSub[b.TargetID]; !dup {
+				seenSub[b.TargetID] = struct{}{}
+				subGraphIDs = append(subGraphIDs, b.TargetID)
+			}
+			continue
+		}
+		if _, ok := proxySet[b.TargetID]; !ok {
+			continue
+		}
+		if _, dup := seenProxy[b.TargetID]; dup {
+			continue
+		}
+		seenProxy[b.TargetID] = struct{}{}
+		proxyIDs = append(proxyIDs, b.TargetID)
+	}
+
+	if len(proxyIDs) > 0 {
+		_, _ = s.runLatencyBatchWithOptionsSem(proxyIDs, 4, s.graphNodeProbeSem(), method, probeURL, "graph_id", target.ID, "graph", target.Name)
+		// Let the uplink/proxy settle briefly before the end-to-end probe.
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return model.GraphTestResult{ID: target.ID, Latency: -1, Status: "timeout", Error: ctx.Err().Error(), LastTestedAt: time.Now().Unix()}, ctx.Err()
+			case <-time.After(300 * time.Millisecond):
+			}
+		} else {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	for _, sgID := range subGraphIDs {
+		sgRunID := fmt.Sprintf("auto-%s-%d", sgID, time.Now().UnixNano())
+		s.emitGraphTestProgress(model.GraphTestProgress{
+			RunID:   sgRunID,
+			GraphID: sgID,
+			Phase:   "start",
+		})
+		_, _ = s.testGraphWithOptions(sgID, method, probeURL, timeout)
+		s.emitGraphTestProgress(model.GraphTestProgress{
+			RunID:   sgRunID,
+			GraphID: sgID,
+			Phase:   "done",
+		})
+	}
+	// 负载均衡图刷新各分支节点延迟后，还需端到端测试图本身并记录 lastTestedAt / 推送 graph:latency。
+	return s.testGraphWithOptions(target.ID, method, probeURL, timeout)
 }
 
 // StartGraphProber runs background health checks for ProxyGraphs with configured probe intervals.
@@ -217,8 +324,9 @@ func (s *ProxyService) StartGraphProber() {
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
-		// Bound concurrent background graph probes so a timed-out graph never blocks others.
-		const maxConcurrentGraphProbes = 4
+		// Serialize background graph probes so concurrent batch probes do not saturate
+		// the network/helper and inflate end-to-end graph latency readings.
+		const maxConcurrentGraphProbes = 1
 		sem := make(chan struct{}, maxConcurrentGraphProbes)
 		for {
 			select {
@@ -238,16 +346,17 @@ func (s *ProxyService) StartGraphProber() {
 					continue
 				}
 
-				proxySet := make(map[string]struct{}, len(cfg.Proxies))
-				for _, p := range cfg.Proxies {
-					proxySet[p.ID] = struct{}{}
-				}
 				defaultTimeoutSec := cfg.Settings.LatencyTestTimeoutSec
 				if defaultTimeoutSec <= 0 {
 					defaultTimeoutSec = model.DefaultLatencyTestTimeoutSec
 				}
 				probedGraphs := make(map[string]struct{})
-				var jobs []func()
+				type probeJob struct {
+					graphID string
+					runID   string
+					run     func()
+				}
+				var jobs []probeJob
 
 				for _, g := range cfg.ProxyGraphs {
 					intervalSec := 0
@@ -297,8 +406,13 @@ func (s *ProxyService) StartGraphProber() {
 						if _, dup := probedGraphs[g.ID]; !dup {
 							probedGraphs[g.ID] = struct{}{}
 							gID, m, u, to := g.ID, method, probeURL, timeout
-							jobs = append(jobs, func() {
-								_, _ = s.testGraphWithOptions(gID, m, u, to)
+							rID := fmt.Sprintf("auto-%s-%d", gID, time.Now().UnixNano())
+							jobs = append(jobs, probeJob{
+								graphID: gID,
+								runID:   rID,
+								run: func() {
+									_, _ = s.testGraphWithOptions(gID, m, u, to)
+								},
 							})
 						}
 						continue
@@ -324,54 +438,65 @@ func (s *ProxyService) StartGraphProber() {
 						continue
 					}
 
-					var proxyIDs []string
-					seenProxy := make(map[string]struct{})
-					var subGraphIDs []string
+					var subSkip map[string]struct{}
 					for _, b := range branches {
 						if b.Disabled || b.TargetID == "" || b.TargetID == "DIRECT" || b.TargetID == "REJECT" {
 							continue
 						}
 						if b.Kind == model.CanvasNodeKindGraph {
-							if _, dup := probedGraphs[b.TargetID]; !dup {
+							if _, dup := probedGraphs[b.TargetID]; dup {
+								if subSkip == nil {
+									subSkip = make(map[string]struct{})
+								}
+								subSkip[b.TargetID] = struct{}{}
+							} else {
 								probedGraphs[b.TargetID] = struct{}{}
-								subGraphIDs = append(subGraphIDs, b.TargetID)
 							}
-							continue
 						}
-						if _, ok := proxySet[b.TargetID]; !ok {
-							continue
-						}
-						if _, dup := seenProxy[b.TargetID]; dup {
-							continue
-						}
-						seenProxy[b.TargetID] = struct{}{}
-						proxyIDs = append(proxyIDs, b.TargetID)
 					}
 
-					gID, gName, m, u, to := g.ID, g.Name, method, probeURL, timeout
-					pIDs, sgIDs := proxyIDs, subGraphIDs
-					jobs = append(jobs, func() {
-						if len(pIDs) > 0 {
-							_, _ = s.runLatencyBatchWithOptions(pIDs, 8, m, u, "graph_id", gID, "graph", gName)
-						}
-						for _, sgID := range sgIDs {
-							_, _ = s.testGraphWithOptions(sgID, m, u, to)
-						}
-						// 负载均衡图的自动检测除刷新各分支节点延迟外，还需端到端测试图本身并记录
-						// lastTestedAt / 推送 graph:latency，否则前端卡片永远显示「尚未测速」。
-						_, _ = s.testGraphWithOptions(gID, m, u, to)
+					gID, m, u, to := g.ID, method, probeURL, timeout
+					rID := fmt.Sprintf("auto-%s-%d", gID, time.Now().UnixNano())
+					jobs = append(jobs, probeJob{
+						graphID: gID,
+						runID:   rID,
+						run: func() {
+							_, _ = s.probeGraphFull(ctx, gID, m, u, to, subSkip)
+						},
 					})
 				}
 
 				for _, job := range jobs {
-					run := job
+					s.emitGraphTestProgress(model.GraphTestProgress{
+						RunID:   job.runID,
+						GraphID: job.graphID,
+						Phase:   "start",
+					})
+				}
+
+				for i, job := range jobs {
+					j := job
 					select {
 					case sem <- struct{}{}:
 						go func() {
-							defer func() { <-sem }()
-							run()
+							defer func() {
+								s.emitGraphTestProgress(model.GraphTestProgress{
+									RunID:   j.runID,
+									GraphID: j.graphID,
+									Phase:   "done",
+								})
+								<-sem
+							}()
+							j.run()
 						}()
 					case <-ctx.Done():
+						for _, rem := range jobs[i:] {
+							s.emitGraphTestProgress(model.GraphTestProgress{
+								RunID:   rem.runID,
+								GraphID: rem.graphID,
+								Phase:   "done",
+							})
+						}
 						return
 					}
 				}

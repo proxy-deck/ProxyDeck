@@ -237,8 +237,8 @@ func parseClashRuleProviders(raw map[string]map[string]any) map[string]model.Sub
 	return out
 }
 
-func makeNodeID(subID string, name string, host string, port int, idx int) string {
-	h := sha1.Sum([]byte(fmt.Sprintf("%s|%s|%s|%d|%d", subID, name, host, port, idx)))
+func makeNodeID(subID string, name string, host string, port int, _ int) string {
+	h := sha1.Sum([]byte(fmt.Sprintf("%s|%s|%s|%d", subID, name, host, port)))
 	return fmt.Sprintf("sub-%s-%s", shortHash(subID), hex.EncodeToString(h[:4]))
 }
 

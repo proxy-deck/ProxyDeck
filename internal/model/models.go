@@ -656,6 +656,12 @@ const DefaultRuleID = "rule-catchall"
 // DefaultRuleName is the display name of the built-in catch-all rule.
 const DefaultRuleName = "默认规则"
 
+// DefaultLANRuleID is the stable identifier of the default LAN direct rule.
+const DefaultLANRuleID = "rule-lan"
+
+// DefaultLANRuleName is the display name of the default LAN direct rule.
+const DefaultLANRuleName = "LAN 直连"
+
 // RuleDisplayName returns the explicit rule name, or a readable derived name
 // based on its matchers. The catch-all rule always defaults to 默认规则.
 func RuleDisplayName(r RoutingRule) string {

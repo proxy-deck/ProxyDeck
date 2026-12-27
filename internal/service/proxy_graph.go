@@ -165,7 +165,7 @@ func (s *ProxyService) graphProbeOptions(id string) (method string, testURL stri
 
 func (s *ProxyService) TestGraph(id string) (model.GraphTestResult, error) {
 	method, testURL, timeout := s.graphProbeOptions(id)
-	return s.testGraphWithOptions(id, method, testURL, timeout)
+	return s.probeGraphFull(context.Background(), id, method, testURL, timeout, nil)
 }
 
 func (s *ProxyService) TestGraphWithOptions(id string, opts model.GraphTestOptions) (model.GraphTestResult, error) {
