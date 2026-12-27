@@ -49,18 +49,18 @@ ProxyDeck 是一款面向 macOS 与 Windows 的跨平台透明代理桌面客户
 
 | Clash 订阅源 | 代理节点 |
 | :---: | :---: |
-| ![Clash 订阅源](docs/screenshots/subscriptions.png) | ![代理节点](docs/screenshots/proxies.png) |
+| ![Clash 订阅源](docs/screenshots/subscriptions.png?v=2) | ![代理节点](docs/screenshots/proxies.png?v=2) |
 
 | 代理编排编辑器（CHAIN-1） | 分流规则引擎 |
 | :---: | :---: |
-| ![代理编排编辑器](docs/screenshots/proxy-graph.png) | ![分流规则引擎](docs/screenshots/rules.png) |
+| ![代理编排编辑器](docs/screenshots/proxy-graph.png?v=2) | ![分流规则引擎](docs/screenshots/rules.png?v=2) |
 
 | 连接监控与吞吐趋势 | DNS 引擎 |
 | :---: | :---: |
-| ![连接监控](docs/screenshots/connections.png) | ![DNS 引擎](docs/screenshots/dns.png) |
+| ![连接监控](docs/screenshots/connections.png?v=2) | ![DNS 引擎](docs/screenshots/dns.png?v=2) |
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="应用设置" width="85%" />
+  <img src="docs/screenshots/settings.png?v=2" alt="应用设置" width="85%" />
   <br />
   <sub>应用设置：外观主题、特权守护进程管理、自启动与菜单栏网速</sub>
 </p>
@@ -157,18 +157,18 @@ Built with **Wails v3**, **Go**, **sing-tun (gVisor)**, and **React 19**, it com
 
 | Clash Subscriptions | Proxy Nodes |
 | :---: | :---: |
-| ![Clash Subscriptions](docs/screenshots/subscriptions.png) | ![Proxy Nodes](docs/screenshots/proxies.png) |
+| ![Clash Subscriptions](docs/screenshots/subscriptions.png?v=2) | ![Proxy Nodes](docs/screenshots/proxies.png?v=2) |
 
 | ProxyGraph Editor (CHAIN-1) | Routing Rules Engine |
 | :---: | :---: |
-| ![ProxyGraph Editor](docs/screenshots/proxy-graph.png) | ![Routing Rules Engine](docs/screenshots/rules.png) |
+| ![ProxyGraph Editor](docs/screenshots/proxy-graph.png?v=2) | ![Routing Rules Engine](docs/screenshots/rules.png?v=2) |
 
 | Connection Monitor & Throughput | DNS Engine |
 | :---: | :---: |
-| ![Connection Monitor](docs/screenshots/connections.png) | ![DNS Engine](docs/screenshots/dns.png) |
+| ![Connection Monitor](docs/screenshots/connections.png?v=2) | ![DNS Engine](docs/screenshots/dns.png?v=2) |
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="Application Settings" width="85%" />
+  <img src="docs/screenshots/settings.png?v=2" alt="Application Settings" width="85%" />
   <br />
   <sub>Application Settings: theme, helper daemon management, autostart, and speed indicator</sub>
 </p>
