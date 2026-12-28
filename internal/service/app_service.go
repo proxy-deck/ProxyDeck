@@ -19,7 +19,7 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const AppVersion = "0.3.1"
+const AppVersion = "0.4.0"
 
 // AppService exposes runtime info, global settings, TUN control, and window management.
 type AppService struct {
