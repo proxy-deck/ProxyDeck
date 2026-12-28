@@ -75,7 +75,6 @@ import {
   Select,
   Switch,
   Tag,
-  Tooltip,
   useApp,
   useThemeToken,
 } from './ui';
@@ -188,17 +187,8 @@ interface InnerProxyCardData extends Record<string, unknown> {
   targetPosition?: Position;
 }
 
-const renderNodeErrorTooltip = (rawError: string, tr: TFunction) => (
-  <div className="max-w-[360px] space-y-1">
-    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-rose-400">
-      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-      <span>{latencyErrorLabel(rawError, tr)}</span>
-    </div>
-    <div className="font-mono text-[11px] leading-relaxed break-all text-white/90">
-      {rawError}
-    </div>
-  </div>
-);
+const formatNodeErrorTitle = (rawError: string, tr: TFunction) =>
+  `${latencyErrorLabel(rawError, tr)}\n${rawError}`;
 
 const MAX_EXPAND_DEPTH = 4;
 
@@ -287,7 +277,7 @@ const ExitPortNode: React.FC<NodeProps<Node<PortNodeData>>> = ({ data }) => {
         style={{ backgroundColor: borderColor, borderColor: token.colorBgContainer }}
       />
       <div
-        className={`relative w-[84px] h-[84px] rounded-full border-2 flex flex-col items-center justify-center gap-1 shadow-sm select-none transition-all ${
+        className={`relative w-[84px] h-[84px] rounded-full border-2 flex flex-col items-center justify-center gap-1 shadow-sm select-none transition-colors ${
           isTesting ? 'graph-node-testing' : isFailed ? 'graph-node-failed' : ''
         }`}
         style={{
@@ -394,7 +384,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
 
   const cardBody = (
     <div
-      className={`w-[216px] rounded-[10px] border px-3 py-2.5 transition-all ${
+      className={`w-[216px] rounded-[10px] border px-3 py-2.5 transition-[border-color,background-color] ${
         isTestingNode ? 'graph-node-testing' : isFailedRed ? 'graph-node-failed' : ''
       }`}
       style={{
@@ -410,8 +400,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
             : token.colorBgContainer,
         borderColor,
         borderWidth: isFailedRed || isTestingNode || isActiveHighlight || isPassedHighlight || selected ? 2 : 1,
-        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : isTimedOut ? 0.65 : 1,
-        filter: isTimedOut ? 'grayscale(0.85)' : undefined,
+        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : isTimedOut ? 0.55 : 1,
         boxShadow,
       }}
     >
@@ -538,7 +527,7 @@ const ProxyCanvasNodeView: React.FC<NodeProps<Node<CanvasProxyNodeData>>> = ({
   );
 
   if (rawError) {
-    return <Tooltip title={renderNodeErrorTooltip(rawError, t)}>{cardBody}</Tooltip>;
+    return <div title={formatNodeErrorTitle(rawError, t)}>{cardBody}</div>;
   }
   return cardBody;
 };
@@ -620,7 +609,7 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
 
   const cardBody = (
     <div
-      className={`w-[248px] rounded-[10px] border-2 px-3 py-2.5 transition-all ${
+      className={`w-[248px] rounded-[10px] border-2 px-3 py-2.5 transition-[border-color,background-color] ${
         isTestingNode ? 'graph-node-testing' : isFailedRed ? 'graph-node-failed' : ''
       }`}
       style={{
@@ -635,8 +624,7 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
             ? token.colorFillAlter
             : token.colorBgContainer,
         borderColor,
-        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : isTimedOut ? 0.65 : 1,
-        filter: isTimedOut ? 'grayscale(0.85)' : undefined,
+        opacity: canvasNode.disabled ? 0.5 : isSkippedNode ? 0.58 : isTimedOut ? 0.55 : 1,
         boxShadow,
       }}
     >
@@ -774,7 +762,7 @@ const SubGraphCanvasNodeView: React.FC<NodeProps<Node<CanvasGraphNodeData>>> = (
   );
 
   if (rawError) {
-    return <Tooltip title={renderNodeErrorTooltip(rawError, t)}>{cardBody}</Tooltip>;
+    return <div title={formatNodeErrorTitle(rawError, t)}>{cardBody}</div>;
   }
   return cardBody;
 };
@@ -1082,8 +1070,7 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
             : token.colorBgContainer,
         borderColor,
         borderWidth: isFailedNode || isTestingNode || isActiveHighlight || isPassedNode || isTraced ? 1.5 : 1,
-        opacity: canvasNode.disabled ? 0.5 : isTimedOut ? 0.65 : 1,
-        filter: isTimedOut ? 'grayscale(0.85)' : undefined,
+        opacity: canvasNode.disabled ? 0.5 : isTimedOut ? 0.55 : 1,
         boxShadow: isActiveHighlight
           ? '0 0 0 2px color-mix(in srgb, var(--success) 28%, transparent)'
           : isPassedNode || isTraced
@@ -1176,7 +1163,7 @@ const InnerProxyCardView: React.FC<NodeProps<Node<InnerProxyCardData>>> = ({ dat
   );
 
   if ((isFailedNode || isTimedOut) && rawError) {
-    return <Tooltip title={renderNodeErrorTooltip(rawError, t)}>{cardBody}</Tooltip>;
+    return <div title={formatNodeErrorTitle(rawError, t)}>{cardBody}</div>;
   }
   return cardBody;
 };
@@ -2399,20 +2386,61 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
       };
     });
 
+    const shallowEqualRecord = (
+      a: Record<string, unknown> | undefined,
+      b: Record<string, unknown> | undefined
+    ): boolean => {
+      if (a === b) return true;
+      if (!a || !b) return false;
+      const keysA = Object.keys(a);
+      const keysB = Object.keys(b);
+      if (keysA.length !== keysB.length) return false;
+      for (const k of keysA) {
+        if (!Object.is(a[k], b[k])) return false;
+      }
+      return true;
+    };
+
     setRfNodes((prev) => {
       const prevById = new Map(prev.map((n) => [n.id, n]));
-      return nodes.map((n) => {
+      let anyChanged = prev.length !== nodes.length;
+      const next = nodes.map((n) => {
         const prevNode = prevById.get(n.id);
-        if (!prevNode) return n;
+        if (!prevNode) {
+          anyChanged = true;
+          return n;
+        }
         const keepSelected = Boolean(prevNode.selected) && n.selectable !== false;
         const keepMeasured = prevNode.type === n.type ? prevNode.measured : undefined;
+        const sameData = shallowEqualRecord(
+          prevNode.data as Record<string, unknown>,
+          n.data as Record<string, unknown>
+        );
+        if (
+          sameData &&
+          prevNode.type === n.type &&
+          prevNode.position.x === n.position.x &&
+          prevNode.position.y === n.position.y &&
+          Boolean(prevNode.draggable) === Boolean(n.draggable) &&
+          Boolean(prevNode.selectable) === Boolean(n.selectable) &&
+          Boolean(prevNode.deletable) === Boolean(n.deletable) &&
+          prevNode.parentId === n.parentId &&
+          Boolean(prevNode.selected) === keepSelected &&
+          prevNode.measured === keepMeasured &&
+          prevNode.zIndex === n.zIndex
+        ) {
+          return prevNode;
+        }
+        anyChanged = true;
         return {
           ...n,
+          data: sameData ? prevNode.data : n.data,
           ...(keepMeasured ? { measured: keepMeasured } : {}),
           ...(prevNode.dragging ? { dragging: true } : {}),
           ...(keepSelected ? { selected: true } : {}),
         };
       });
+      return anyChanged ? next : prev;
     });
     setRfEdges([...edges, ...extraEdges]);
 
@@ -3199,14 +3227,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             {breadcrumbs.length > 1 ? t('graph.backParent') : t('graph.backList')}
           </Button>
           {!isReadOnly && (
-            <Tooltip title={leftOpen ? t('graph.collapsePool') : t('graph.expandPool')}>
-              <Button
-                type="text"
-                size="small"
-                icon={leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
-                onClick={() => setLeftOpen((v) => !v)}
-              />
-            </Tooltip>
+            <Button
+              type="text"
+              size="small"
+              title={leftOpen ? t('graph.collapsePool') : t('graph.expandPool')}
+              icon={leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+              onClick={() => setLeftOpen((v) => !v)}
+            />
           )}
         </div>
 
@@ -3246,11 +3273,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               );
             })}
           </div>
-          <Tooltip title={wiringStatus.ready ? t('graph.wiringReadyTip') : wiringStatus.reason}>
-            <Tag color={wiringStatus.ready ? 'success' : 'warning'} style={{ margin: 0 }}>
-              {wiringStatus.ready ? t('common.ready') : t('graph.draftNotWired')}
-            </Tag>
-          </Tooltip>
+          <Tag
+            color={wiringStatus.ready ? 'success' : 'warning'}
+            style={{ margin: 0 }}
+            title={wiringStatus.ready ? t('graph.wiringReadyTip') : wiringStatus.reason}
+          >
+            {wiringStatus.ready ? t('common.ready') : t('graph.draftNotWired')}
+          </Tag>
           {isReadOnly && (
             <Tag color="geekblue" style={{ margin: 0 }}>
               {t('graph.subReadonly', { source: draft.source || t('common.readOnly') })}
@@ -3265,16 +3294,15 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
         <div className="flex items-center gap-1.5 shrink-0">
           {hasSubGraphsOnCanvas && (
-            <Tooltip title={anyExpanded ? t('graph.collapseAllTip') : t('graph.expandAllTip')}>
-              <Button
-                size="small"
-                type={anyExpanded ? 'primary' : 'default'}
-                icon={anyExpanded ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                onClick={handleToggleExpandAll}
-              >
-                {anyExpanded ? t('graph.collapseInner') : t('graph.showInner')}
-              </Button>
-            </Tooltip>
+            <Button
+              size="small"
+              type={anyExpanded ? 'primary' : 'default'}
+              title={anyExpanded ? t('graph.collapseAllTip') : t('graph.expandAllTip')}
+              icon={anyExpanded ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              onClick={handleToggleExpandAll}
+            >
+              {anyExpanded ? t('graph.collapseInner') : t('graph.showInner')}
+            </Button>
           )}
           {!isLB && !isReadOnly && (
             <Button
@@ -3287,33 +3315,29 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
             </Button>
           )}
           {!isReadOnly && invalidNodeIds.length > 0 && (
-            <Tooltip title={t('graph.cleanInvalidTip', { count: invalidNodeIds.length })}>
-              <Button
-                size="small"
-                danger
-                icon={<Trash2 className="w-3.5 h-3.5" />}
-                onClick={handleCleanInvalidNodes}
-              >
-                {t('graph.cleanInvalid', { count: invalidNodeIds.length })}
-              </Button>
-            </Tooltip>
+            <Button
+              size="small"
+              danger
+              title={t('graph.cleanInvalidTip', { count: invalidNodeIds.length })}
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              onClick={handleCleanInvalidNodes}
+            >
+              {t('graph.cleanInvalid', { count: invalidNodeIds.length })}
+            </Button>
           )}
-          <Tooltip
+          <Button
+            size="small"
+            type={selectMode ? 'primary' : 'default'}
             title={
               selectMode
                 ? t('graph.boxSelectOnTip')
                 : t('graph.boxSelectOffTip')
             }
+            icon={<BoxSelect className="w-3.5 h-3.5" />}
+            onClick={() => setSelectMode((v) => !v)}
           >
-            <Button
-              size="small"
-              type={selectMode ? 'primary' : 'default'}
-              icon={<BoxSelect className="w-3.5 h-3.5" />}
-              onClick={() => setSelectMode((v) => !v)}
-            >
-              {t('graph.boxSelect')}
-            </Button>
-          </Tooltip>
+            {t('graph.boxSelect')}
+          </Button>
           <Button
             size="small"
             icon={<LayoutGrid className="w-3.5 h-3.5" />}
@@ -3523,14 +3547,13 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
               {t('common.save')}
             </Button>
           )}
-          <Tooltip title={rightOpen ? t('graph.collapseProps') : t('graph.expandProps')}>
-            <Button
-              type="text"
-              size="small"
-              icon={rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
-              onClick={() => setRightOpen((v) => !v)}
-            />
-          </Tooltip>
+          <Button
+            type="text"
+            size="small"
+            title={rightOpen ? t('graph.collapseProps') : t('graph.expandProps')}
+            icon={rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+            onClick={() => setRightOpen((v) => !v)}
+          />
         </div>
         </div>
       </div>
@@ -3704,26 +3727,24 @@ const ProxyGraphWorkspaceInner: React.FC<ProxyGraphWorkspaceProps> = ({
 
               {assetTab === 'graphs' ? (
                 <div className="grid grid-cols-2 gap-1.5">
-                  <Tooltip title={t('graph.newLbTip')}>
-                    <Button
-                      size="small"
-                      className="w-full"
-                      icon={<Scale className="w-3 h-3 text-[#0891b2]" />}
-                      onClick={() => openSubCreate('load-balance')}
-                    >
-                      {t('graph.newLb')}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title={t('graph.newChainTip')}>
-                    <Button
-                      size="small"
-                      className="w-full"
-                      icon={<GitBranch className="w-3 h-3 text-[#722ed1]" />}
-                      onClick={() => openSubCreate('chain')}
-                    >
-                      {t('graph.newChain')}
-                    </Button>
-                  </Tooltip>
+                  <Button
+                    size="small"
+                    className="w-full"
+                    title={t('graph.newLbTip')}
+                    icon={<Scale className="w-3 h-3 text-[#0891b2]" />}
+                    onClick={() => openSubCreate('load-balance')}
+                  >
+                    {t('graph.newLb')}
+                  </Button>
+                  <Button
+                    size="small"
+                    className="w-full"
+                    title={t('graph.newChainTip')}
+                    icon={<GitBranch className="w-3 h-3 text-[#722ed1]" />}
+                    onClick={() => openSubCreate('chain')}
+                  >
+                    {t('graph.newChain')}
+                  </Button>
                 </div>
               ) : (
                 <div className="space-y-1.5">

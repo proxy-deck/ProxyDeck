@@ -770,3 +770,19 @@ func ResolveTargetLabel(cfg Config, targetID string) string {
 	}
 	return targetID
 }
+
+// SystemProcess describes a running process entry exposed for routing rule autocomplete.
+type SystemProcess struct {
+	Name      string `json:"name"`
+	Path      string `json:"path,omitempty"`
+	AppBundle string `json:"appBundle,omitempty"`
+	AppPath   string `json:"appPath,omitempty"`
+	Count     int    `json:"count"`
+}
+
+// RelatedProcessesResult describes the processes discovered via parent/child process tree expansion.
+type RelatedProcessesResult struct {
+	Processes   []string `json:"processes"`
+	Added       []string `json:"added"`
+	MatchedPIDs int      `json:"matchedPids"`
+}

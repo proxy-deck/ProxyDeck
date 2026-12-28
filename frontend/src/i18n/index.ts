@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useConfigStore } from '../stores/useConfigStore';
 import {
   SUPPORTED_LOCALES,
@@ -8,23 +8,47 @@ import {
   type TranslationParams,
 } from './types';
 import { zhCN, type TranslationDict, type TranslationKey } from './locales/zh-CN';
-import { en } from './locales/en';
-import { ja } from './locales/ja';
-import { ko } from './locales/ko';
-import { fr } from './locales/fr';
-import { ru } from './locales/ru';
 
 export { SUPPORTED_LOCALES, NATIVE_LOCALE_NAMES };
 export type { LanguageSetting, SupportedLocale, TranslationParams, TranslationKey, TranslationDict };
 
-const LOCALE_DICTS: Record<SupportedLocale, TranslationDict> = {
+const LOCALE_CACHE: Partial<Record<SupportedLocale, TranslationDict>> = {
   'zh-CN': zhCN,
-  en,
-  ja,
-  ko,
-  fr,
-  ru,
 };
+
+const LOCALE_LOADERS: Record<Exclude<SupportedLocale, 'zh-CN'>, () => Promise<TranslationDict>> = {
+  en: () => import('./locales/en').then((m) => m.en),
+  ja: () => import('./locales/ja').then((m) => m.ja),
+  ko: () => import('./locales/ko').then((m) => m.ko),
+  fr: () => import('./locales/fr').then((m) => m.fr),
+  ru: () => import('./locales/ru').then((m) => m.ru),
+};
+
+const pendingLoads = new Map<SupportedLocale, Promise<TranslationDict>>();
+const localeListeners = new Set<() => void>();
+
+function ensureLocaleLoaded(locale: SupportedLocale): Promise<TranslationDict> {
+  const cached = LOCALE_CACHE[locale];
+  if (cached) return Promise.resolve(cached);
+  const existing = pendingLoads.get(locale);
+  if (existing) return existing;
+  const loader = LOCALE_LOADERS[locale as Exclude<SupportedLocale, 'zh-CN'>];
+  if (!loader) return Promise.resolve(zhCN);
+  const promise = loader()
+    .then((dict) => {
+      LOCALE_CACHE[locale] = dict;
+      pendingLoads.delete(locale);
+      localeListeners.forEach((cb) => cb());
+      return dict;
+    })
+    .catch((err) => {
+      pendingLoads.delete(locale);
+      console.error('Failed to load locale:', locale, err);
+      return zhCN;
+    });
+  pendingLoads.set(locale, promise);
+  return promise;
+}
 
 function matchLocaleTag(tag?: string): SupportedLocale | null {
   if (!tag) return null;
@@ -83,8 +107,11 @@ export function translate(
   key: TranslationKey,
   params?: TranslationParams
 ): string {
-  const dict = LOCALE_DICTS[locale];
-  const raw = dict?.[key] ?? en[key] ?? zhCN[key] ?? key;
+  const dict = LOCALE_CACHE[locale];
+  if (!dict && locale !== 'zh-CN') {
+    void ensureLocaleLoaded(locale);
+  }
+  const raw = dict?.[key] ?? LOCALE_CACHE.en?.[key] ?? zhCN[key] ?? key;
   return interpolate(raw, params);
 }
 
@@ -109,9 +136,26 @@ export function useI18n(): {
       ? (rawLang as SupportedLocale)
       : 'system';
   const locale = resolveLocale(language);
+  const [loadedVersion, setLoadedVersion] = useState(0);
+
+  useEffect(() => {
+    if (LOCALE_CACHE[locale]) return;
+    let cancelled = false;
+    const listener = () => {
+      if (!cancelled) setLoadedVersion((v) => v + 1);
+    };
+    localeListeners.add(listener);
+    void ensureLocaleLoaded(locale);
+    return () => {
+      cancelled = true;
+      localeListeners.delete(listener);
+    };
+  }, [locale]);
+
   const boundT = useCallback<TFunction>(
     (key, params) => translate(locale, key, params),
-    [locale]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, loadedVersion]
   );
   return { language, locale, t: boundT };
 }

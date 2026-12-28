@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
+import { Button, Drawer, Empty, Input, Popconfirm, Segmented, Select, Tag, useApp, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   ArrowDownLeft,
@@ -73,6 +73,90 @@ type ConnTableRow =
 /** Stable identity for a folded log group: same process matched by the same rule + action. */
 const logGroupKey = (log: ConnectionLog) =>
   `${log.process}\u0000${log.action}\u0000${log.reasonType}\u0000${log.reason}`;
+
+const TrafficChartCard: React.FC<{
+  trafficHistory: TrafficPoint[];
+  trafficRange: string;
+  primaryColor: string;
+  onChangeRange: (range: string) => void;
+}> = React.memo(({ trafficHistory, trafficRange, primaryColor, onChangeRange }) => {
+  const { token } = useThemeToken();
+  const { t } = useI18n();
+  return (
+    <div className="lg:col-span-2 h-full flex flex-col rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-3.5 gap-2">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <span className="text-[13px] font-semibold" style={{ color: token.colorText }}>
+          {t('conn.chartTitle')}
+        </span>
+        <div className="flex items-center gap-3 text-xs flex-wrap">
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: primaryColor }} />
+            {t('conn.up')}
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
+            {t('conn.down')}
+          </span>
+          <Segmented
+            size="small"
+            value={trafficRange}
+            onChange={(v) => onChangeRange(String(v))}
+            options={[
+              { value: '1m', label: t('conn.range1m') },
+              { value: '5m', label: t('conn.range5m') },
+              { value: '15m', label: t('conn.range15m') },
+              { value: '1h', label: t('conn.range1h') },
+            ]}
+          />
+        </div>
+      </div>
+      {trafficHistory.length === 0 ? (
+        <div className="flex-1 min-h-[112px] w-full flex items-center justify-center text-xs text-[var(--text-tertiary)]">
+          {t('conn.chartEmpty')}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-[112px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={trafficHistory} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={token.colorBorderSecondary} />
+              <XAxis dataKey="time" tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
+              <YAxis tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
+              <RechartsTooltip
+                contentStyle={{
+                  fontSize: '12px',
+                  borderRadius: '6px',
+                  backgroundColor: token.colorBgElevated,
+                  border: `1px solid ${token.colorBorderSecondary}`,
+                  color: token.colorText,
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="down"
+                name={t('conn.downRateUnit')}
+                stroke="#52c41a"
+                fill="#52c41a"
+                fillOpacity={0.14}
+                strokeWidth={2}
+                isAnimationActive={false}
+              />
+              <Area
+                type="monotone"
+                dataKey="up"
+                name={t('conn.upRateUnit')}
+                stroke={primaryColor}
+                fill={primaryColor}
+                fillOpacity={0.16}
+                strokeWidth={2}
+                isAnimationActive={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+});
 
 const ActionTag: React.FC<{ action: string }> = ({ action }) => {
   const { t } = useI18n();
@@ -269,36 +353,6 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     setHiddenProcesses(new Set());
   };
 
-  const sorted = useMemo(
-    () =>
-      sortRows<ActiveConnection, ConnectionSortKey>(
-        filtered,
-        sort,
-        (c, key) => {
-          switch (key) {
-            case 'process':
-              return `${c.process}:${String(c.pid).padStart(8, '0')}`;
-            case 'destination':
-              return `${c.domain}:${String(c.port).padStart(5, '0')}`;
-            case 'rule':
-              return c.ruleLabel || '';
-            case 'target':
-              return resolveTargetLabel(c.target);
-            case 'duration':
-              return c.durationSec;
-            case 'traffic':
-              return c.upBytes + c.downBytes;
-          }
-        },
-        (a, b) => {
-          const dt = b.startTimeUnix - a.startTimeUnix;
-          if (dt !== 0) return dt;
-          return enNumericCollator.compare(b.id, a.id);
-        }
-      ),
-    [filtered, sort, resolveTargetLabel]
-  );
-
   const tableSorting = useMemo<SortingState>(
     () => [{ id: sort.key, desc: sort.dir === 'desc' }],
     [sort.key, sort.dir]
@@ -311,51 +365,74 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     [onSort]
   );
 
-  // Fold active connections from the same process into one expandable group row.
+  // Fold active connections from the same process into one expandable group row in a single pass.
   const connGroups = useMemo<ActiveConnGroup[]>(() => {
-    const map = new Map<string, ActiveConnection[]>();
-    for (const c of sorted) {
-      const list = map.get(c.process);
-      if (list) list.push(c);
-      else map.set(c.process, [c]);
+    interface Acc {
+      process: string;
+      items: ActiveConnection[];
+      pidSet: Set<number>;
+      protoSet: Set<string>;
+      destSet: Set<string>;
+      ruleSet: Set<string>;
+      targetSet: Set<string>;
+      top: ActiveConnection;
+      upBytes: number;
+      downBytes: number;
+      maxDuration: number;
+      minDuration: number;
+    }
+    const map = new Map<string, Acc>();
+    for (const c of filtered) {
+      let acc = map.get(c.process);
+      if (!acc) {
+        acc = {
+          process: c.process,
+          items: [],
+          pidSet: new Set(),
+          protoSet: new Set(),
+          destSet: new Set(),
+          ruleSet: new Set(),
+          targetSet: new Set(),
+          top: c,
+          upBytes: 0,
+          downBytes: 0,
+          maxDuration: 0,
+          minDuration: Number.MAX_SAFE_INTEGER,
+        };
+        map.set(c.process, acc);
+      }
+      acc.items.push(c);
+      acc.pidSet.add(c.pid);
+      acc.protoSet.add(c.protocol);
+      acc.destSet.add(`${c.domain}:${c.port}`);
+      acc.ruleSet.add(c.ruleLabel || '—');
+      acc.targetSet.add(c.target);
+      acc.upBytes += c.upBytes;
+      acc.downBytes += c.downBytes;
+      if (c.durationSec > acc.maxDuration) acc.maxDuration = c.durationSec;
+      if (c.durationSec < acc.minDuration) acc.minDuration = c.durationSec;
+      if (c.upBytes + c.downBytes > acc.top.upBytes + acc.top.downBytes) acc.top = c;
     }
     const groups: ActiveConnGroup[] = [];
-    map.forEach((items, process) => {
-      const pids = Array.from(new Set(items.map((c) => c.pid))).sort((a, b) => a - b);
-      const protocols = Array.from(new Set(items.map((c) => c.protocol)));
-      const destinations = Array.from(new Set(items.map((c) => `${c.domain}:${c.port}`)));
-      const ruleLabels = Array.from(new Set(items.map((c) => c.ruleLabel || '—')));
-      const targets = Array.from(new Set(items.map((c) => c.target)));
-      let top = items[0];
-      let upBytes = 0;
-      let downBytes = 0;
-      let maxDuration = 0;
-      let minDuration = Number.MAX_SAFE_INTEGER;
-      for (const c of items) {
-        upBytes += c.upBytes;
-        downBytes += c.downBytes;
-        maxDuration = Math.max(maxDuration, c.durationSec);
-        minDuration = Math.min(minDuration, c.durationSec);
-        if (c.upBytes + c.downBytes > top.upBytes + top.downBytes) top = c;
-      }
+    map.forEach((acc) => {
       groups.push({
-        key: process,
-        process,
-        items,
-        pids,
-        protocols,
-        destinations,
-        ruleLabels,
-        targets,
-        topDestination: top,
-        upBytes,
-        downBytes,
-        maxDuration,
-        minDuration,
+        key: acc.process,
+        process: acc.process,
+        items: acc.items,
+        pids: Array.from(acc.pidSet).sort((a, b) => a - b),
+        protocols: Array.from(acc.protoSet),
+        destinations: Array.from(acc.destSet),
+        ruleLabels: Array.from(acc.ruleSet),
+        targets: Array.from(acc.targetSet),
+        topDestination: acc.top,
+        upBytes: acc.upBytes,
+        downBytes: acc.downBytes,
+        maxDuration: acc.maxDuration,
+        minDuration: acc.minDuration,
       });
     });
     return groups;
-  }, [sorted]);
+  }, [filtered]);
 
   const sortedConnGroups = useMemo(
     () =>
@@ -393,12 +470,38 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       const expanded = expandedConnGroups.has(g.key);
       rows.push({ kind: 'group', key: `g:${g.key}`, group: g, expanded });
       if (!expanded) continue;
-      for (const conn of g.items) {
+      // Sort child connections only when the group is expanded.
+      const items = sortRows<ActiveConnection, ConnectionSortKey>(
+        g.items,
+        sort,
+        (c, key) => {
+          switch (key) {
+            case 'process':
+              return `${c.process}:${String(c.pid).padStart(8, '0')}`;
+            case 'destination':
+              return `${c.domain}:${String(c.port).padStart(5, '0')}`;
+            case 'rule':
+              return c.ruleLabel || '';
+            case 'target':
+              return resolveTargetLabel(c.target);
+            case 'duration':
+              return c.durationSec;
+            case 'traffic':
+              return c.upBytes + c.downBytes;
+          }
+        },
+        (a, b) => {
+          const dt = b.startTimeUnix - a.startTimeUnix;
+          if (dt !== 0) return dt;
+          return enNumericCollator.compare(b.id, a.id);
+        }
+      );
+      for (const conn of items) {
         rows.push({ kind: 'conn', key: `c:${conn.id}`, conn });
       }
     }
     return rows;
-  }, [sortedConnGroups, expandedConnGroups]);
+  }, [sortedConnGroups, expandedConnGroups, sort, resolveTargetLabel]);
 
   const columns = useMemo<ColumnDef<ConnTableRow, unknown>[]>(
     () => [
@@ -691,50 +794,52 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             const pid = g.pids[0];
             return (
               <div className="inline-flex items-center justify-end w-full" onClick={(e) => e.stopPropagation()}>
-                <Tooltip title={t('conn.killProcessTip', { process: g.process, pid })}>
-                  <Button
-                    type="text"
-                    danger
-                    size="small"
-                    icon={<Power className="w-4 h-4" />}
-                    onClick={() => {
-                      modal.confirm({
-                        title: t('conn.killProcessTitle', { process: g.process, pid }),
-                        content: t('conn.killProcessDesc', { n: g.items.length }),
-                        okText: t('conn.killProcessOk'),
-                        okButtonProps: { danger: true },
-                        cancelText: t('common.cancel'),
-                        onOk: () => onKillProcessRef.current(g.items[0]),
-                      });
-                    }}
-                  />
-                </Tooltip>
+                <Button
+                  type="text"
+                  danger
+                  size="small"
+                  title={t('conn.killProcessTip', { process: g.process, pid })}
+                  icon={<Power className="w-4 h-4" />}
+                  onClick={() => {
+                    modal.confirm({
+                      title: t('conn.killProcessTitle', { process: g.process, pid }),
+                      content: t('conn.killProcessDesc', { n: g.items.length }),
+                      okText: t('conn.killProcessOk'),
+                      okButtonProps: { danger: true },
+                      cancelText: t('common.cancel'),
+                      onOk: () => onKillProcessRef.current(g.items[0]),
+                    });
+                  }}
+                />
               </div>
             );
           }
           const c = item.conn;
           return (
             <div className="inline-flex items-center gap-1 pl-2" onClick={(e) => e.stopPropagation()}>
-              <Tooltip title={t('conn.closeConnTip')}>
-                <Button type="text" size="small" icon={<XCircle className="w-4 h-4" />} onClick={() => onCloseConnRef.current(c.id)} />
-              </Tooltip>
-              <Tooltip title={t('conn.killProcessShort')}>
-                <Button
-                  type="text"
-                  danger
-                  size="small"
-                  icon={<Power className="w-4 h-4" />}
-                  onClick={() => {
-                    modal.confirm({
-                      title: t('conn.killProcessTitle', { process: c.process, pid: c.pid }),
-                      okText: t('conn.killProcessOk'),
-                      okButtonProps: { danger: true },
-                      cancelText: t('common.cancel'),
-                      onOk: () => onKillProcessRef.current(c),
-                    });
-                  }}
-                />
-              </Tooltip>
+              <Button
+                type="text"
+                size="small"
+                title={t('conn.closeConnTip')}
+                icon={<XCircle className="w-4 h-4" />}
+                onClick={() => onCloseConnRef.current(c.id)}
+              />
+              <Button
+                type="text"
+                danger
+                size="small"
+                title={t('conn.killProcessShort')}
+                icon={<Power className="w-4 h-4" />}
+                onClick={() => {
+                  modal.confirm({
+                    title: t('conn.killProcessTitle', { process: c.process, pid: c.pid }),
+                    okText: t('conn.killProcessOk'),
+                    okButtonProps: { danger: true },
+                    cancelText: t('common.cancel'),
+                    onOk: () => onKillProcessRef.current(c),
+                  });
+                }}
+              />
             </div>
           );
         },
@@ -1162,78 +1267,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           </div>
         </div>
 
-        <div className="lg:col-span-2 h-full flex flex-col rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-3.5 gap-2">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-[13px] font-semibold" style={{ color: token.colorText }}>
-              {t('conn.chartTitle')}
-            </span>
-            <div className="flex items-center gap-3 text-xs flex-wrap">
-              <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: primaryColor }} />
-                {t('conn.up')}
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
-                {t('conn.down')}
-              </span>
-              <Segmented
-                size="small"
-                value={trafficRange}
-                onChange={(v) => onChangeRange(String(v))}
-                options={[
-                  { value: '1m', label: t('conn.range1m') },
-                  { value: '5m', label: t('conn.range5m') },
-                  { value: '15m', label: t('conn.range15m') },
-                  { value: '1h', label: t('conn.range1h') },
-                ]}
-              />
-            </div>
-          </div>
-          {trafficHistory.length === 0 ? (
-            <div className="flex-1 min-h-[112px] w-full flex items-center justify-center text-xs text-[var(--text-tertiary)]">
-              {t('conn.chartEmpty')}
-            </div>
-          ) : (
-            <div className="flex-1 min-h-[112px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={trafficHistory} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={token.colorBorderSecondary} />
-                  <XAxis dataKey="time" tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
-                  <YAxis tick={{ fontSize: 10, fill: token.colorTextSecondary }} />
-                  <RechartsTooltip
-                    contentStyle={{
-                      fontSize: '12px',
-                      borderRadius: '6px',
-                      backgroundColor: token.colorBgElevated,
-                      border: `1px solid ${token.colorBorderSecondary}`,
-                      color: token.colorText,
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="down"
-                    name={t('conn.downRateUnit')}
-                    stroke="#52c41a"
-                    fill="#52c41a"
-                    fillOpacity={0.14}
-                    strokeWidth={2}
-                    isAnimationActive={false}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="up"
-                    name={t('conn.upRateUnit')}
-                    stroke={primaryColor}
-                    fill={primaryColor}
-                    fillOpacity={0.16}
-                    strokeWidth={2}
-                    isAnimationActive={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
+        <TrafficChartCard
+          trafficHistory={trafficHistory}
+          trafficRange={trafficRange}
+          primaryColor={primaryColor}
+          onChangeRange={onChangeRange}
+        />
       </div>
       )}
 
@@ -1251,16 +1290,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 style={{ width: 220 }}
               />
               {hiddenProcesses.size > 0 && (
-                <Tooltip title={t('conn.unhideTip', { n: hiddenProcesses.size })}>
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={clearHiddenProcesses}
-                    style={{ paddingInline: 2 }}
-                  >
-                    {t('conn.unhideBtn', { n: hiddenProcesses.size })}
-                  </Button>
-                </Tooltip>
+                <Button
+                  type="link"
+                  size="small"
+                  title={t('conn.unhideTip', { n: hiddenProcesses.size })}
+                  onClick={clearHiddenProcesses}
+                  style={{ paddingInline: 2 }}
+                >
+                  {t('conn.unhideBtn', { n: hiddenProcesses.size })}
+                </Button>
               )}
             </div>
             <span className="text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
@@ -1290,16 +1328,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 ]}
               />
               {hiddenLogProcesses.size > 0 && (
-                <Tooltip title={t('conn.unhideTip', { n: hiddenLogProcesses.size })}>
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={clearHiddenLogProcesses}
-                    style={{ paddingInline: 2 }}
-                  >
-                    {t('conn.unhideBtn', { n: hiddenLogProcesses.size })}
-                  </Button>
-                </Tooltip>
+                <Button
+                  type="link"
+                  size="small"
+                  title={t('conn.unhideTip', { n: hiddenLogProcesses.size })}
+                  onClick={clearHiddenLogProcesses}
+                  style={{ paddingInline: 2 }}
+                >
+                  {t('conn.unhideBtn', { n: hiddenLogProcesses.size })}
+                </Button>
               )}
             </div>
             <div className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)] tabular-nums shrink-0">
@@ -1335,6 +1372,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               onSortChange={handleSortChange}
               flexColumnId="destination"
               stickyRightColumnId="actions"
+              freezeOnPress
               onRowClick={(row) => {
                 if (row.kind === 'group') toggleConnGroup(row.group.key);
                 else setSelected(row.conn);
@@ -1357,6 +1395,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               onSortChange={handleLogSortChange}
               flexColumnId="reason"
               stickyRightColumnId="quickAdd"
+              freezeOnPress
               onRowClick={(row) => {
                 if (row.kind === 'group') toggleLogGroup(logGroupKey(row.log));
               }}
@@ -1407,11 +1446,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               <div className="flex justify-between items-center gap-2">
                 <span className="opacity-60 shrink-0">{t('conn.fieldDomain')}</span>
                 <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
-                  <Tooltip title={`${selected.domain}:${selected.port}`}>
-                    <span className="truncate">
-                      {selected.domain}:{selected.port}
-                    </span>
-                  </Tooltip>
+                  <span className="truncate" title={`${selected.domain}:${selected.port}`}>
+                    {selected.domain}:{selected.port}
+                  </span>
                   <CopyButton text={selected.domain} label={t('conn.copyDomain')} />
                 </span>
               </div>

@@ -87,32 +87,32 @@ export const AppProvider: React.FC<{
 
   return (
     <AppContext.Provider value={value}>
-      <TooltipProvider delayDuration={180}>
+      <TooltipProvider>
         {children}
-        <Toaster
-          position="top-center"
-          theme={isDark ? 'dark' : 'light'}
-          richColors
-          offset={58}
-        />
-        <Modal
-          open={confirmState !== null}
-          title={confirmState?.title}
-          okText={confirmState?.okText || t('common.ok')}
-          cancelText={confirmState?.cancelText || t('common.cancel')}
-          okButtonProps={confirmState?.okButtonProps}
-          confirmLoading={confirmLoading}
-          onOk={handleOk}
-          onCancel={handleCancel}
-          width={420}
-        >
-          {confirmState?.content && (
-            <div className="text-[13px] text-[var(--muted-foreground)] leading-relaxed">
-              {confirmState.content}
-            </div>
-          )}
-        </Modal>
       </TooltipProvider>
+      <Toaster
+        position="top-center"
+        theme={isDark ? 'dark' : 'light'}
+        richColors
+        offset={58}
+      />
+      <Modal
+        open={confirmState !== null}
+        title={confirmState?.title}
+        okText={confirmState?.okText || t('common.ok')}
+        cancelText={confirmState?.cancelText || t('common.cancel')}
+        okButtonProps={confirmState?.okButtonProps}
+        confirmLoading={confirmLoading}
+        onOk={handleOk}
+        onCancel={handleCancel}
+        width={420}
+      >
+        {confirmState?.content && (
+          <div className="text-[13px] text-[var(--muted-foreground)] leading-relaxed">
+            {confirmState.content}
+          </div>
+        )}
+      </Modal>
     </AppContext.Provider>
   );
 };

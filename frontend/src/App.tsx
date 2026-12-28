@@ -7,7 +7,6 @@ import { SubNavBar, type SubNavItem } from './components/SubNavBar';
 import { TunStoppedBanner } from './components/TunStoppedBanner';
 import { ProxyPoolView } from './views/ProxyPoolView';
 import { RuleModal } from './views/RuleModal';
-import { buildDevMockData } from './constants/devMockData';
 import { flagFontFamily, flagFontStack } from './constants/flagFonts';
 import { useConfigStore, useProxiesWithLatency, useTelemetryStore, useUIStore } from './stores';
 import { useI18n } from './i18n';
@@ -261,13 +260,19 @@ const AppSubNavBar: React.FC = () => {
 
 /** Connects ProxyPoolView to live proxyLatencies & graphRuntimeStates without re-rendering ProxyDeckShell. */
 const ConnectedProxyPoolView: React.FC<
-  Omit<React.ComponentProps<typeof ProxyPoolView>, 'proxies' | 'graphRuntimeStates' | 'probingGraphIds'>
-> = (props) => {
+  Omit<React.ComponentProps<typeof ProxyPoolView>, 'proxies' | 'graphRuntimeStates' | 'probingGraphIds'> & {
+    isActive: boolean;
+  }
+> = ({ isActive, ...props }) => {
   const baseProxies = useConfigStore((s) => s.proxies);
-  const needsLiveLatency = props.activeTab !== 'subs';
-  const proxies = useProxiesWithLatency(baseProxies, needsLiveLatency);
-  const graphRuntimeStates = useTelemetryStore((s) => s.graphRuntimeStates);
-  const probingGraphIds = useTelemetryStore((s) => s.probingGraphIds);
+  const needsLiveLatency = isActive && props.activeTab === 'nodes';
+  const proxies = useProxiesWithLatency(baseProxies, needsLiveLatency, 400);
+  const graphRuntimeStates = useTelemetryStore((s) =>
+    isActive && props.activeTab === 'groups' ? s.graphRuntimeStates : EMPTY_GRAPH_RUNTIME_STATES
+  );
+  const probingGraphIds = useTelemetryStore((s) =>
+    isActive && props.activeTab === 'groups' ? s.probingGraphIds : EMPTY_PROBING_GRAPH_IDS
+  );
   return (
     <ProxyPoolView
       {...props}
@@ -278,11 +283,29 @@ const ConnectedProxyPoolView: React.FC<
   );
 };
 
+const EMPTY_GRAPH_RUNTIME_STATES: Record<string, import('./types').GraphRuntimeState> = {};
+const EMPTY_PROBING_GRAPH_IDS: Record<string, boolean> = {};
+const EMPTY_CONNECTIONS: import('./types').ActiveConnection[] = [];
+const EMPTY_TRAFFIC_HISTORY: import('./types').TrafficPoint[] = [];
+const EMPTY_CONN_LOGS: import('./types').ConnectionLog[] = [];
+const EMPTY_DNS_LOGS: import('./types').DNSLogEntry[] = [];
+const EMPTY_DNS_CACHE: import('./types').DNSCacheEntry[] = [];
+const EMPTY_DNS_LOG_META = { total: 0, allTotal: 0 };
+const EMPTY_CONN_LOG_META = {
+  total: 0,
+  groupTotal: 0,
+  allTotal: 0,
+  blockedCount: 0,
+  proxyCount: 0,
+  directCount: 0,
+};
+
 /** Connects ConnectionsView to high-frequency telemetry without re-rendering ProxyDeckShell. */
 const ConnectedConnectionsView: React.FC<{
+  isActive: boolean;
   resolveTargetLabel: (id: string) => string;
   resolveTargetColor: (id: string) => string;
-}> = ({ resolveTargetLabel, resolveTargetColor }) => {
+}> = ({ isActive, resolveTargetLabel, resolveTargetColor }) => {
   const { message } = useApp();
   const { t } = useI18n();
   const tRef = useRef(t);
@@ -292,16 +315,16 @@ const ConnectedConnectionsView: React.FC<{
   const dnsMode = useConfigStore((s) => s.dnsConfig.mode);
   const primaryColor = useConfigStore((s) => s.settings.primaryColor);
 
-  const connections = useTelemetryStore((s) => s.connections);
-  const upRate = useTelemetryStore((s) => s.upRate);
-  const downRate = useTelemetryStore((s) => s.downRate);
-  const totalUpBytes = useTelemetryStore((s) => s.totalUpBytes);
-  const totalDownBytes = useTelemetryStore((s) => s.totalDownBytes);
+  const connections = useTelemetryStore((s) => (isActive ? s.connections : EMPTY_CONNECTIONS));
+  const upRate = useTelemetryStore((s) => (isActive ? s.upRate : 0));
+  const downRate = useTelemetryStore((s) => (isActive ? s.downRate : 0));
+  const totalUpBytes = useTelemetryStore((s) => (isActive ? s.totalUpBytes : 0));
+  const totalDownBytes = useTelemetryStore((s) => (isActive ? s.totalDownBytes : 0));
   const trafficRange = useTelemetryStore((s) => s.trafficRange);
-  const trafficHistory = useTelemetryStore((s) => s.trafficHistory);
+  const trafficHistory = useTelemetryStore((s) => (isActive ? s.trafficHistory : EMPTY_TRAFFIC_HISTORY));
   const livePaused = useTelemetryStore((s) => s.livePaused);
-  const connLogs = useTelemetryStore((s) => s.connLogs);
-  const connLogMeta = useTelemetryStore((s) => s.connLogMeta);
+  const connLogs = useTelemetryStore((s) => (isActive ? s.connLogs : EMPTY_CONN_LOGS));
+  const connLogMeta = useTelemetryStore((s) => (isActive ? s.connLogMeta : EMPTY_CONN_LOG_META));
   const toggleLivePaused = useTelemetryStore((s) => s.toggleLivePaused);
   const setTrafficRange = useTelemetryStore((s) => s.setTrafficRange);
   const setTrafficHistory = useTelemetryStore((s) => s.setTrafficHistory);
@@ -309,10 +332,12 @@ const ConnectedConnectionsView: React.FC<{
   const setConnLogQuery = useTelemetryStore((s) => s.setConnLogQuery);
   const clearConnLogs = useTelemetryStore((s) => s.clearConnLogs);
   const rangeReqIdRef = useRef(0);
+  const hasFetchedRef = useRef(false);
 
-  // Lazy-load traffic history & active connections when entering the Connections view.
+  // Lazy-load traffic history & active connections once on first visit to Connections view.
   useEffect(() => {
-    if (!isWailsRuntime()) return;
+    if (!isActive || hasFetchedRef.current || !isWailsRuntime()) return;
+    hasFetchedRef.current = true;
     let cancelled = false;
     api.conn
       .getHistory(trafficRange)
@@ -329,9 +354,29 @@ const ConnectedConnectionsView: React.FC<{
     return () => {
       cancelled = true;
     };
-    // Only fetch on mount or explicit tab entry; subsequent range changes are fetched in onChangeRange.
+    // Only fetch once when first entering the Connections tab.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isActive]);
+
+  const handleChangeRange = useCallback(
+    async (range: string) => {
+      const reqId = ++rangeReqIdRef.current;
+      setTrafficRange(range);
+      if (isWailsRuntime()) {
+        try {
+          const hist = await api.conn.getHistory(range);
+          if (rangeReqIdRef.current === reqId) {
+            setTrafficHistory(hist);
+          }
+        } catch (err) {
+          if (rangeReqIdRef.current === reqId) {
+            message.error(formatErr(err));
+          }
+        }
+      }
+    },
+    [message, setTrafficHistory, setTrafficRange]
+  );
 
   return (
     <ConnectionsView
@@ -347,22 +392,7 @@ const ConnectedConnectionsView: React.FC<{
       livePaused={livePaused}
       primaryColor={primaryColor}
       onTogglePause={toggleLivePaused}
-      onChangeRange={async (range) => {
-        const reqId = ++rangeReqIdRef.current;
-        setTrafficRange(range);
-        if (isWailsRuntime()) {
-          try {
-            const hist = await api.conn.getHistory(range);
-            if (rangeReqIdRef.current === reqId) {
-              setTrafficHistory(hist);
-            }
-          } catch (err) {
-            if (rangeReqIdRef.current === reqId) {
-              message.error(formatErr(err));
-            }
-          }
-        }
-      }}
+      onChangeRange={handleChangeRange}
       onCloseConn={async (id) => {
         try {
           if (isWailsRuntime()) {
@@ -428,7 +458,7 @@ const ConnectedConnectionsView: React.FC<{
         setPresetRuleDraft({
           name: mode === 'DOMAIN' ? `${log.process} → ${log.domain}` : t('app.allowProcessRule', { process: log.process }),
           processes: [log.process],
-          dests: mode === 'DOMAIN' ? [log.domain] : ['*'],
+          dests: mode === 'DOMAIN' ? [log.domain] : [],
           note: '',
         });
       }}
@@ -437,7 +467,7 @@ const ConnectedConnectionsView: React.FC<{
 };
 
 /** Connects DnsView to high-frequency DNS logs/cache without re-rendering ProxyDeckShell. */
-const ConnectedDnsView: React.FC = () => {
+const ConnectedDnsView: React.FC<{ isActive: boolean }> = ({ isActive }) => {
   const { message } = useApp();
   const { t } = useI18n();
   const tRef = useRef(t);
@@ -450,9 +480,9 @@ const ConnectedDnsView: React.FC = () => {
   const setStaticDns = useConfigStore((s) => s.setStaticDns);
   const setExcludedDomains = useConfigStore((s) => s.setExcludedDomains);
 
-  const dnsLogs = useTelemetryStore((s) => s.dnsLogs);
-  const dnsLogMeta = useTelemetryStore((s) => s.dnsLogMeta);
-  const dnsCache = useTelemetryStore((s) => s.dnsCache);
+  const dnsLogs = useTelemetryStore((s) => (isActive ? s.dnsLogs : EMPTY_DNS_LOGS));
+  const dnsLogMeta = useTelemetryStore((s) => (isActive ? s.dnsLogMeta : EMPTY_DNS_LOG_META));
+  const dnsCache = useTelemetryStore((s) => (isActive ? s.dnsCache : EMPTY_DNS_CACHE));
   const setDnsLogQuery = useTelemetryStore((s) => s.setDnsLogQuery);
   const clearDnsLogs = useTelemetryStore((s) => s.clearDnsLogs);
   const setDnsCache = useTelemetryStore((s) => s.setDnsCache);
@@ -655,6 +685,7 @@ const ProxyDeckShell: React.FC = () => {
     const tel = useTelemetryStore.getState();
     if (!isWailsRuntime()) {
       if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) {
+        const { buildDevMockData } = await import('./constants/devMockData');
         const mock = buildDevMockData();
         setRuntimeInfo(mock.runtimeInfo);
         setSettings(mock.settings);
@@ -820,6 +851,15 @@ const ProxyDeckShell: React.FC = () => {
     () => isWailsRuntime() && (System.IsMac() || (runtimeLoaded && runtimeInfo.os === 'darwin')),
     [runtimeLoaded, runtimeInfo.os]
   );
+
+  // Keep tabs mounted after first visit so switching between any top-level views is instant.
+  const [visitedTabs, setVisitedTabs] = useState<Record<string, boolean>>(() => ({
+    proxies: true,
+    [activeNav]: true,
+  }));
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev[activeNav] ? prev : { ...prev, [activeNav]: true }));
+  }, [activeNav]);
 
   useEffect(() => {
     if (!isNativeMac) {
@@ -1358,13 +1398,13 @@ const ProxyDeckShell: React.FC = () => {
         }`}
       >
         <div
-          key={activeNav}
-          className={`page-transition min-w-0 ${
-            activeNav === 'settings' ? 'w-full' : 'flex-1 min-h-0 flex flex-col'
+          className={`min-w-0 ${
+            activeNav === 'proxies' ? 'page-transition flex-1 min-h-0 flex flex-col' : 'hidden'
           }`}
+          aria-hidden={activeNav !== 'proxies'}
         >
-        {activeNav === 'proxies' && (
           <ConnectedProxyPoolView
+            isActive={activeNav === 'proxies'}
             activeTab={proxySubTab}
             onTabChange={setProxySubTab}
             graphResetSeq={proxyGraphResetSeq}
@@ -1393,9 +1433,32 @@ const ProxyDeckShell: React.FC = () => {
             resolveTargetLabel={resolveTargetLabel}
             resolveTargetColor={resolveTargetColor}
           />
+        </div>
+
+        {visitedTabs.connections && (
+          <div
+            className={`min-w-0 ${
+              activeNav === 'connections' ? 'page-transition flex-1 min-h-0 flex flex-col' : 'hidden'
+            }`}
+            aria-hidden={activeNav !== 'connections'}
+          >
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <ConnectedConnectionsView
+                isActive={activeNav === 'connections'}
+                resolveTargetLabel={resolveTargetLabel}
+                resolveTargetColor={resolveTargetColor}
+              />
+            </Suspense>
+          </div>
         )}
 
-        {activeNav === 'rules' && (
+        {visitedTabs.rules && (
+        <div
+          className={`min-w-0 ${
+            activeNav === 'rules' ? 'page-transition flex-1 min-h-0 flex flex-col' : 'hidden'
+          }`}
+          aria-hidden={activeNav !== 'rules'}
+        >
           <Suspense fallback={<ViewLoadingFallback />}>
             <RulesView
             rules={rules}
@@ -1489,24 +1552,29 @@ const ProxyDeckShell: React.FC = () => {
             }}
           />
           </Suspense>
+        </div>
         )}
 
-        {activeNav === 'connections' && (
-          <Suspense fallback={<ViewLoadingFallback />}>
-            <ConnectedConnectionsView
-              resolveTargetLabel={resolveTargetLabel}
-              resolveTargetColor={resolveTargetColor}
-            />
-          </Suspense>
+        {visitedTabs.dns && (
+          <div
+            className={`min-w-0 ${
+              activeNav === 'dns' ? 'page-transition flex-1 min-h-0 flex flex-col' : 'hidden'
+            }`}
+            aria-hidden={activeNav !== 'dns'}
+          >
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <ConnectedDnsView isActive={activeNav === 'dns'} />
+            </Suspense>
+          </div>
         )}
 
-        {activeNav === 'dns' && (
-          <Suspense fallback={<ViewLoadingFallback />}>
-            <ConnectedDnsView />
-          </Suspense>
-        )}
-
-        {activeNav === 'settings' && (
+        {visitedTabs.settings && (
+          <div
+            className={`min-w-0 ${
+              activeNav === 'settings' ? 'page-transition w-full' : 'hidden'
+            }`}
+            aria-hidden={activeNav !== 'settings'}
+          >
           <Suspense fallback={<ViewLoadingFallback />}>
             <SettingsView
             settings={settings}
@@ -1568,13 +1636,14 @@ const ProxyDeckShell: React.FC = () => {
             onConfigRestored={loadAll}
           />
           </Suspense>
-        )}
         </div>
+        )}
       </main>
 
       <RuleModal
         open={presetRuleDraft !== null}
         initialDraft={presetRuleDraft}
+        rules={rules}
         proxies={proxies}
         proxyGraphs={proxyGraphs}
         subscriptions={subscriptions}
@@ -1588,7 +1657,7 @@ const ProxyDeckShell: React.FC = () => {
               const nextRules = await api.rule.save(rule);
               setRules(nextRules);
               const added = nextRules.find((r) => !prevIds.has(r.id));
-              setHighlightedRuleId(added?.id || null);
+              setHighlightedRuleId(added?.id || rule.id || null);
             }
             message.success(t('app.ruleSaved'));
             setPresetRuleDraft(null);

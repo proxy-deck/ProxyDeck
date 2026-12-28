@@ -15,6 +15,7 @@ import (
 	"proxydeck/internal/config"
 	"proxydeck/internal/model"
 	"proxydeck/internal/router"
+	"proxydeck/internal/sys"
 )
 
 // RuleService manages priority routing rules and the match simulator.
@@ -90,6 +91,16 @@ func defaultMihomoHomeDir() string {
 
 func (s *RuleService) ListRules() []model.RoutingRule {
 	return s.engine.Rules()
+}
+
+// ListRunningProcesses returns deduplicated running OS processes for rule autocomplete.
+func (s *RuleService) ListRunningProcesses() []model.SystemProcess {
+	return sys.ListRunningProcesses()
+}
+
+// ExpandRelatedProcesses expands seed process names across the live parent/child process tree.
+func (s *RuleService) ExpandRelatedProcesses(processes []string) model.RelatedProcessesResult {
+	return sys.ExpandRelatedProcesses(processes)
 }
 
 func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, error) {

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, Modal, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
+import { Button, Empty, Input, Modal, Select, Switch, Tag, useApp, useThemeToken } from '../components/ui';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   ArrowDown,
@@ -659,16 +659,15 @@ export const RulesView: React.FC<RulesViewProps> = ({
                   />
                 </label>
               </div>
-              <Tooltip title={t('rules.closeHitTest')}>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<X className="w-3.5 h-3.5" />}
-                  onClick={() => setSimOpen(false)}
-                  className="ml-auto shrink-0"
-                  style={{ color: token.colorTextTertiary }}
-                />
-              </Tooltip>
+              <Button
+                type="text"
+                size="small"
+                title={t('rules.closeHitTest')}
+                icon={<X className="w-3.5 h-3.5" />}
+                onClick={() => setSimOpen(false)}
+                className="ml-auto shrink-0"
+                style={{ color: token.colorTextTertiary }}
+              />
             </div>
 
             <div
@@ -694,16 +693,13 @@ export const RulesView: React.FC<RulesViewProps> = ({
                         #{simResult.index}
                       </span>
                     </span>
-                    <Tooltip
+                    <span
                       title={`${getRuleName(rule, t)} (${rule.processes.length > 0 ? rule.processes.join(', ') : t('rules.anyProcess')} · ${rule.dests.join(', ')})`}
+                      className="font-semibold truncate max-w-[260px]"
+                      style={{ color: token.colorText }}
                     >
-                      <span
-                        className="font-semibold truncate max-w-[260px]"
-                        style={{ color: token.colorText }}
-                      >
-                        {getRuleName(rule, t)}
-                      </span>
-                    </Tooltip>
+                      {getRuleName(rule, t)}
+                    </span>
                     {simResult.subRule && (
                       <>
                         <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-35" />
@@ -858,6 +854,7 @@ export const RulesView: React.FC<RulesViewProps> = ({
       <RuleModal
         open={modalOpen}
         editing={editing}
+        rules={rules}
         proxies={proxies}
         proxyGraphs={proxyGraphs}
         subscriptions={subscriptions}

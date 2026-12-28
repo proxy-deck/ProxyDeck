@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Switch, Tooltip, useThemeToken } from './ui';
+import { Switch, useThemeToken } from './ui';
 import {
   Activity,
   ArrowDownLeft,
@@ -156,33 +156,30 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         <div className="flex items-center gap-4 min-w-0 h-full">
           {!nativeMacTitleBar && platform === 'mac' && (
             <div className="wails-no-drag group flex items-center gap-2 shrink-0 pr-1">
-              <Tooltip title={t('common.close')} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-3 h-3 rounded-full bg-[#ff5f57] border border-[#e0443e] inline-flex items-center justify-center text-[#4d0000] cursor-pointer"
-                >
-                  <X className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
-                </button>
-              </Tooltip>
-              <Tooltip title={t('common.minimize')} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onMinimize}
-                  className="w-3 h-3 rounded-full bg-[#febc2e] border border-[#d89e24] inline-flex items-center justify-center text-[#5c3c00] cursor-pointer"
-                >
-                  <Minus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
-                </button>
-              </Tooltip>
-              <Tooltip title={t('common.fullscreenOrMaximize')} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onToggleMaximize}
-                  className="w-3 h-3 rounded-full bg-[#28c840] border border-[#1aab29] inline-flex items-center justify-center text-[#004d00] cursor-pointer"
-                >
-                  <Plus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
-                </button>
-              </Tooltip>
+              <button
+                type="button"
+                title={t('common.close')}
+                onClick={onClose}
+                className="w-3 h-3 rounded-full bg-[#ff5f57] border border-[#e0443e] inline-flex items-center justify-center text-[#4d0000] cursor-pointer"
+              >
+                <X className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
+              </button>
+              <button
+                type="button"
+                title={t('common.minimize')}
+                onClick={onMinimize}
+                className="w-3 h-3 rounded-full bg-[#febc2e] border border-[#d89e24] inline-flex items-center justify-center text-[#5c3c00] cursor-pointer"
+              >
+                <Minus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
+              </button>
+              <button
+                type="button"
+                title={t('common.fullscreenOrMaximize')}
+                onClick={onToggleMaximize}
+                className="w-3 h-3 rounded-full bg-[#28c840] border border-[#1aab29] inline-flex items-center justify-center text-[#004d00] cursor-pointer"
+              >
+                <Plus className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
+              </button>
             </div>
           )}
 
@@ -200,21 +197,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </div>
 
           {updateInfo?.hasUpdate && (
-            <Tooltip title={t('nav.updateAvailableTooltip', { version: updateInfo.latestVersion })} placement="bottom">
-              <button
-                type="button"
-                onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
-                style={{
-                  color: primaryColor,
-                  backgroundColor: `${primaryColor}12`,
-                  borderColor: `${primaryColor}38`,
-                }}
-                className="wails-no-drag h-[24px] px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-80 border focus:outline-none"
-              >
-                <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{t('nav.updateAvailable', { version: updateInfo.latestVersion })}</span>
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              title={t('nav.updateAvailableTooltip', { version: updateInfo.latestVersion })}
+              onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
+              style={{
+                color: primaryColor,
+                backgroundColor: `${primaryColor}12`,
+                borderColor: `${primaryColor}38`,
+              }}
+              className="wails-no-drag h-[24px] px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-80 border focus:outline-none"
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('nav.updateAvailable', { version: updateInfo.latestVersion })}</span>
+            </button>
           )}
 
           {/* Horizontal Nav */}
@@ -282,60 +278,56 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <Switch checked={tunRunning} loading={tunLoading} onChange={onToggleTun} />
           </div>
 
-          <Tooltip title={t('nav.settings')}>
-            <button
-              type="button"
-              onClick={() => onSelectNav('settings')}
-              className={`wails-no-drag w-8 h-8 rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer focus:outline-none ${
-                activeNav === 'settings'
-                  ? ''
-                  : 'text-[var(--foreground)]/70 hover:text-[var(--foreground)] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]'
-              }`}
-              style={
-                activeNav === 'settings'
-                  ? { color: primaryColor, backgroundColor: `${primaryColor}1a` }
-                  : undefined
-              }
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            title={t('nav.settings')}
+            onClick={() => onSelectNav('settings')}
+            className={`wails-no-drag w-8 h-8 rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer focus:outline-none ${
+              activeNav === 'settings'
+                ? ''
+                : 'text-[var(--foreground)]/70 hover:text-[var(--foreground)] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]'
+            }`}
+            style={
+              activeNav === 'settings'
+                ? { color: primaryColor, backgroundColor: `${primaryColor}1a` }
+                : undefined
+            }
+          >
+            <Settings className="w-4 h-4" />
+          </button>
 
           {!nativeMacTitleBar && platform === 'win' && (
             <div
               className="wails-no-drag flex items-center h-full ml-1 border-l"
               style={{ borderColor: token.colorBorderSecondary }}
             >
-              <Tooltip title={t('common.minimize')} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onMinimize}
-                  style={{ color: token.colorTextSecondary }}
-                  className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-              </Tooltip>
-              <Tooltip title={t('common.maximize')} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onToggleMaximize}
-                  style={{ color: token.colorTextSecondary }}
-                  className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
-                >
-                  <Square className="w-3 h-3" />
-                </button>
-              </Tooltip>
-              <Tooltip title={t('common.close')} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  style={{ color: token.colorTextSecondary }}
-                  className="w-10 h-full inline-flex items-center justify-center hover:bg-[#e81123] hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </Tooltip>
+              <button
+                type="button"
+                title={t('common.minimize')}
+                onClick={onMinimize}
+                style={{ color: token.colorTextSecondary }}
+                className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title={t('common.maximize')}
+                onClick={onToggleMaximize}
+                style={{ color: token.colorTextSecondary }}
+                className="w-10 h-full inline-flex items-center justify-center hover:bg-black/5 cursor-pointer"
+              >
+                <Square className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                title={t('common.close')}
+                onClick={onClose}
+                style={{ color: token.colorTextSecondary }}
+                className="w-10 h-full inline-flex items-center justify-center hover:bg-[#e81123] hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
         </div>

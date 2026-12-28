@@ -8,7 +8,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
-import { Tooltip, useThemeToken } from './ui';
+import { useThemeToken } from './ui';
 import { useI18n } from '../i18n';
 import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
@@ -74,6 +74,8 @@ export interface VirtualDataTableProps<T> {
   scrollToKey?: string | null;
   /** Animate row position swaps smoothly when existing rows are reordered. */
   animateReorder?: boolean;
+  /** Freeze incoming data while left mouse button is pressed to prevent live refreshes shifting rows mid-click. */
+  freezeOnPress?: boolean;
   /** Optional key to trigger a clean scroll-to-top or refresh when needed */
   className?: string;
 }
@@ -99,6 +101,7 @@ export function VirtualDataTable<T>({
   headerHeight = 38,
   scrollToKey,
   animateReorder = false,
+  freezeOnPress = false,
   className = '',
 }: VirtualDataTableProps<T>) {
   const { token } = useThemeToken();
@@ -115,11 +118,11 @@ export function VirtualDataTable<T>({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.button !== 0 || pressSnapshot !== null) return;
+      if (!freezeOnPress || e.button !== 0 || pressSnapshot !== null) return;
       if ((e.target as HTMLElement | null)?.closest('[draggable="true"]')) return;
       setPressSnapshot(data);
     },
-    [data, pressSnapshot]
+    [data, freezeOnPress, pressSnapshot]
   );
 
   useEffect(() => {
@@ -268,8 +271,16 @@ export function VirtualDataTable<T>({
     return { displayData: merged, exitingKeySet: keySet };
   }, [effectiveData, exitingRows]);
 
+  const didMountSizingRef = useRef(false);
   useEffect(() => {
-    saveColumnSizing(storageKey, columnSizing);
+    if (!didMountSizingRef.current) {
+      didMountSizingRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveColumnSizing(storageKey, columnSizing);
+    }, 200);
+    return () => window.clearTimeout(timer);
   }, [storageKey, columnSizing]);
 
   const handleColumnSizingChange = useCallback(
@@ -434,6 +445,7 @@ export function VirtualDataTable<T>({
   }, []);
 
   React.useLayoutEffect(() => {
+    if (!animateReorder) return;
     const nextOrder = new Map<string, number>();
     const nextY = new Map<string, number>();
     virtualItems.forEach((vItem) => {
@@ -446,7 +458,7 @@ export function VirtualDataTable<T>({
     const prev = prevRowPositionsRef.current;
     prevRowPositionsRef.current = { tableId, order: nextOrder, y: nextY };
 
-    if (!animateReorder || !prev || prev.tableId !== tableId) return;
+    if (!prev || prev.tableId !== tableId) return;
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
     let movedCount = 0;
@@ -560,25 +572,24 @@ export function VirtualDataTable<T>({
                   )}
                 </span>
                 {header.column.getCanResize() && (
-                  <Tooltip title={t('common.dragResizeColumn')}>
-                    <span
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={t('common.resizeColumnAria')}
-                      className={`col-resize-handle${isResizing ? ' is-resizing' : ''}${isLast ? ' is-last' : ''}`}
-                      onMouseDown={header.getResizeHandler()}
-                      onTouchStart={header.getResizeHandler()}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                      }}
-                      onDoubleClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        resetColumnSizing();
-                      }}
-                    />
-                  </Tooltip>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    title={t('common.dragResizeColumn')}
+                    aria-label={t('common.resizeColumnAria')}
+                    className={`col-resize-handle${isResizing ? ' is-resizing' : ''}${isLast ? ' is-last' : ''}`}
+                    onMouseDown={header.getResizeHandler()}
+                    onTouchStart={header.getResizeHandler()}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      resetColumnSizing();
+                    }}
+                  />
                 )}
               </div>
             );

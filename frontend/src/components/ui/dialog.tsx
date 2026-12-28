@@ -93,7 +93,7 @@ export const Modal: React.FC<ModalProps> = ({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!next) onCancel?.(); }}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-[1000] bg-black/45 backdrop-blur-[1px]" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[1000] bg-black/45" />
         <DialogPrimitive.Content
           ref={contentRef}
           tabIndex={-1}

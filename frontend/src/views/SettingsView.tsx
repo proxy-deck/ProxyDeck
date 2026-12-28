@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
+import { Alert, Button, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, useApp, useThemeToken } from '../components/ui';
 import { Activity, ArrowUpCircle, Check, Copy, Cpu, Database, ExternalLink, FolderOpen, Globe, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
 import type { AppSettings, DNSConfig, DNSTestResult, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
 import { api, isWailsRuntime, openExternalUrl } from '../api/client';
@@ -330,18 +330,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {PRIMARY_COLORS.map((c) => {
                 const selected = settingsDraft.primaryColor === c.hex;
                 return (
-                  <Tooltip key={c.hex} title={t(c.nameKey)}>
-                    <button
-                      type="button"
-                      onClick={() => patchSettings({ primaryColor: c.hex })}
-                      style={{ backgroundColor: c.hex }}
-                      className={`w-6 h-6 rounded-full inline-flex items-center justify-center transition-transform cursor-pointer ${
-                        selected ? 'ring-2 ring-offset-2 ring-black/30 scale-110' : 'hover:scale-105'
-                      }`}
-                    >
-                      {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
-                    </button>
-                  </Tooltip>
+                  <button
+                    key={c.hex}
+                    type="button"
+                    title={t(c.nameKey)}
+                    onClick={() => patchSettings({ primaryColor: c.hex })}
+                    style={{ backgroundColor: c.hex }}
+                    className={`w-6 h-6 rounded-full inline-flex items-center justify-center transition-transform cursor-pointer ${
+                      selected ? 'ring-2 ring-offset-2 ring-black/30 scale-110' : 'hover:scale-105'
+                    }`}
+                  >
+                    {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
+                  </button>
                 );
               })}
             </div>
@@ -624,20 +624,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(v) => setDnsDraft({ ...dnsDraft, selectedDohId: v })}
                   options={dnsDraft.dohServers.map((s) => ({ value: s.id, label: `${s.name} — ${s.url}` }))}
                 />
-                <Tooltip
+                <Button
                   title={
                     dnsDraft.selectedDohId.startsWith('doh-')
                       ? t('settings.deleteCustomDoh')
                       : t('settings.builtinDohNoDelete')
                   }
-                >
-                  <Button
-                    disabled={!dnsDraft.selectedDohId.startsWith('doh-')}
-                    icon={<Trash2 className="w-3.5 h-3.5" />}
-                    aria-label={t('settings.deleteCustomDoh')}
-                    onClick={() => onDeleteDoh(dnsDraft.selectedDohId)}
-                  />
-                </Tooltip>
+                  disabled={!dnsDraft.selectedDohId.startsWith('doh-')}
+                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                  aria-label={t('settings.deleteCustomDoh')}
+                  onClick={() => onDeleteDoh(dnsDraft.selectedDohId)}
+                />
               </div>
             </div>
             <div>
@@ -934,21 +931,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <div className="flex items-center gap-1.5 min-w-0" style={{ color: token.colorTextSecondary }}>
               <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70" />
-              <Tooltip title={geoStatus?.dir || t('settings.geoNotInit')}>
-                <span className="font-mono text-[11px] truncate">{geoStatus?.dir || t('settings.geoNotInit')}</span>
-              </Tooltip>
+              <span
+                title={geoStatus?.dir || t('settings.geoNotInit')}
+                className="font-mono text-[11px] truncate"
+              >
+                {geoStatus?.dir || t('settings.geoNotInit')}
+              </span>
               {geoStatus?.dir && (
-                <Tooltip title={t('settings.copyPath')}>
-                  <button
-                    type="button"
-                    onClick={handleCopyGeoDir}
-                    className="p-0.5 rounded hover:opacity-100 opacity-60 transition-opacity cursor-pointer shrink-0"
-                    style={{ color: token.colorTextSecondary }}
-                    aria-label={t('settings.copyGeoDirAria')}
-                  >
-                    <Copy className="w-3 h-3" />
-                  </button>
-                </Tooltip>
+                <button
+                  type="button"
+                  title={t('settings.copyPath')}
+                  onClick={handleCopyGeoDir}
+                  className="p-0.5 rounded hover:opacity-100 opacity-60 transition-opacity cursor-pointer shrink-0"
+                  style={{ color: token.colorTextSecondary }}
+                  aria-label={t('settings.copyGeoDirAria')}
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
               )}
             </div>
             <Button

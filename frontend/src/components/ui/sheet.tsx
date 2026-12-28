@@ -44,7 +44,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!next) onClose?.(); }}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-[1000] bg-black/35 backdrop-blur-[1px]" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[1000] bg-black/35" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
           style={{ width: resolvedWidth }}

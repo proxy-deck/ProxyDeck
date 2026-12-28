@@ -30,6 +30,7 @@ import type {
   GraphTestResult,
   ProxyGraph,
   ProxyNode,
+  RelatedProcessesResult,
   RoutingRule,
   RuleMatchResult,
   RuntimeInfo,
@@ -37,6 +38,7 @@ import type {
   Subscription,
   SubscriptionRulePatch,
   SubscriptionRulePatchInfo,
+  SystemProcess,
   TelemetrySnapshot,
   TrafficPoint,
   UpdateCheckResult,
@@ -149,6 +151,16 @@ export const api = {
   },
   rule: {
     list: async (): Promise<RoutingRule[]> => (((await RuleSvc.ListRules()) || []) as unknown as RoutingRule[]).map(normRule),
+    listProcesses: async (): Promise<SystemProcess[]> =>
+      ((await RuleSvc.ListRunningProcesses()) || []) as unknown as SystemProcess[],
+    expandRelatedProcesses: async (processes: string[]): Promise<RelatedProcessesResult> => {
+      const res = (await RuleSvc.ExpandRelatedProcesses(processes)) as unknown as RelatedProcessesResult;
+      return {
+        processes: Array.isArray(res?.processes) ? res.processes : [],
+        added: Array.isArray(res?.added) ? res.added : [],
+        matchedPids: res?.matchedPids ?? 0,
+      };
+    },
     save: async (rule: RoutingRule): Promise<RoutingRule[]> => (((await RuleSvc.SaveRule(rule as never)) || []) as unknown as RoutingRule[]).map(normRule),
     remove: async (id: string): Promise<RoutingRule[]> => (((await RuleSvc.DeleteRule(id)) || []) as unknown as RoutingRule[]).map(normRule),
     reorder: async (ids: string[]): Promise<RoutingRule[]> => (((await RuleSvc.ReorderRules(ids)) || []) as unknown as RoutingRule[]).map(normRule),

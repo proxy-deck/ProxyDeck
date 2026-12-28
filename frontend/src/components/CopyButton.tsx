@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Tooltip } from './ui';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '../i18n';
 
@@ -41,16 +40,15 @@ export const CopyButton: React.FC<CopyButtonProps> = ({ text, label }) => {
   };
 
   return (
-    <Tooltip title={copied ? t('common.copied') : resolvedLabel}>
-      <button
-        type="button"
-        onClick={handleCopy}
-        aria-label={resolvedLabel}
-        className="inline-flex items-center justify-center rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer transition-opacity shrink-0"
-        style={{ color: 'inherit', background: 'none', border: 0 }}
-      >
-        {copied ? <Check className="w-3.5 h-3.5 text-[#389e0d]" /> : <Copy className="w-3.5 h-3.5" />}
-      </button>
-    </Tooltip>
+    <button
+      type="button"
+      title={copied ? t('common.copied') : resolvedLabel}
+      onClick={handleCopy}
+      aria-label={resolvedLabel}
+      className="inline-flex items-center justify-center rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer transition-opacity shrink-0"
+      style={{ color: 'inherit', background: 'none', border: 0 }}
+    >
+      {copied ? <Check className="w-3.5 h-3.5 text-[#389e0d]" /> : <Copy className="w-3.5 h-3.5" />}
+    </button>
   );
 };

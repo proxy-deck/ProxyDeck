@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { LatencyResultItem } from '../api/client';
 import type {
@@ -58,6 +58,28 @@ const countConnsByRule = (conns: ActiveConnection[]): Record<string, number> => 
   }
   return map;
 };
+
+const shallowEqualStringArray = (a?: string[], b?: string[]): boolean => {
+  if (a === b) return true;
+  const arrA = a || [];
+  const arrB = b || [];
+  if (arrA.length !== arrB.length) return false;
+  for (let i = 0; i < arrA.length; i += 1) {
+    if (arrA[i] !== arrB[i]) return false;
+  }
+  return true;
+};
+
+const equalConnLogQuery = (a: ConnectionLogQuery, b: ConnectionLogQuery): boolean =>
+  (a.search || '') === (b.search || '') &&
+  (a.action || 'ALL') === (b.action || 'ALL') &&
+  (a.limit ?? 100) === (b.limit ?? 100) &&
+  shallowEqualStringArray(a.hiddenProcesses, b.hiddenProcesses);
+
+const equalDnsLogQuery = (a: DNSLogQuery, b: DNSLogQuery): boolean =>
+  (a.search || '') === (b.search || '') &&
+  (a.mode || 'ALL') === (b.mode || 'ALL') &&
+  (a.limit ?? 100) === (b.limit ?? 100);
 
 const shallowEqualNumberMap = (
   a: Record<string, number>,
@@ -185,16 +207,38 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
         }
       }
 
-      const trafficHistory =
-        s.trafficRange === '1m' && snap.latestPoint
-          ? [...s.trafficHistory.slice(-19), snap.latestPoint]
-          : s.trafficHistory;
+      const nextUpRate = snap.upRate || 0;
+      const nextDownRate = snap.downRate || 0;
+      const nextTotalUp = snap.totalUpBytes || 0;
+      const nextTotalDown = snap.totalDownBytes || 0;
+
+      let trafficHistory = s.trafficHistory;
+      if (s.trafficRange === '1m' && snap.latestPoint) {
+        const last = s.trafficHistory[s.trafficHistory.length - 1];
+        const pt = snap.latestPoint;
+        if (!last || last.time !== pt.time || last.up !== pt.up || last.down !== pt.down) {
+          trafficHistory = [...s.trafficHistory.slice(-19), pt];
+        }
+      }
+
+      if (
+        s.upRate === nextUpRate &&
+        s.downRate === nextDownRate &&
+        s.totalUpBytes === nextTotalUp &&
+        s.totalDownBytes === nextTotalDown &&
+        s.connections === conns &&
+        s.activeConnCountByRule === activeConnCountByRule &&
+        s.ruleHits === ruleHits &&
+        s.trafficHistory === trafficHistory
+      ) {
+        return s;
+      }
 
       return {
-        upRate: snap.upRate || 0,
-        downRate: snap.downRate || 0,
-        totalUpBytes: snap.totalUpBytes || 0,
-        totalDownBytes: snap.totalDownBytes || 0,
+        upRate: nextUpRate,
+        downRate: nextDownRate,
+        totalUpBytes: nextTotalUp,
+        totalDownBytes: nextTotalDown,
         connections: conns,
         activeConnCountByRule,
         ruleHits,
@@ -378,15 +422,17 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
   setConnLogs: (items, meta) => set({ connLogs: items, connLogMeta: meta }),
   clearConnLogs: () => set({ connLogs: [], connLogMeta: EMPTY_CONN_LOG_META }),
   setConnLogQuery: (next) =>
-    set((s) => ({
-      connLogQuery: typeof next === 'function' ? next(s.connLogQuery) : next,
-    })),
+    set((s) => {
+      const resolved = typeof next === 'function' ? next(s.connLogQuery) : next;
+      return equalConnLogQuery(s.connLogQuery, resolved) ? s : { connLogQuery: resolved };
+    }),
   setDnsLogs: (items, meta) => set({ dnsLogs: items, dnsLogMeta: meta }),
   clearDnsLogs: () => set({ dnsLogs: [], dnsLogMeta: EMPTY_DNS_LOG_META }),
   setDnsLogQuery: (next) =>
-    set((s) => ({
-      dnsLogQuery: typeof next === 'function' ? next(s.dnsLogQuery) : next,
-    })),
+    set((s) => {
+      const resolved = typeof next === 'function' ? next(s.dnsLogQuery) : next;
+      return equalDnsLogQuery(s.dnsLogQuery, resolved) ? s : { dnsLogQuery: resolved };
+    }),
   setDnsCache: (items) => set({ dnsCache: items }),
 }));
 
@@ -395,8 +441,51 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
  * Only components that actually display or sort by node latency should call this hook,
  * so background latency tests never re-render unrelated pages or open modals.
  */
-export function useProxiesWithLatency(proxies: ProxyNode[], enabled = true): ProxyNode[] {
-  const proxyLatencies = useTelemetryStore((s) => (enabled ? s.proxyLatencies : null));
+export function useProxiesWithLatency(
+  proxies: ProxyNode[],
+  enabled = true,
+  throttleMs = 0
+): ProxyNode[] {
+  const rawLatencies = useTelemetryStore((s) => (enabled ? s.proxyLatencies : null));
+  const [throttledLatencies, setThrottledLatencies] = useState(rawLatencies);
+  const lastUpdateRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !rawLatencies || throttleMs <= 0) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      setThrottledLatencies(rawLatencies);
+      return;
+    }
+    const now = Date.now();
+    const elapsed = now - lastUpdateRef.current;
+    if (elapsed >= throttleMs) {
+      lastUpdateRef.current = now;
+      setThrottledLatencies(rawLatencies);
+      return;
+    }
+    if (timerRef.current === null) {
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        lastUpdateRef.current = Date.now();
+        setThrottledLatencies(useTelemetryStore.getState().proxyLatencies);
+      }, throttleMs - elapsed);
+    }
+  }, [enabled, rawLatencies, throttleMs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  const proxyLatencies = throttleMs > 0 ? throttledLatencies : rawLatencies;
   return useMemo(() => {
     if (!enabled || !proxyLatencies) return proxies;
     let changed = false;

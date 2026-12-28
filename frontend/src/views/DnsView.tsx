@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Tooltip, useThemeToken } from '../components/ui';
+import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, useThemeToken } from '../components/ui';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import { Database, Edit3, Plus, Radio, Search, Trash2 } from 'lucide-react';
 import type { DNSCacheEntry, DNSConfig, DNSLogEntry, DNSLogQuery, DnsSubTab, StaticDNSRule } from '../types';
@@ -505,23 +505,21 @@ export const DnsView: React.FC<DnsViewProps> = ({
             <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
               <Switch size="small" checked={item.enabled} onChange={(c) => onToggleStatic(item.id, c)} />
               <div className="inline-flex items-center gap-0.5">
-                <Tooltip title={t('common.edit')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<Edit3 className="w-3.5 h-3.5" />}
-                    onClick={() => openEditStatic(item)}
-                  />
-                </Tooltip>
-                <Tooltip title={t('common.delete')}>
-                  <Button
-                    type="text"
-                    danger
-                    size="small"
-                    icon={<Trash2 className="w-3.5 h-3.5" />}
-                    onClick={() => onDeleteStatic(item.id)}
-                  />
-                </Tooltip>
+                <Button
+                  type="text"
+                  size="small"
+                  title={t('common.edit')}
+                  icon={<Edit3 className="w-3.5 h-3.5" />}
+                  onClick={() => openEditStatic(item)}
+                />
+                <Button
+                  type="text"
+                  danger
+                  size="small"
+                  title={t('common.delete')}
+                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                  onClick={() => onDeleteStatic(item.id)}
+                />
               </div>
             </div>
           );
@@ -786,6 +784,7 @@ export const DnsView: React.FC<DnsViewProps> = ({
                 sorting={logSorting}
                 onSortChange={handleLogSortChange}
                 flexColumnId="detail"
+                freezeOnPress
                 emptyContent={<Empty description={t('dns.emptyLogs')} />}
                 footer={
                   dnsLogTotal > MAX_VISIBLE_DNS_LOGS

@@ -554,3 +554,17 @@ export interface BackupEnvironmentInfo {
   icloudAvailable: boolean;
   icloudRoot?: string;
 }
+
+export interface SystemProcess {
+  name: string;
+  path?: string;
+  appBundle?: string;
+  appPath?: string;
+  count: number;
+}
+
+export interface RelatedProcessesResult {
+  processes: string[];
+  added: string[];
+  matchedPids: number;
+}

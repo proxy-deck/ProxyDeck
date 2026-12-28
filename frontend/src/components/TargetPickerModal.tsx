@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, Modal, Select, Tag, Tooltip, useThemeToken } from './ui';
+import { Button, Empty, Input, Modal, Select, Tag, useThemeToken } from './ui';
 import { ArrowDown, ArrowUp, Ban, Check, ChevronsUpDown, Cloud, Globe, Layers, Search, Zap } from 'lucide-react';
 import type { ProxyGraph, ProxyNode, Subscription } from '../types';
 import { latencyColorClass, protocolColor } from '../utils/format';
@@ -40,8 +40,9 @@ export const TargetPickerTrigger: React.FC<TargetPickerTriggerProps> = ({
   const btn = (
     <button
       type="button"
+      title={tooltip || undefined}
       onClick={onClick}
-      className={`group/picker w-full ${sizeCls} inline-flex items-center justify-between gap-2 rounded-md border border-zinc-200/90 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.04] hover:border-[var(--primary)]/60 hover:bg-zinc-50 dark:hover:bg-white/[0.08] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)] transition-all cursor-pointer text-left min-w-0 ${className}`}
+      className={`group/picker w-full ${sizeCls} inline-flex items-center justify-between gap-2 rounded-md border border-zinc-200/90 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.04] hover:border-[var(--primary)]/60 hover:bg-zinc-50 dark:hover:bg-white/[0.08] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)] transition-colors cursor-pointer text-left min-w-0 ${className}`}
     >
       <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tone.dot}`} />
@@ -50,7 +51,7 @@ export const TargetPickerTrigger: React.FC<TargetPickerTriggerProps> = ({
       <ChevronsUpDown className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/picker:opacity-90 transition-opacity" />
     </button>
   );
-  return tooltip ? <Tooltip title={tooltip}>{btn}</Tooltip> : btn;
+  return btn;
 };
 
 interface TargetPickerModalProps {

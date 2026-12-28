@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { Button, Empty, Input, Popconfirm, Progress, Select, Switch, Tag, useApp, useThemeToken } from '../components/ui';
 import {
   AlertCircle,
   ArrowDown,
@@ -84,10 +85,12 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
     const isNodePending = useTelemetryStore((s) =>
       inJobScope ? !s.completedTestIds[p.id] : false
     );
-    const { token } = useThemeToken();
+    const liveLatency = useTelemetryStore((s) => s.proxyLatencies[p.id]);
+    const latency = liveLatency ? liveLatency.latency : p.latency;
+    const lastError = liveLatency ? liveLatency.lastError : p.lastError;
     const { t } = useI18n();
     const supported = isSupportedProtocol(p.protocol);
-    const errorText = p.latency < 0 ? (p.lastError || '').trim() : '';
+    const errorText = latency < 0 ? (lastError || '').trim() : '';
     const hasCustomRemark = Boolean(p.remark && p.remark.trim() && p.remark.trim() !== 'Clash 订阅自动同步');
 
     const latencyEl = !supported ? (
@@ -126,14 +129,14 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--muted-foreground)]" />
             <span className="text-[12px] font-medium text-[var(--muted-foreground)]">{t('common.testing')}</span>
           </>
-        ) : p.latency > 0 ? (
+        ) : latency > 0 ? (
           <>
-            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${latencyDotClass(p.latency)}`} />
-            <span className={`text-[13px] font-mono font-semibold ${latencyColorClass(p.latency)}`}>
-              {p.latency} ms
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${latencyDotClass(latency)}`} />
+            <span className={`text-[13px] font-mono font-semibold ${latencyColorClass(latency)}`}>
+              {latency} ms
             </span>
           </>
-        ) : p.latency < 0 ? (
+        ) : latency < 0 ? (
           <>
             <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
             <span
@@ -165,16 +168,12 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
             {p.name}
           </span>
           {!isNodePending && errorText ? (
-            <Tooltip
-              title={
-                <div className="max-w-[360px] break-all font-mono text-[11px]">
-                  <div>{errorText}</div>
-                  <div className="mt-1 opacity-70 font-sans">{t('proxies.clickRetest')}</div>
-                </div>
-              }
+            <span
+              className="inline-flex shrink-0"
+              title={`${errorText}\n${t('proxies.clickRetest')}`}
             >
               {latencyEl}
-            </Tooltip>
+            </span>
           ) : (
             latencyEl
           )}
@@ -247,6 +246,144 @@ const ProxyNodeCard: React.FC<ProxyNodeCardProps> = React.memo(
   }
 );
 
+const VIRTUALIZE_NODE_THRESHOLD = 60;
+const NODE_CARD_MIN_WIDTH = 264;
+const NODE_CARD_GAP = 12;
+const NODE_CARD_ESTIMATE_HEIGHT = 114;
+
+interface VirtualizedNodeGridProps {
+  items: ProxyNode[];
+  scrollParentRef: React.RefObject<HTMLDivElement | null>;
+  testJob: TestJob | null;
+  isTesting: boolean;
+  onTestOne: (id: string) => void;
+  onEdit: (node: ProxyNode) => void;
+  onDelete: (node: ProxyNode) => void;
+}
+
+const VirtualizedNodeGrid: React.FC<VirtualizedNodeGridProps> = React.memo(
+  ({ items, scrollParentRef, testJob, isTesting, onTestOne, onEdit, onDelete }) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const [colCount, setColCount] = useState(3);
+    const [scrollMargin, setScrollMargin] = useState(0);
+
+    useEffect(() => {
+      const el = containerRef.current;
+      const scrollEl = scrollParentRef.current;
+      if (!el || items.length <= VIRTUALIZE_NODE_THRESHOLD) return;
+      const updateMetrics = () => {
+        const w = el.clientWidth;
+        if (w > 0) {
+          const next = Math.max(1, Math.floor((w + NODE_CARD_GAP) / (NODE_CARD_MIN_WIDTH + NODE_CARD_GAP)));
+          setColCount((prev) => (prev === next ? prev : next));
+        }
+        if (scrollEl) {
+          const top = el.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+          setScrollMargin((prev) => (Math.abs(prev - top) < 2 ? prev : Math.max(0, Math.round(top))));
+        }
+      };
+      updateMetrics();
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(updateMetrics);
+      ro.observe(el);
+      if (scrollEl) ro.observe(scrollEl);
+      return () => ro.disconnect();
+    }, [items.length, scrollParentRef]);
+
+    const rowCount = Math.ceil(items.length / colCount);
+    const rowVirtualizer = useVirtualizer({
+      count: items.length > VIRTUALIZE_NODE_THRESHOLD ? rowCount : 0,
+      getScrollElement: () => scrollParentRef.current,
+      estimateSize: () => NODE_CARD_ESTIMATE_HEIGHT + NODE_CARD_GAP,
+      overscan: 3,
+      scrollMargin,
+    });
+
+    if (items.length <= VIRTUALIZE_NODE_THRESHOLD) {
+      return (
+        <div
+          ref={containerRef}
+          className="grid gap-3"
+          style={{
+            gridTemplateColumns: 'repeat(auto-fill, minmax(264px, 1fr))',
+          }}
+        >
+          {items.map((p) => {
+            const inJobScope =
+              testJob?.kind === 'all' ||
+              (testJob?.kind === 'group' && p.source === testJob.source) ||
+              (testJob?.kind === 'node' && testJob.id === p.id);
+            return (
+              <ProxyNodeCard
+                key={p.id}
+                node={p}
+                inJobScope={inJobScope}
+                isTesting={isTesting}
+                onTestOne={onTestOne}
+                onEdit={onEdit}
+                onDelete={onDelete}
+              />
+            );
+          })}
+        </div>
+      );
+    }
+
+    const virtualRows = rowVirtualizer.getVirtualItems();
+    return (
+      <div
+        ref={containerRef}
+        style={{
+          height: rowVirtualizer.getTotalSize(),
+          position: 'relative',
+          width: '100%',
+        }}
+      >
+        {virtualRows.map((vRow) => {
+          const start = vRow.index * colCount;
+          const slice = items.slice(start, start + colCount);
+          return (
+            <div
+              key={vRow.key}
+              data-index={vRow.index}
+              ref={rowVirtualizer.measureElement}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                transform: `translateY(${vRow.start - scrollMargin}px)`,
+                paddingBottom: NODE_CARD_GAP,
+                display: 'grid',
+                gap: NODE_CARD_GAP,
+                gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
+              }}
+            >
+              {slice.map((p) => {
+                const inJobScope =
+                  testJob?.kind === 'all' ||
+                  (testJob?.kind === 'group' && p.source === testJob.source) ||
+                  (testJob?.kind === 'node' && testJob.id === p.id);
+                return (
+                  <ProxyNodeCard
+                    key={p.id}
+                    node={p}
+                    inJobScope={inJobScope}
+                    isTesting={isTesting}
+                    onTestOne={onTestOne}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                  />
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+);
+
 interface ProxyPoolViewProps {
   activeTab: ProxyPoolSubTab;
   onTabChange: (tab: ProxyPoolSubTab) => void;
@@ -312,9 +449,19 @@ const GroupElapsedLabel: React.FC<GroupElapsedLabelProps> = React.memo(({ lastTe
 
   useEffect(() => {
     if (lastTestedAt <= 0) return;
-    setNowSec(Math.floor(Date.now() / 1000));
-    return subscribeSharedSecondTick(() => setNowSec(sharedNowSec));
-  }, [lastTestedAt]);
+    const current = Math.floor(Date.now() / 1000);
+    setNowSec(current);
+    // Tick every second only during the first minute; older timestamps refresh every 30s.
+    if (current - lastTestedAt < 60) {
+      return subscribeSharedSecondTick(() => {
+        setNowSec(sharedNowSec);
+      });
+    }
+    const timer = window.setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [lastTestedAt, nowSec - lastTestedAt >= 60]);
 
   if (lastTestedAt <= 0) return <>{t('common.notTested')}</>;
   const diff = Math.max(0, nowSec - lastTestedAt);
@@ -371,6 +518,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
   const [subGraphsCollapsed, setSubGraphsCollapsed] = useState(false);
   const [graphStack, setGraphStack] = useState<string[]>([]);
   const [newGraphOpen, setNewGraphOpen] = useState(false);
+  const nodeScrollRef = useRef<HTMLDivElement | null>(null);
   const [newGraphName, setNewGraphName] = useState('');
   const [newGraphKind, setNewGraphKind] = useState<ProxyGraphKind>('load-balance');
   const [newGraphRemark, setNewGraphRemark] = useState('');
@@ -1255,24 +1403,23 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                         <span className="text-[12px] font-mono tabular-nums text-[var(--muted-foreground)] shrink-0 group-hover/src:hidden">
                           {item.total}
                         </span>
-                        <Tooltip title={t('proxies.testGroup')}>
-                          <button
-                            type="button"
-                            aria-label={t('proxies.testGroupAria', { name: item.isManual ? t('proxies.sourceManual') : item.name })}
-                            disabled={isTesting}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleTestGroup(item.name);
-                            }}
-                            className="hidden group-hover/src:inline-flex items-center justify-center w-5 h-5 rounded-[4px] bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--primary)] hover:bg-[var(--info-bg)] disabled:opacity-40 disabled:pointer-events-none shrink-0"
-                          >
-                            {groupTesting ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Zap className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </Tooltip>
+                        <button
+                          type="button"
+                          title={t('proxies.testGroup')}
+                          aria-label={t('proxies.testGroupAria', { name: item.isManual ? t('proxies.sourceManual') : item.name })}
+                          disabled={isTesting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleTestGroup(item.name);
+                          }}
+                          className="hidden group-hover/src:inline-flex items-center justify-center w-5 h-5 rounded-[4px] bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--primary)] hover:bg-[var(--info-bg)] disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                        >
+                          {groupTesting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Zap className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </div>
                       <div className="flex items-center gap-1.5 text-[12px] tabular-nums pl-6 text-[var(--muted-foreground)] truncate">
                         {item.tested > 0 ? (
@@ -1359,25 +1506,22 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                         { value: 'server', label: t('common.sortByServer') },
                       ]}
                     />
-                    <Tooltip
+                    <Button
                       title={
                         nodeSort.dir === 'asc'
                           ? t('common.sortAscHint')
                           : t('common.sortDescHint')
                       }
-                    >
-                      <Button
-                        icon={
-                          nodeSort.dir === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          )
-                        }
-                        aria-label={t('common.toggleSortDir')}
-                        onClick={() => onNodeSort(nodeSort.key)}
-                      />
-                    </Tooltip>
+                      icon={
+                        nodeSort.dir === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        )
+                      }
+                      aria-label={t('common.toggleSortDir')}
+                      onClick={() => onNodeSort(nodeSort.key)}
+                    />
                   </div>
                   <span className="text-[12.5px] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap pl-1">
                     {activeSourceStat
@@ -1443,7 +1587,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
               )}
 
               {/* Scrollable Node Grid Area */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2">
+              <div ref={nodeScrollRef} className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2">
                 {sortedGroupedProxies.length === 0 ? (
                   <Empty
                     description={
@@ -1456,32 +1600,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                     className="py-16"
                   />
                 ) : sourceFilter !== 'ALL' ? (
-                  <div
-                    className="grid gap-3"
-                    style={{
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(264px, 1fr))',
-                    }}
-                  >
-                    {sortedGroupedProxies.flatMap((group) =>
-                      group.items.map((p) => {
-                        const inJobScope =
-                          testJob?.kind === 'all' ||
-                          (testJob?.kind === 'group' && p.source === testJob.source) ||
-                          (testJob?.kind === 'node' && testJob.id === p.id);
-                        return (
-                          <ProxyNodeCard
-                            key={p.id}
-                            node={p}
-                            inJobScope={inJobScope}
-                            isTesting={isTesting}
-                            onTestOne={handleTestOne}
-                            onEdit={handleEditProxyCard}
-                            onDelete={handleDeleteProxyCard}
-                          />
-                        );
-                      })
-                    )}
-                  </div>
+                  <VirtualizedNodeGrid
+                    items={sortedGroupedProxies.flatMap((group) => group.items)}
+                    scrollParentRef={nodeScrollRef}
+                    testJob={testJob}
+                    isTesting={isTesting}
+                    onTestOne={handleTestOne}
+                    onEdit={handleEditProxyCard}
+                    onDelete={handleDeleteProxyCard}
+                  />
                 ) : (
                   <div className="space-y-5">
                     {sortedGroupedProxies.map((group) => {
@@ -1582,30 +1709,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           </div>
 
                           {!isCollapsed && (
-                            <div
-                              className="grid gap-3"
-                              style={{
-                                gridTemplateColumns: 'repeat(auto-fill, minmax(264px, 1fr))',
-                              }}
-                            >
-                              {group.items.map((p) => {
-                                const inJobScope =
-                                  testJob?.kind === 'all' ||
-                                  (testJob?.kind === 'group' && p.source === testJob.source) ||
-                                  (testJob?.kind === 'node' && testJob.id === p.id);
-                                return (
-                                  <ProxyNodeCard
-                                    key={p.id}
-                                    node={p}
-                                    inJobScope={inJobScope}
-                                    isTesting={isTesting}
-                                    onTestOne={handleTestOne}
-                                    onEdit={handleEditProxyCard}
-                                    onDelete={handleDeleteProxyCard}
-                                  />
-                                );
-                              })}
-                            </div>
+                            <VirtualizedNodeGrid
+                              items={group.items}
+                              scrollParentRef={nodeScrollRef}
+                              testJob={testJob}
+                              isTesting={isTesting}
+                              onTestOne={handleTestOne}
+                              onEdit={handleEditProxyCard}
+                              onDelete={handleDeleteProxyCard}
+                            />
                           )}
                         </section>
                       );
@@ -1880,42 +1992,39 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5 opacity-60 group-hover:opacity-100 transition-opacity"
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
-                              <Tooltip title={t('proxies.viewSubPolicy')}>
-                                <button
-                                  type="button"
-                                  aria-label={t('proxies.viewSubPolicy')}
-                                  className={actionBtnCls}
-                                  onClick={() => setPolicyDrawerSubId(sub.id)}
-                                >
-                                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                                </button>
-                              </Tooltip>
-                              <Tooltip title={t('proxies.editSub')}>
-                                <button
-                                  type="button"
-                                  aria-label={t('proxies.editSub')}
-                                  className={actionBtnCls}
-                                  onClick={() => {
-                                    setEditingSub(sub);
-                                    setSubModalOpen(true);
-                                  }}
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
-                              </Tooltip>
-                              <Tooltip title={t('proxies.viewNodes')}>
-                                <button
-                                  type="button"
-                                  aria-label={t('proxies.viewNodes')}
-                                  className={actionBtnCls}
-                                  onClick={() => {
-                                    setSourceFilter(sub.name);
-                                    onTabChange('nodes');
-                                  }}
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                </button>
-                              </Tooltip>
+                              <button
+                                type="button"
+                                title={t('proxies.viewSubPolicy')}
+                                aria-label={t('proxies.viewSubPolicy')}
+                                className={actionBtnCls}
+                                onClick={() => setPolicyDrawerSubId(sub.id)}
+                              >
+                                <SlidersHorizontal className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title={t('proxies.editSub')}
+                                aria-label={t('proxies.editSub')}
+                                className={actionBtnCls}
+                                onClick={() => {
+                                  setEditingSub(sub);
+                                  setSubModalOpen(true);
+                                }}
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title={t('proxies.viewNodes')}
+                                aria-label={t('proxies.viewNodes')}
+                                className={actionBtnCls}
+                                onClick={() => {
+                                  setSourceFilter(sub.name);
+                                  onTabChange('nodes');
+                                }}
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
                               <Popconfirm
                                 title={t('proxies.deleteSubConfirm', { name: sub.name })}
                                 onConfirm={() => {
@@ -1928,15 +2037,14 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   return onDeleteSub(sub);
                                 }}
                               >
-                                <Tooltip title={t('proxies.deleteSub')}>
-                                  <button
-                                    type="button"
-                                    aria-label={t('proxies.deleteSub')}
-                                    className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </Tooltip>
+                                <button
+                                  type="button"
+                                  title={t('proxies.deleteSub')}
+                                  aria-label={t('proxies.deleteSub')}
+                                  className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
                               </Popconfirm>
                             </div>
                           </div>
@@ -1960,11 +2068,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             {sub.proxyId && sub.proxyId !== 'DIRECT' && (
                               <>
                                 {sepEl}
-                                <Tooltip title={t('proxies.updateViaProxyTitle', { proxy: resolveTargetLabel(sub.proxyId) })}>
-                                  <span className="truncate max-w-[180px]">
-                                    {t('proxies.updateViaProxy', { proxy: resolveTargetLabel(sub.proxyId) })}
-                                  </span>
-                                </Tooltip>
+                                <span
+                                  className="truncate max-w-[180px]"
+                                  title={t('proxies.updateViaProxyTitle', { proxy: resolveTargetLabel(sub.proxyId) })}
+                                >
+                                  {t('proxies.updateViaProxy', { proxy: resolveTargetLabel(sub.proxyId) })}
+                                </span>
                               </>
                             )}
                             {syncError && (
@@ -2003,11 +2112,9 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           )}
 
                           <div className="mt-auto pt-1 text-[12px] flex items-center justify-between gap-2 text-[var(--text-tertiary)]">
-                            <Tooltip
-                              title={`${t('proxies.lastUpdated', { time: sub.lastUpdated || '—' })} · ${t('proxies.updateSub')}`}
-                            >
                               <button
                                 type="button"
+                                title={`${t('proxies.lastUpdated', { time: sub.lastUpdated || '—' })} · ${t('proxies.updateSub')}`}
                                 aria-label={t('proxies.updateSub')}
                                 disabled={syncingAllSubs || Boolean(syncingSubIds[sub.id])}
                                 onClick={() => handleSync(sub)}
@@ -2021,7 +2128,6 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                 )}
                                 <span className="truncate tabular-nums">{lastUpdatedText}</span>
                               </button>
-                            </Tooltip>
                             <div
                               className="flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                               onDoubleClick={(e) => e.stopPropagation()}
@@ -2390,25 +2496,25 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               ) : (
                                 <Scale className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
                               )}
-                              <Tooltip title={g.name}>
-                                <div className="font-semibold text-[14.5px] leading-snug tracking-[-0.01em] truncate text-[var(--foreground)]">
-                                  {g.name}
-                                </div>
-                              </Tooltip>
+                              <div
+                                title={g.name}
+                                className="font-semibold text-[14.5px] leading-snug tracking-[-0.01em] truncate text-[var(--foreground)]"
+                              >
+                                {g.name}
+                              </div>
                               {refCount > 0 && (
-                                <Tooltip title={referrerNames || undefined}>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleHighlightReferrers(g.id);
-                                    }}
-                                    onDoubleClick={(e) => e.stopPropagation()}
-                                    className="shrink-0 whitespace-nowrap text-[11.5px] leading-none text-[var(--info-text)] font-medium tabular-nums bg-transparent border-0 p-0 cursor-pointer hover:underline"
-                                  >
-                                    {t('proxies.referencedCount', { n: refCount })}
-                                  </button>
-                                </Tooltip>
+                                <button
+                                  type="button"
+                                  title={referrerNames || undefined}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleHighlightReferrers(g.id);
+                                  }}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  className="shrink-0 whitespace-nowrap text-[11.5px] leading-none text-[var(--info-text)] font-medium tabular-nums bg-transparent border-0 p-0 cursor-pointer hover:underline"
+                                >
+                                  {t('proxies.referencedCount', { n: refCount })}
+                                </button>
                               )}
                             </div>
                             <div
@@ -2428,16 +2534,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                   </span>
                                 </span>
                               ) : !ready ? (
-                                <Tooltip title={st?.error || wiring.reason}>
-                                  <span className={statusReadoutCls}>
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                                    <span className="font-sans text-[12px] font-medium text-amber-600 dark:text-amber-400">
-                                      {t('common.draft')}
-                                    </span>
+                                <span className={statusReadoutCls} title={st?.error || wiring.reason}>
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                                  <span className="font-sans text-[12px] font-medium text-amber-600 dark:text-amber-400">
+                                    {t('common.draft')}
                                   </span>
-                                </Tooltip>
+                                </span>
                               ) : (
-                                <Tooltip
+                                <button
+                                  type="button"
                                   title={
                                     st?.latency && st.latency > 0
                                       ? t('proxies.clickRetest')
@@ -2445,38 +2550,34 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                       ? t('proxies.lastTimeoutRetest')
                                       : t('proxies.clickTest')
                                   }
+                                  onClick={() => handleTestGraphCard(g)}
+                                  className={`${statusReadoutCls} bg-transparent border-0 cursor-pointer hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors`}
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTestGraphCard(g)}
-                                    className={`${statusReadoutCls} bg-transparent border-0 cursor-pointer hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors`}
-                                  >
-                                    {st?.latency && st.latency > 0 ? (
-                                      <>
-                                        <span
-                                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${latencyDotClass(st.latency)}`}
-                                        />
-                                        <span className={latencyColorClass(st.latency)}>
-                                          {st.latency} ms
-                                        </span>
-                                      </>
-                                    ) : st?.latency === -1 ? (
-                                      <>
-                                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
-                                        <span className="font-sans text-[12px] font-medium text-rose-600 dark:text-rose-400">
-                                          {t('common.timeout')}
-                                        </span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 shrink-0" />
-                                        <span className="font-sans text-[12px] font-medium text-[var(--muted-foreground)]">
-                                          {t('common.untested')}
-                                        </span>
-                                      </>
-                                    )}
-                                  </button>
-                                </Tooltip>
+                                  {st?.latency && st.latency > 0 ? (
+                                    <>
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${latencyDotClass(st.latency)}`}
+                                      />
+                                      <span className={latencyColorClass(st.latency)}>
+                                        {st.latency} ms
+                                      </span>
+                                    </>
+                                  ) : st?.latency === -1 ? (
+                                    <>
+                                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                                      <span className="font-sans text-[12px] font-medium text-rose-600 dark:text-rose-400">
+                                        {t('common.timeout')}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 shrink-0" />
+                                      <span className="font-sans text-[12px] font-medium text-[var(--muted-foreground)]">
+                                        {t('common.untested')}
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
                               )}
                             </div>
                           </div>
@@ -2489,9 +2590,7 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               <>
                                 <span>{t('proxies.loadBalance')}</span>
                                 {sepEl}
-                                <Tooltip title={getLbStrategyLabel(strategy, t)}>
-                                  <span>{shortStrategy}</span>
-                                </Tooltip>
+                                <span title={getLbStrategyLabel(strategy, t)}>{shortStrategy}</span>
                               </>
                             )}
                             {sepEl}
@@ -2499,31 +2598,15 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                             {(intervalSec > 0 || customUrl) && (
                               <>
                                 {sepEl}
-                                <Tooltip
-                                  title={
-                                    <div className="text-[11px] space-y-0.5">
-                                      <div>
-                                        {t('proxies.probeMethodLabel')}
-                                        {(
-                                          g.probe?.method ||
-                                          g.loadBalance?.probeMethod ||
-                                          'http'
-                                        ).toUpperCase()}
-                                      </div>
-                                      <div>
-                                        {t('proxies.probeUrlLabel', { url: customUrl || t('proxies.followGlobalUrl', { url: defaultTestUrl }) })}
-                                      </div>
-                                      <div>
-                                        {t('proxies.autoProbeLabel')}
-                                        {intervalSec > 0 ? t('proxies.everySeconds', { sec: intervalSec }) : t('proxies.manualOnly')}
-                                      </div>
-                                    </div>
-                                  }
+                                <span
+                                  title={[
+                                    `${t('proxies.probeMethodLabel')}${(g.probe?.method || g.loadBalance?.probeMethod || 'http').toUpperCase()}`,
+                                    t('proxies.probeUrlLabel', { url: customUrl || t('proxies.followGlobalUrl', { url: defaultTestUrl }) }),
+                                    `${t('proxies.autoProbeLabel')}${intervalSec > 0 ? t('proxies.everySeconds', { sec: intervalSec }) : t('proxies.manualOnly')}`,
+                                  ].join('\n')}
                                 >
-                                  <span>
-                                    {intervalSec > 0 ? t('proxies.autoSecondsBadge', { sec: intervalSec }) : t('proxies.customUrlBadge')}
-                                  </span>
-                                </Tooltip>
+                                  {intervalSec > 0 ? t('proxies.autoSecondsBadge', { sec: intervalSec }) : t('proxies.customUrlBadge')}
+                                </span>
                               </>
                             )}
                             {isSub && (
@@ -2535,11 +2618,12 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                           </div>
 
                           {g.remark && (
-                            <Tooltip title={g.remark}>
-                              <div className="text-[12px] leading-snug truncate text-[var(--text-tertiary)] -mt-1.5">
-                                {g.remark}
-                              </div>
-                            </Tooltip>
+                            <div
+                              title={g.remark}
+                              className="text-[12px] leading-snug truncate text-[var(--text-tertiary)] -mt-1.5"
+                            >
+                              {g.remark}
+                            </div>
                           )}
 
                           {/* Row 3: Flat Typographic Topology / Active Block */}
@@ -2643,7 +2727,8 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
                               <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                                <Tooltip
+                                <button
+                                  type="button"
                                   title={
                                     isChain
                                       ? t('proxies.testGraphChain')
@@ -2651,50 +2736,44 @@ export const ProxyPoolView: React.FC<ProxyPoolViewProps> = React.memo(({
                                       ? t('proxies.testGraphLowestLatency')
                                       : t('proxies.testGraphBranches')
                                   }
+                                  aria-label={
+                                    isChain
+                                      ? t('proxies.testGraphChain')
+                                      : strategy === 'lowest-latency'
+                                      ? t('proxies.testGraphLowestLatency')
+                                      : t('proxies.testGraphBranches')
+                                  }
+                                  disabled={!ready || isTestingGraph}
+                                  onClick={() => handleTestGraphCard(g)}
+                                  className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
                                 >
-                                  <button
-                                    type="button"
-                                    aria-label={
-                                      isChain
-                                        ? t('proxies.testGraphChain')
-                                        : strategy === 'lowest-latency'
-                                        ? t('proxies.testGraphLowestLatency')
-                                        : t('proxies.testGraphBranches')
-                                    }
-                                    disabled={!ready || isTestingGraph}
-                                    onClick={() => handleTestGraphCard(g)}
-                                    className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                                  >
-                                    {isTestingGraph ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : isChain ? (
-                                      <Play className="w-3.5 h-3.5" />
-                                    ) : (
-                                      <RefreshCw className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
-                                </Tooltip>
-                                <Tooltip title={isSub ? t('proxies.duplicateAsCustom') : t('proxies.duplicateCanvas')}>
-                                  <button
-                                    type="button"
-                                    aria-label={isSub ? t('proxies.duplicateAsCustom') : t('proxies.duplicateCanvas')}
-                                    onClick={() => handleDuplicateGraph(g)}
-                                    className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                                  >
-                                    <Copy className="w-3.5 h-3.5" />
-                                  </button>
-                                </Tooltip>
+                                  {isTestingGraph ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : isChain ? (
+                                    <Play className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  title={isSub ? t('proxies.duplicateAsCustom') : t('proxies.duplicateCanvas')}
+                                  aria-label={isSub ? t('proxies.duplicateAsCustom') : t('proxies.duplicateCanvas')}
+                                  onClick={() => handleDuplicateGraph(g)}
+                                  className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--fill-secondary)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
                                 {!isSub && (
-                                  <Tooltip title={t('common.delete')}>
-                                    <button
-                                      type="button"
-                                      aria-label={t('common.delete')}
-                                      onClick={() => handleRequestDeleteGraph(g)}
-                                      className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </Tooltip>
+                                  <button
+                                    type="button"
+                                    title={t('common.delete')}
+                                    aria-label={t('common.delete')}
+                                    onClick={() => handleRequestDeleteGraph(g)}
+                                    className="w-6 h-6 rounded-[5px] inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--muted-foreground)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 )}
                               </div>
                               <button

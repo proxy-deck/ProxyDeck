@@ -234,46 +234,25 @@ body.is-resizing-columns * {
 
 /* Hover tint for table rows: layered as a background-image so it works on top of
    any inline background-color (selection, highlight, reject, group rows, etc.).
-   inherits: false prevents subtree style invalidation on every row hover;
-   sticky cells receive the hover tint explicitly via direct child selector. */
-@property --vdt-hover-tint {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(0, 0, 0, 0);
-}
-
-.vdt-hoverable {
-  background-image: linear-gradient(var(--vdt-hover-tint), var(--vdt-hover-tint));
-  transition: --vdt-hover-tint 140ms ease;
-}
-
+   No transition on background-image/gradient so row hover never repaints every frame. */
 .vdt-hoverable:hover,
 .vdt-hoverable:hover > .vdt-sticky-cell {
-  --vdt-hover-tint: rgba(0, 0, 0, 0.035);
+  background-image: linear-gradient(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.035));
 }
 
 :root[data-theme='dark'] .vdt-hoverable:hover,
 :root[data-theme='dark'] .vdt-hoverable:hover > .vdt-sticky-cell {
-  --vdt-hover-tint: rgba(255, 255, 255, 0.055);
+  background-image: linear-gradient(rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.055));
 }
 
-/* Sticky column cells need an opaque base, then row background + hover tint stacked on top. */
+/* Sticky column cells need an opaque base, then row background on top. */
 .vdt-sticky-cell {
-  background-image:
-    linear-gradient(var(--vdt-hover-tint), var(--vdt-hover-tint)),
-    linear-gradient(var(--vdt-row-bg, transparent), var(--vdt-row-bg, transparent));
-  transition: --vdt-hover-tint 140ms ease;
-}
-
-/* Skip layout/paint for offscreen proxy node cards when subscriptions have hundreds of nodes */
-.proxy-node-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 108px;
+  background-image: linear-gradient(var(--vdt-row-bg, transparent), var(--vdt-row-bg, transparent));
 }
 
 /* Smooth VirtualDataTable row enter / exit animations (no transform transition to keep virtual scroll crisp) */
 .vdt-row {
-  transition: opacity 220ms ease, --vdt-hover-tint 140ms ease;
+  transition: opacity 220ms ease;
 }
 
 @keyframes vdt-row-enter {
@@ -454,17 +433,31 @@ body.is-resizing-columns * {
 
 @keyframes graph-node-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent);
+    opacity: 0.7;
+    transform: scale(1);
   }
   70% {
-    box-shadow: 0 0 0 9px color-mix(in srgb, var(--primary) 0%, transparent);
+    opacity: 0;
+    transform: scale(1.08);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+    opacity: 0;
+    transform: scale(1.08);
   }
 }
 
 .graph-node-testing {
+  position: relative;
+}
+
+.graph-node-testing::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--primary);
+  pointer-events: none;
+  will-change: transform, opacity;
   animation: graph-node-pulse 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
@@ -473,7 +466,7 @@ body.is-resizing-columns * {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .graph-node-testing {
+  .graph-node-testing::after {
     animation: none !important;
   }
 }
