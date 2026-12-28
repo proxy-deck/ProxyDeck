@@ -33,10 +33,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -97,7 +97,7 @@ jobs:
           Compress-Archive -Path "dist/ProxyDeck.exe", "dist/proxydeck-helper.exe" -DestinationPath "ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip" -Force
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ProxyDeck-${{ matrix.target }}
           path: ProxyDeck-${{ steps.version.outputs.tag }}-${{ matrix.target }}.zip
@@ -111,7 +111,7 @@ jobs:
       contents: write
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
