@@ -480,9 +480,19 @@ export interface RuntimeInfo {
   helperInstalled?: boolean;
   helperRunning?: boolean;
   helperOutdated?: boolean;
+  helperAuthError?: string;
   tunRunning: boolean;
   tunError?: string;
   version: string;
+}
+
+export interface UpdateCheckResult {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  releaseName?: string;
+  publishedAt?: string;
 }
 
 export interface TrafficPoint {

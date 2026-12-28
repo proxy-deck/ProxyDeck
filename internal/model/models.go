@@ -609,9 +609,20 @@ type RuntimeInfo struct {
 	HelperInstalled bool   `json:"helperInstalled"`
 	HelperRunning   bool   `json:"helperRunning"`
 	HelperOutdated  bool   `json:"helperOutdated,omitempty"`
+	HelperAuthError string `json:"helperAuthError,omitempty"`
 	TunRunning      bool   `json:"tunRunning"`
 	TunError        string `json:"tunError,omitempty"`
 	Version         string `json:"version"`
+}
+
+// UpdateCheckResult describes the latest GitHub release comparison.
+type UpdateCheckResult struct {
+	HasUpdate      bool   `json:"hasUpdate"`
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion"`
+	ReleaseURL     string `json:"releaseUrl"`
+	ReleaseName    string `json:"releaseName,omitempty"`
+	PublishedAt    string `json:"publishedAt,omitempty"`
 }
 
 // TrafficPoint represents one sample on the throughput area chart (KB/s).

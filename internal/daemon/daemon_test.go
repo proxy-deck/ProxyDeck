@@ -307,9 +307,11 @@ func TestDaemonTokenAndPeerExeAuth(t *testing.T) {
 	cli.SetToken("")
 	cfg := config.DefaultConfig()
 
-	// 1. /v1/ping stays reachable without token.
-	if _, err := cli.Ping(context.Background()); err != nil {
+	// 1. /v1/ping stays reachable without token, and reports authError.
+	if ping, err := cli.Ping(context.Background()); err != nil {
 		t.Fatalf("expected /v1/ping without token to succeed, got %v", err)
+	} else if !ping.OK || ping.AuthError == "" {
+		t.Fatalf("expected /v1/ping without token to report authError, got %+v", ping)
 	}
 
 	// 2. Missing token -> rejected (401).
@@ -318,8 +320,11 @@ func TestDaemonTokenAndPeerExeAuth(t *testing.T) {
 		t.Fatalf("expected SyncConfig with wrong token to fail")
 	}
 
-	// 3. Valid token + matching exe path + matching SHA-256 -> succeeds.
+	// 3. Valid token + matching exe path + matching SHA-256 -> succeeds, and /v1/ping reports empty authError.
 	cli.SetToken(validToken)
+	if ping, err := cli.Ping(context.Background()); err != nil || ping.AuthError != "" {
+		t.Fatalf("expected /v1/ping with valid auth to have empty authError, got ping=%+v err=%v", ping, err)
+	}
 	if err := cli.SyncConfig(context.Background(), cfg); err != nil {
 		t.Fatalf("expected SyncConfig with valid token & matching exe to succeed, got %v", err)
 	}
@@ -333,6 +338,9 @@ func TestDaemonTokenAndPeerExeAuth(t *testing.T) {
 	})
 	if err := cli.SyncConfig(context.Background(), cfg); err == nil {
 		t.Fatalf("expected SyncConfig with mismatched exe SHA-256 to fail")
+	}
+	if ping, err := cli.Ping(context.Background()); err != nil || ping.AuthError == "" {
+		t.Fatalf("expected /v1/ping with mismatched exe SHA-256 to report authError, got ping=%+v err=%v", ping, err)
 	}
 
 	// 5. Wrong AllowedExePath -> rejected (403).

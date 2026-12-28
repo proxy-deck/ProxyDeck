@@ -48,6 +48,15 @@ import type {
 
 const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+const isHelperReinstallError = (msg?: string) =>
+  Boolean(
+    msg &&
+      (msg.includes('HELPER_REINSTALL_REQUIRED') ||
+        msg.includes('客户端签名校验失败') ||
+        msg.includes('客户端路径校验失败') ||
+        msg.includes('未授权访问后台守护服务'))
+  );
+
 /** Polls SQLite connection/DNS logs only while the relevant sub-tab is active, isolated from ProxyDeckShell. */
 const TelemetryLogPoller: React.FC = () => {
   const activeNav = useUIStore((s) => s.activeNav);
@@ -726,6 +735,27 @@ const ProxyDeckShell: React.FC = () => {
     loadAll();
   }, [loadAll]);
 
+  // Background check for GitHub release updates once on startup.
+  useEffect(() => {
+    if (!isWailsRuntime()) return;
+    let cancelled = false;
+    api.app
+      .checkForUpdates()
+      .then((res) => {
+        if (cancelled) return;
+        const ui = useUIStore.getState();
+        ui.setUpdateInfo(res);
+        ui.setUpdateError(null);
+        ui.setUpdateCheckedAt(Date.now());
+      })
+      .catch(() => {
+        // Silent failure for background startup check.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Subscribe to Wails 1s telemetry snapshot (writes directly to Zustand without re-rendering ProxyDeckShell).
   useEffect(() => {
     if (!isWailsRuntime()) return;
@@ -909,7 +939,20 @@ const ProxyDeckShell: React.FC = () => {
       message.success(enable ? t('app.tunStarted') : t('app.tunStopped'));
     } catch (err) {
       const msg = String(err);
-      if (msg.includes('HELPER_REQUIRED') || msg.includes('PRIVILEGE_REQUIRED')) {
+      if (isHelperReinstallError(msg)) {
+        try {
+          setRuntimeInfo(await api.app.getRuntimeInfo());
+        } catch {
+          // ignore refresh error
+        }
+        modal.confirm({
+          title: t('app.helperReinstallTitle'),
+          content: t('app.helperReinstallContent'),
+          okText: t('app.helperReinstallNow'),
+          cancelText: t('app.helperLater'),
+          onOk: handleInstallHelper,
+        });
+      } else if (msg.includes('HELPER_REQUIRED') || msg.includes('PRIVILEGE_REQUIRED')) {
         modal.confirm({
           title: t('app.helperRequiredTitle'),
           content: t('app.helperRequiredContent'),
@@ -1293,7 +1336,14 @@ const ProxyDeckShell: React.FC = () => {
 
       <TunStoppedBanner
         tunStopped={runtimeLoaded && !runtimeInfo.tunRunning}
-        helperOutdated={runtimeLoaded && Boolean(runtimeInfo.helperRunning && runtimeInfo.helperOutdated)}
+        helperNeedsReinstall={
+          runtimeLoaded &&
+          Boolean(
+            (!runtimeInfo.isElevated && (!runtimeInfo.helperInstalled || !runtimeInfo.helperRunning)) ||
+              (runtimeInfo.helperRunning && (runtimeInfo.helperOutdated || runtimeInfo.helperAuthError)) ||
+              isHelperReinstallError(runtimeInfo.tunError)
+          )
+        }
         tunLoading={tunLoading}
         helperUpdating={helperAction === 'install'}
         helperBusy={Boolean(helperAction)}

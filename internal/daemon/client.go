@@ -136,6 +136,13 @@ func (c *Client) SetToken(token string) {
 	c.token = strings.TrimSpace(token)
 }
 
+// CloseIdleConnections drops pooled Unix-socket connections (e.g. after helper reinstall).
+func (c *Client) CloseIdleConnections() {
+	if c != nil && c.httpClient != nil {
+		c.httpClient.CloseIdleConnections()
+	}
+}
+
 func (c *Client) resolveToken() string {
 	if c.token != "" {
 		return c.token

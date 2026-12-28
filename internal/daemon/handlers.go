@@ -39,19 +39,21 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/dns/cache/clear", s.handleDNSCacheClear)
 }
 
-func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	lastErr := s.lastErr
 	s.mu.RUnlock()
 	if lastErr == "" {
 		lastErr = s.tun.LastError()
 	}
+	_, authErr := s.checkClientAuth(r, false)
 	writeJSON(w, http.StatusOK, PingResponse{
 		OK:         true,
 		Version:    HelperVersion,
 		Elevated:   sys.IsElevated(),
 		TunRunning: s.tun.IsRunning(),
 		LastError:  lastErr,
+		AuthError:  authErr,
 	})
 }
 

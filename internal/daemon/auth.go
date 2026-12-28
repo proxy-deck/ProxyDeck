@@ -115,23 +115,26 @@ func prepareInstallTrust() (ClientTrust, string, error) {
 		trust.AllowedUID = &uid
 	}
 
-	tokenPath, err := DefaultClientTokenPath()
-	if err != nil {
-		return ClientTrust{}, "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
-		return ClientTrust{}, "", fmt.Errorf("create helper token dir: %w", err)
-	}
-	if err := os.WriteFile(tokenPath, []byte(tok+"\n"), 0o600); err != nil {
-		return ClientTrust{}, "", fmt.Errorf("write helper token file: %w", err)
-	}
-	_ = os.Chmod(tokenPath, 0o600)
-
 	raw, err := json.MarshalIndent(trust, "", "  ")
 	if err != nil {
 		return ClientTrust{}, "", err
 	}
 	return trust, string(raw) + "\n", nil
+}
+
+func writeClientToken(tok string) error {
+	tokenPath, err := DefaultClientTokenPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
+		return fmt.Errorf("create helper token dir: %w", err)
+	}
+	if err := os.WriteFile(tokenPath, []byte(strings.TrimSpace(tok)+"\n"), 0o600); err != nil {
+		return fmt.Errorf("write helper token file: %w", err)
+	}
+	_ = os.Chmod(tokenPath, 0o600)
+	return nil
 }
 
 func loadTrustFile(path string) (*ClientTrust, error) {
@@ -234,66 +237,81 @@ func (s *Server) SetTrust(trust *ClientTrust) {
 	s.mu.Unlock()
 }
 
+// checkClientAuth validates the request's IPC token, peer UID, and peer executable path/SHA-256.
+// It returns (0, "") when authorized, or (httpStatus, errorMessage) when rejected.
+func (s *Server) checkClientAuth(r *http.Request, logReject bool) (int, string) {
+	s.mu.RLock()
+	trust := s.trust
+	cache := s.hashCache
+	s.mu.RUnlock()
+
+	if trust == nil {
+		return 0, ""
+	}
+
+	reqToken := strings.TrimSpace(r.Header.Get(AuthTokenHeader))
+	if trust.Token == "" || subtle.ConstantTimeCompare([]byte(reqToken), []byte(trust.Token)) != 1 {
+		if logReject {
+			slog.Warn("helper auth rejected: invalid token", "path", r.URL.Path)
+		}
+		return http.StatusUnauthorized, "HELPER_REINSTALL_REQUIRED: 未授权访问后台守护服务，请重新安装后台服务"
+	}
+
+	peer := peerCredsFromContext(r.Context())
+	if trust.AllowedUID != nil && peer.HasUID && peer.UID != 0 && peer.UID != *trust.AllowedUID {
+		if logReject {
+			slog.Warn("helper auth rejected: uid mismatch", "path", r.URL.Path, "peer_uid", peer.UID, "allowed_uid", *trust.AllowedUID)
+		}
+		return http.StatusForbidden, "调用方用户无权访问后台守护服务"
+	}
+
+	if (trust.AllowedExePath != "" || trust.AllowedExeSHA256 != "") && os.Getenv("PROXYDECK_SKIP_EXE_HASH") != "1" {
+		if !peer.HasPID {
+			if logReject {
+				slog.Warn("helper auth rejected: missing peer pid", "path", r.URL.Path)
+			}
+			return http.StatusForbidden, "无法验证调用方进程身份"
+		}
+		exePath, err := processExecutablePath(peer.PID)
+		if err != nil {
+			if logReject {
+				slog.Warn("helper auth rejected: resolve peer exe failed", "path", r.URL.Path, "peer_pid", peer.PID, "error", err)
+			}
+			return http.StatusForbidden, "无法验证调用方可执行文件路径"
+		}
+		if trust.AllowedExePath != "" && !exePathsEqual(exePath, trust.AllowedExePath) {
+			if logReject {
+				slog.Warn("helper auth rejected: exe path mismatch", "path", r.URL.Path, "peer_pid", peer.PID, "peer_exe", exePath)
+			}
+			return http.StatusForbidden, "HELPER_REINSTALL_REQUIRED: 客户端路径校验失败，请重新安装后台服务"
+		}
+		if trust.AllowedExeSHA256 != "" {
+			if cache == nil {
+				cache = &exeHashCache{}
+			}
+			actualHash, err := cache.sha256(canonicalExePath(exePath))
+			if err != nil || subtle.ConstantTimeCompare([]byte(actualHash), []byte(trust.AllowedExeSHA256)) != 1 {
+				if logReject {
+					slog.Warn("helper auth rejected: exe hash mismatch", "path", r.URL.Path, "peer_pid", peer.PID, "peer_exe", exePath, "error", err)
+				}
+				return http.StatusForbidden, "HELPER_REINSTALL_REQUIRED: 客户端签名校验失败，请重新安装后台服务"
+			}
+		}
+	}
+
+	return 0, ""
+}
+
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/ping" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		s.mu.RLock()
-		trust := s.trust
-		cache := s.hashCache
-		s.mu.RUnlock()
-
-		if trust == nil {
-			next.ServeHTTP(w, r)
+		if status, errMsg := s.checkClientAuth(r, true); status != 0 {
+			writeJSON(w, status, ErrorResponse{Error: errMsg})
 			return
 		}
-
-		reqToken := strings.TrimSpace(r.Header.Get(AuthTokenHeader))
-		if trust.Token == "" || subtle.ConstantTimeCompare([]byte(reqToken), []byte(trust.Token)) != 1 {
-			slog.Warn("helper auth rejected: invalid token", "path", r.URL.Path)
-			writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "未授权访问后台守护服务"})
-			return
-		}
-
-		peer := peerCredsFromContext(r.Context())
-		if trust.AllowedUID != nil && peer.HasUID && peer.UID != 0 && peer.UID != *trust.AllowedUID {
-			slog.Warn("helper auth rejected: uid mismatch", "path", r.URL.Path, "peer_uid", peer.UID, "allowed_uid", *trust.AllowedUID)
-			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "调用方用户无权访问后台守护服务"})
-			return
-		}
-
-		if (trust.AllowedExePath != "" || trust.AllowedExeSHA256 != "") && os.Getenv("PROXYDECK_SKIP_EXE_HASH") != "1" {
-			if !peer.HasPID {
-				slog.Warn("helper auth rejected: missing peer pid", "path", r.URL.Path)
-				writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "无法验证调用方进程身份"})
-				return
-			}
-			exePath, err := processExecutablePath(peer.PID)
-			if err != nil {
-				slog.Warn("helper auth rejected: resolve peer exe failed", "path", r.URL.Path, "peer_pid", peer.PID, "error", err)
-				writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "无法验证调用方可执行文件路径"})
-				return
-			}
-			if trust.AllowedExePath != "" && !exePathsEqual(exePath, trust.AllowedExePath) {
-				slog.Warn("helper auth rejected: exe path mismatch", "path", r.URL.Path, "peer_pid", peer.PID, "peer_exe", exePath)
-				writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "客户端路径校验失败（非受信任的 ProxyDeck 程序）"})
-				return
-			}
-			if trust.AllowedExeSHA256 != "" {
-				if cache == nil {
-					cache = &exeHashCache{}
-				}
-				actualHash, err := cache.sha256(canonicalExePath(exePath))
-				if err != nil || subtle.ConstantTimeCompare([]byte(actualHash), []byte(trust.AllowedExeSHA256)) != 1 {
-					slog.Warn("helper auth rejected: exe hash mismatch", "path", r.URL.Path, "peer_pid", peer.PID, "peer_exe", exePath, "error", err)
-					writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "客户端签名校验失败（若刚升级应用，请前往设置重新安装/更新后台服务）"})
-					return
-				}
-			}
-		}
-
 		next.ServeHTTP(w, r)
 	})
 }

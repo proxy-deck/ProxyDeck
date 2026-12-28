@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Input, InputNumber, Progress, Segmented, Select, Switch, Tag, Tooltip, useApp, useThemeToken } from '../components/ui';
-import { Activity, Check, Copy, Cpu, Database, FolderOpen, Globe, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
+import { Activity, ArrowUpCircle, Check, Copy, Cpu, Database, ExternalLink, FolderOpen, Globe, Radio, RefreshCw, Sliders, Sparkles, Trash2 } from 'lucide-react';
 import type { AppSettings, DNSConfig, DNSTestResult, GeoDBProgress, GeoDBStatus, ProxyGraph, ProxyNode, RuntimeInfo } from '../types';
-import { api, isWailsRuntime } from '../api/client';
+import { api, isWailsRuntime, openExternalUrl } from '../api/client';
+import { useUIStore } from '../stores';
 import { formatBytes, PRIMARY_COLORS } from '../utils/format';
 import { DEFAULT_SETTINGS } from '../constants/defaults';
 import { defaultFlagFontId, FLAG_FONT_OPTIONS, flagFontStack, resolveFlagFont } from '../constants/flagFonts';
@@ -84,6 +85,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [geoProgress, setGeoProgress] = useState<GeoDBProgress | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [updatingGeo, setUpdatingGeo] = useState(false);
+  const updateInfo = useUIStore((s) => s.updateInfo);
+  const updateChecking = useUIStore((s) => s.updateChecking);
+  const updateError = useUIStore((s) => s.updateError);
+  const setUpdateInfo = useUIStore((s) => s.setUpdateInfo);
+  const setUpdateChecking = useUIStore((s) => s.setUpdateChecking);
+  const setUpdateError = useUIStore((s) => s.setUpdateError);
+  const setUpdateCheckedAt = useUIStore((s) => s.setUpdateCheckedAt);
+
+  const handleCheckForUpdates = async () => {
+    if (!isWailsRuntime()) {
+      message.info(t('settings.updateDesktopOnly'));
+      return;
+    }
+    setUpdateChecking(true);
+    setUpdateError(null);
+    try {
+      const res = await api.app.checkForUpdates();
+      setUpdateInfo(res);
+      setUpdateCheckedAt(Date.now());
+      if (res.hasUpdate) {
+        message.success(t('settings.updateAvailableTitle', { version: res.latestVersion }));
+        await openExternalUrl(res.releaseUrl);
+      } else {
+        message.success(t('settings.updateUpToDate'));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setUpdateError(msg);
+      message.error(t('settings.updateCheckFailed', { error: msg }));
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
 
   useEffect(() => {
     setDnsDraft(dnsConfig);
@@ -377,7 +411,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="font-medium flex items-center gap-2">
                 <span>{t('settings.helperTitle')}</span>
                 {runtimeInfo.helperRunning ? (
-                  runtimeInfo.helperOutdated ? (
+                  runtimeInfo.helperOutdated || runtimeInfo.helperAuthError ? (
                     <Tag color="orange" style={{ margin: 0 }}>{t('settings.helperOutdated')}</Tag>
                   ) : (
                     <Tag color="green" style={{ margin: 0 }}>{t('settings.helperRunning')}</Tag>
@@ -389,7 +423,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </div>
               <div className="opacity-60 mt-0.5">
-                {runtimeInfo.helperRunning && runtimeInfo.helperOutdated
+                {runtimeInfo.helperRunning && (runtimeInfo.helperOutdated || runtimeInfo.helperAuthError)
                   ? t('settings.helperOutdatedDesc')
                   : t('settings.helperDesc')}
               </div>
@@ -1159,6 +1193,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {t('settings.saveBtn')}
             </Button>
           </div>
+        </div>
+      </section>
+
+      {/* Updates */}
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
+            <ArrowUpCircle className="w-4 h-4" style={{ color: settingsDraft.primaryColor }} />
+            {t('settings.sectionUpdate')}
+          </span>
+          {updateInfo?.hasUpdate ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              {t('settings.updateAvailableTitle', { version: updateInfo.latestVersion })}
+            </span>
+          ) : updateInfo ? (
+            <span className="text-[11px]" style={{ color: token.colorTextTertiary }}>
+              {t('settings.updateUpToDate')}
+            </span>
+          ) : null}
+        </div>
+        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 sm:p-5 flex flex-col gap-3 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="font-medium flex items-center gap-2">
+                <span>{t('settings.currentVersion')}</span>
+                <Tag style={{ margin: 0 }}>v{runtimeInfo.version}</Tag>
+              </div>
+              <div className="opacity-60 mt-0.5">{t('settings.checkUpdateDesc')}</div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {updateInfo?.hasUpdate && (
+                <Button
+                  size="small"
+                  icon={<ExternalLink className="w-3.5 h-3.5" />}
+                  onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
+                >
+                  {t('settings.openReleaseBtn')}
+                </Button>
+              )}
+              <Button
+                type="primary"
+                size="small"
+                icon={<RefreshCw className={`w-3.5 h-3.5 ${updateChecking ? 'animate-spin' : ''}`} />}
+                loading={updateChecking}
+                onClick={() => void handleCheckForUpdates()}
+              >
+                {updateChecking ? t('settings.checkingUpdate') : t('settings.checkUpdateBtn')}
+              </Button>
+            </div>
+          </div>
+          {updateError && (
+            <Alert
+              type="error"
+              showIcon
+              message={t('settings.updateCheckFailed', { error: updateError })}
+            />
+          )}
         </div>
       </section>
     </div>

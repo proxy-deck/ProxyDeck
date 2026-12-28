@@ -3,6 +3,7 @@ import { Switch, Tooltip, useThemeToken } from './ui';
 import {
   Activity,
   ArrowDownLeft,
+  ArrowUpCircle,
   ArrowUpRight,
   GitBranch,
   Globe,
@@ -16,7 +17,8 @@ import {
 import appIcon from '../assets/appicon.png';
 import type { NavKey } from '../types';
 import { formatBytes } from '../utils/format';
-import { useTelemetryStore } from '../stores';
+import { useTelemetryStore, useUIStore } from '../stores';
+import { openExternalUrl } from '../api/client';
 import { useI18n } from '../i18n';
 
 const TitleBarSpeedPill: React.FC<{ primaryColor: string }> = ({ primaryColor }) => {
@@ -83,6 +85,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 }) => {
   const { token } = useThemeToken();
   const { t } = useI18n();
+  const updateInfo = useUIStore((s) => s.updateInfo);
   const navRef = useRef<HTMLElement | null>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasMeasuredRef = useRef(false);
@@ -195,6 +198,24 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               ProxyDeck
             </span>
           </div>
+
+          {updateInfo?.hasUpdate && (
+            <Tooltip title={t('nav.updateAvailableTooltip', { version: updateInfo.latestVersion })} placement="bottom">
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
+                style={{
+                  color: primaryColor,
+                  backgroundColor: `${primaryColor}12`,
+                  borderColor: `${primaryColor}38`,
+                }}
+                className="wails-no-drag h-[24px] px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-80 border focus:outline-none"
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('nav.updateAvailable', { version: updateInfo.latestVersion })}</span>
+              </button>
+            </Tooltip>
+          )}
 
           {/* Horizontal Nav */}
           <nav ref={navRef} className="wails-no-drag hidden md:flex items-center gap-1 relative">

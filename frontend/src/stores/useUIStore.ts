@@ -5,6 +5,7 @@ import type {
   NavKey,
   ProxyPoolSubTab,
   RoutingRule,
+  UpdateCheckResult,
 } from '../types';
 
 export interface UIState {
@@ -18,6 +19,10 @@ export interface UIState {
   presetRuleDraft: Partial<RoutingRule> | null;
   highlightedRuleId: string | null;
   isFullscreen: boolean;
+  updateInfo: UpdateCheckResult | null;
+  updateChecking: boolean;
+  updateError: string | null;
+  updateCheckedAt: number | null;
 
   setActiveNav: (nav: NavKey) => void;
   setProxySubTab: (tab: ProxyPoolSubTab) => void;
@@ -29,6 +34,10 @@ export interface UIState {
   setPresetRuleDraft: (draft: Partial<RoutingRule> | null) => void;
   setHighlightedRuleId: (id: string | null) => void;
   setIsFullscreen: (fs: boolean) => void;
+  setUpdateInfo: (info: UpdateCheckResult | null) => void;
+  setUpdateChecking: (checking: boolean) => void;
+  setUpdateError: (error: string | null) => void;
+  setUpdateCheckedAt: (ts: number | null) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -42,6 +51,10 @@ export const useUIStore = create<UIState>((set) => ({
   presetRuleDraft: null,
   highlightedRuleId: null,
   isFullscreen: false,
+  updateInfo: null,
+  updateChecking: false,
+  updateError: null,
+  updateCheckedAt: null,
 
   setActiveNav: (nav) => set({ activeNav: nav }),
   setProxySubTab: (tab) => set({ proxySubTab: tab }),
@@ -55,4 +68,8 @@ export const useUIStore = create<UIState>((set) => ({
   setHighlightedRuleId: (id) => set({ highlightedRuleId: id }),
   setIsFullscreen: (fs) =>
     set((s) => (s.isFullscreen === fs ? s : { isFullscreen: fs })),
+  setUpdateInfo: (info) => set({ updateInfo: info }),
+  setUpdateChecking: (checking) => set({ updateChecking: checking }),
+  setUpdateError: (error) => set({ updateError: error }),
+  setUpdateCheckedAt: (ts) => set({ updateCheckedAt: ts }),
 }));

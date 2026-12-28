@@ -44,7 +44,7 @@ func Install(sourceBinPath string) error {
 		}
 	}
 	tryGracefulStopHelper()
-	_, trustJSON, err := prepareInstallTrust()
+	trust, trustJSON, err := prepareInstallTrust()
 	if err != nil {
 		return fmt.Errorf("准备客户端信任策略失败：%w", err)
 	}
@@ -78,7 +78,10 @@ func Install(sourceBinPath string) error {
 		psSingleQuote(fmt.Sprintf(`"%s" --socket "%s"`, targetBin, sockPath)),
 		psSingleQuote(taskName),
 	)
-	return runWithWindowsUAC(psScript)
+	if err := runWithWindowsUAC(psScript); err != nil {
+		return err
+	}
+	return writeClientToken(trust.Token)
 }
 
 // Uninstall removes the Windows Scheduled Task and helper binary (one-time UAC prompt).

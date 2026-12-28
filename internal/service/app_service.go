@@ -19,7 +19,7 @@ import (
 	"proxydeck/internal/tun"
 )
 
-const AppVersion = "0.3.0"
+const AppVersion = "0.3.1"
 
 // AppService exposes runtime info, global settings, TUN control, and window management.
 type AppService struct {
@@ -76,6 +76,7 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 	helperInstalled := daemon.IsInstalled()
 	helperRunning := false
 	helperOutdated := false
+	helperAuthError := ""
 	tunRunning := s.tun != nil && s.tun.IsRunning()
 
 	if s.helper != nil {
@@ -83,6 +84,7 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 		if ping, err := s.helper.Ping(ctx); err == nil && ping.OK {
 			helperRunning = true
 			helperOutdated = ping.Version != daemon.HelperVersion
+			helperAuthError = ping.AuthError
 			tunRunning = ping.TunRunning
 			if lastErr == "" {
 				lastErr = ping.LastError
@@ -99,10 +101,18 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 		HelperInstalled: helperInstalled,
 		HelperRunning:   helperRunning,
 		HelperOutdated:  helperOutdated,
+		HelperAuthError: helperAuthError,
 		TunRunning:      tunRunning,
 		TunError:        lastErr,
 		Version:         AppVersion,
 	}
+}
+
+// CheckForUpdates checks GitHub Releases for a newer version of ProxyDeck.
+func (s *AppService) CheckForUpdates() (model.UpdateCheckResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return checkLatestRelease(ctx, githubReleasesFeedURL, AppVersion)
 }
 
 // InstallHelper installs the privileged proxydeck-helper daemon (one-time admin prompt).
@@ -112,10 +122,17 @@ func (s *AppService) InstallHelper() (model.RuntimeInfo, error) {
 		slog.Error("install helper daemon failed", "error", err)
 		return s.GetRuntimeInfo(), err
 	}
-	// Wait briefly for LaunchDaemon / Task Scheduler to bring up the socket.
+	s.mu.Lock()
+	s.lastErr = ""
+	s.mu.Unlock()
+	// Wait briefly for LaunchDaemon / Task Scheduler to bring up the new helper and verify auth.
 	if s.helper != nil {
+		s.helper.CloseIdleConnections()
 		for i := 0; i < 20; i++ {
-			if s.helper.IsRunning() {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			ping, err := s.helper.Ping(ctx)
+			cancel()
+			if err == nil && ping.OK && ping.AuthError == "" {
 				break
 			}
 			time.Sleep(150 * time.Millisecond)
@@ -136,8 +153,12 @@ func (s *AppService) UninstallHelper() (model.RuntimeInfo, error) {
 		slog.Error("uninstall helper daemon failed", "error", err)
 		return s.GetRuntimeInfo(), err
 	}
+	s.mu.Lock()
+	s.lastErr = ""
+	s.mu.Unlock()
 	// Wait briefly for the helper process / socket to shut down cleanly.
 	if s.helper != nil {
+		s.helper.CloseIdleConnections()
 		for i := 0; i < 20; i++ {
 			if !s.helper.IsRunning() {
 				break

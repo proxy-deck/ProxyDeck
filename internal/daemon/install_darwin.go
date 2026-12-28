@@ -45,7 +45,7 @@ func Install(sourceBinPath string) error {
 		return fmt.Errorf("未找到守护进程二进制 %s：%w", sourceBinPath, err)
 	}
 
-	_, trustJSON, err := prepareInstallTrust()
+	trust, trustJSON, err := prepareInstallTrust()
 	if err != nil {
 		return fmt.Errorf("准备客户端信任策略失败：%w", err)
 	}
@@ -78,6 +78,7 @@ func Install(sourceBinPath string) error {
 	shellCmd := fmt.Sprintf(
 		`mkdir -p /Library/PrivilegedHelperTools && `+
 			`launchctl bootout system/%s 2>/dev/null || true; `+
+			`for i in $(seq 1 30); do launchctl print system/%s >/dev/null 2>&1 || break; sleep 0.1; done; `+
 			`cp %s %s && chown root:wheel %s && chmod 755 %s && `+
 			`cat <<'PROXYDECK_TRUST_EOF' > %s`+"\n"+
 			`%s`+
@@ -87,8 +88,9 @@ func Install(sourceBinPath string) error {
 			`%s`+
 			`PROXYDECK_PLIST_EOF`+"\n"+
 			`chown root:wheel %s && chmod 644 %s && `+
+			`launchctl enable system/%s 2>/dev/null || true; `+
 			`launchctl bootstrap system %s`,
-		helperLabel,
+		helperLabel, helperLabel,
 		shellSingleQuote(sourceBinPath), shellSingleQuote(helperBinPath), shellSingleQuote(helperBinPath), shellSingleQuote(helperBinPath),
 		shellSingleQuote(trustPath),
 		trustJSON,
@@ -96,10 +98,14 @@ func Install(sourceBinPath string) error {
 		shellSingleQuote(helperPlistPath),
 		plistContent,
 		shellSingleQuote(helperPlistPath), shellSingleQuote(helperPlistPath),
+		helperLabel,
 		shellSingleQuote(helperPlistPath),
 	)
 
-	return runWithMacAdmin(shellCmd)
+	if err := runWithMacAdmin(shellCmd); err != nil {
+		return err
+	}
+	return writeClientToken(trust.Token)
 }
 
 // Uninstall stops and removes the macOS LaunchDaemon helper (one-time admin password prompt).

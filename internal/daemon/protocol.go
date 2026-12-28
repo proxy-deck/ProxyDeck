@@ -21,6 +21,7 @@ type PingResponse struct {
 	Elevated   bool   `json:"elevated"`
 	TunRunning bool   `json:"tunRunning"`
 	LastError  string `json:"lastError,omitempty"`
+	AuthError  string `json:"authError,omitempty"`
 }
 
 // ErrorResponse is returned on non-2xx helper API responses.

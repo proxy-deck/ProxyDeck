@@ -324,8 +324,19 @@ export const RulesView: React.FC<RulesViewProps> = ({
           const rule = row.original;
           const label = getRuleName(rule, t);
           return (
-            <div className="text-xs font-medium truncate w-full" title={label}>
-              {label}
+            <div className="min-w-0 w-full">
+              <div className="text-xs font-medium truncate" title={label}>
+                {label}
+              </div>
+              {rule.note && (
+                <div
+                  className="text-[11px] mt-0.5 truncate"
+                  style={{ color: token.colorTextSecondary }}
+                  title={rule.note}
+                >
+                  {rule.note}
+                </div>
+              )}
             </div>
           );
         },
@@ -363,40 +374,29 @@ export const RulesView: React.FC<RulesViewProps> = ({
           const sub = isSubPolicy ? subscriptions.find((s) => s.id === rule.subscriptionId) : undefined;
           const destList = rule.dests?.length ? rule.dests : ['*'];
           return (
-            <div className="min-w-0 w-full">
-              <div className="flex items-center gap-1.5 min-w-0">
-                {isSubPolicy ? (
-                  <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                    <Tag color="geekblue" style={{ margin: 0, flexShrink: 0 }}>
-                      {t('rules.subRuleTag')}
-                    </Tag>
-                    <span className="text-xs truncate">
-                      {sub?.name || rule.subscriptionId}
-                      {sub?.rules?.length ? t('rules.subRuleCount', { n: sub.rules.length }) : ''}
-                    </span>
-                  </div>
-                ) : (
-                  <div
-                    className="font-mono text-xs truncate flex-1 min-w-0 select-text"
-                    title={destList.join('\n')}
-                  >
-                    {destList.join(', ')}
-                  </div>
-                )}
-                {isSimHit && (
-                  <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
-                    {t('rules.simHit')}
+            <div className="flex items-center gap-1.5 min-w-0 w-full">
+              {isSubPolicy ? (
+                <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                  <Tag color="geekblue" style={{ margin: 0, flexShrink: 0 }}>
+                    {t('rules.subRuleTag')}
                   </Tag>
-                )}
-              </div>
-              {rule.note && (
-                <div
-                  className="text-[11px] mt-0.5 truncate"
-                  style={{ color: token.colorTextSecondary }}
-                  title={rule.note}
-                >
-                  {rule.note}
+                  <span className="text-xs truncate">
+                    {sub?.name || rule.subscriptionId}
+                    {sub?.rules?.length ? t('rules.subRuleCount', { n: sub.rules.length }) : ''}
+                  </span>
                 </div>
+              ) : (
+                <div
+                  className="font-mono text-xs truncate flex-1 min-w-0 select-text"
+                  title={destList.join('\n')}
+                >
+                  {destList.join(', ')}
+                </div>
+              )}
+              {isSimHit && (
+                <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
+                  {t('rules.simHit')}
+                </Tag>
               )}
             </div>
           );

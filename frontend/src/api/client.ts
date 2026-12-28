@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime';
+import { Browser, Events } from '@wailsio/runtime';
 import * as AppSvc from '../bindings/proxydeck/internal/service/appservice.js';
 import * as ProxySvc from '../bindings/proxydeck/internal/service/proxyservice.js';
 import * as RuleSvc from '../bindings/proxydeck/internal/service/ruleservice.js';
@@ -39,6 +39,7 @@ import type {
   SubscriptionRulePatchInfo,
   TelemetrySnapshot,
   TrafficPoint,
+  UpdateCheckResult,
 } from '../types';
 
 export interface LatencyResultItem {
@@ -82,10 +83,20 @@ const normDnsCfg = (c: DNSConfig): DNSConfig => ({
   dohServers: Array.isArray(c.dohServers) ? c.dohServers : [],
 });
 
+export const openExternalUrl = async (url: string): Promise<void> => {
+  if (!url) return;
+  if (isWailsRuntime()) {
+    await Browser.OpenURL(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+};
+
 // Re-export typed service wrappers so null Go slices always normalize to [].
 export const api = {
   app: {
     getRuntimeInfo: (): Promise<RuntimeInfo> => AppSvc.GetRuntimeInfo() as unknown as Promise<RuntimeInfo>,
+    checkForUpdates: (): Promise<UpdateCheckResult> => AppSvc.CheckForUpdates() as unknown as Promise<UpdateCheckResult>,
     getSettings: (): Promise<AppSettings> => AppSvc.GetSettings() as unknown as Promise<AppSettings>,
     saveSettings: (s: AppSettings): Promise<AppSettings> => AppSvc.SaveSettings(s as never) as unknown as Promise<AppSettings>,
     toggleTUN: (enable: boolean): Promise<RuntimeInfo> => AppSvc.ToggleTUN(enable) as unknown as Promise<RuntimeInfo>,
