@@ -192,6 +192,58 @@ func buildSyncNodeIDRemap(prevNodes, nextNodes []model.ProxyNode) map[string]str
 	return remap
 }
 
+func diffSubscriptionNodes(prevNodes, nextNodes []model.ProxyNode) (added, removed []model.ProxyNode) {
+	prevIDs := make(map[string]struct{}, len(prevNodes))
+	for _, p := range prevNodes {
+		if p.ID != "" {
+			prevIDs[p.ID] = struct{}{}
+		}
+	}
+	nextIDs := make(map[string]struct{}, len(nextNodes))
+	for _, n := range nextNodes {
+		if n.ID == "" {
+			continue
+		}
+		nextIDs[n.ID] = struct{}{}
+		if _, ok := prevIDs[n.ID]; !ok {
+			added = append(added, n)
+		}
+	}
+	for _, p := range prevNodes {
+		if p.ID == "" {
+			continue
+		}
+		if _, ok := nextIDs[p.ID]; !ok {
+			removed = append(removed, p)
+		}
+	}
+	return added, removed
+}
+
+func formatSubscriptionNodeSummaries(nodes []model.ProxyNode, remap map[string]string) []string {
+	out := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		idPart := n.ID
+		if nextID, ok := remap[n.ID]; ok && nextID != "" && nextID != n.ID {
+			idPart = fmt.Sprintf("%s -> %s", n.ID, nextID)
+		}
+		meta := idPart
+		if n.Host != "" {
+			addr := n.Host
+			if n.Port > 0 {
+				addr = fmt.Sprintf("%s:%d", n.Host, n.Port)
+			}
+			meta = fmt.Sprintf("%s, %s", addr, idPart)
+		}
+		if n.Name != "" {
+			out = append(out, fmt.Sprintf("%s (%s)", n.Name, meta))
+		} else {
+			out = append(out, meta)
+		}
+	}
+	return out
+}
+
 // remapProxyIDReferences replaces old proxy IDs across graphs, groups, rules,
 // subscriptions, and DNS settings. Returns the number of replaced references.
 func remapProxyIDReferences(cfg *model.Config, remap map[string]string) int {
@@ -507,6 +559,8 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 	updated.RuleProviders = fetched.RuleProviders
 	updated.SubRules = fetched.SubRules
 
+	var addedNodes, removedNodes []model.ProxyNode
+	var nodeRemap map[string]string
 	err = s.store.Update(func(cfg *model.Config) error {
 		for i := range cfg.Subscriptions {
 			if cfg.Subscriptions[i].ID == id {
@@ -555,7 +609,9 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 			cleanNodes[i].Status = "unknown"
 		}
 		cfg.Proxies = append(kept, cleanNodes...)
+		addedNodes, removedNodes = diffSubscriptionNodes(prevSubSnapshot, cleanNodes)
 		if remap := buildSyncNodeIDRemap(prevSubSnapshot, cleanNodes); len(remap) > 0 {
+			nodeRemap = remap
 			if migrated := remapProxyIDReferences(cfg, remap); migrated > 0 {
 				slog.Info("remapped subscription node references on sync", "sub_id", id, "name", target.Name, "count", migrated)
 			}
@@ -566,7 +622,13 @@ func (s *ProxyService) SyncSubscription(id string) (model.Subscription, error) {
 		slog.Error("sync subscription save failed", "sub_id", id, "name", target.Name, "error", err)
 		return updated, err
 	}
-	slog.Info("subscription synced", "sub_id", id, "name", target.Name, "nodes", updated.NodeCount)
+	if len(addedNodes) > 0 {
+		slog.Info("subscription nodes added on sync", "sub_id", id, "name", target.Name, "url", target.URL, "count", len(addedNodes), "nodes", formatSubscriptionNodeSummaries(addedNodes, nil))
+	}
+	if len(removedNodes) > 0 {
+		slog.Info("subscription nodes removed on sync", "sub_id", id, "name", target.Name, "url", target.URL, "count", len(removedNodes), "nodes", formatSubscriptionNodeSummaries(removedNodes, nodeRemap))
+	}
+	slog.Info("subscription synced", "sub_id", id, "name", target.Name, "url", target.URL, "nodes", updated.NodeCount, "added", len(addedNodes), "removed", len(removedNodes))
 	_ = s.RebuildRegistry()
 	return updated, nil
 }

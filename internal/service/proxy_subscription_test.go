@@ -110,3 +110,33 @@ func TestBuildSyncNodeIDRemap(t *testing.T) {
 		t.Fatalf("expected ambiguous dup node not remapped, got %v", remap)
 	}
 }
+
+func TestDiffSubscriptionNodesAndFormat(t *testing.T) {
+	prev := []model.ProxyNode{
+		{ID: "keep-1", Name: "HK 01", Host: "hk.example.com", Port: 443},
+		{ID: "old-2", Name: "US 01", Host: "old.example.com", Port: 443},
+		{ID: "gone-3", Name: "JP 01", Host: "jp.example.com", Port: 8443},
+	}
+	next := []model.ProxyNode{
+		{ID: "keep-1", Name: "HK 01", Host: "hk.example.com", Port: 443},
+		{ID: "new-2", Name: "US 01", Host: "new.example.com", Port: 443},
+		{ID: "add-4", Name: ""},
+	}
+
+	added, removed := diffSubscriptionNodes(prev, next)
+	if len(added) != 2 || added[0].ID != "new-2" || added[1].ID != "add-4" {
+		t.Fatalf("unexpected added nodes: %+v", added)
+	}
+	if len(removed) != 2 || removed[0].ID != "old-2" || removed[1].ID != "gone-3" {
+		t.Fatalf("unexpected removed nodes: %+v", removed)
+	}
+
+	addedSummary := formatSubscriptionNodeSummaries(added, nil)
+	if addedSummary[0] != "US 01 (new.example.com:443, new-2)" || addedSummary[1] != "add-4" {
+		t.Fatalf("unexpected added summary: %v", addedSummary)
+	}
+	removedSummary := formatSubscriptionNodeSummaries(removed, map[string]string{"old-2": "new-2"})
+	if removedSummary[0] != "US 01 (old.example.com:443, old-2 -> new-2)" || removedSummary[1] != "JP 01 (jp.example.com:8443, gone-3)" {
+		t.Fatalf("unexpected removed summary: %v", removedSummary)
+	}
+}
