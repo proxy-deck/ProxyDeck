@@ -23,13 +23,13 @@ const AppVersion = "0.4.0"
 
 // AppService exposes runtime info, global settings, TUN control, and window management.
 type AppService struct {
-	mu      sync.Mutex
-	store   *config.Store
-	tun     *tun.Engine
-	dns     *dns.Engine
-	tracker *tracker.Tracker
-	helper  *daemon.Client
-	app     *application.App
+	mu               sync.Mutex
+	store            *config.Store
+	tun              *tun.Engine
+	dns              *dns.Engine
+	tracker          *tracker.Tracker
+	helper           *daemon.Client
+	app              *application.App
 	window           *application.WebviewWindow
 	taskbarWidget    *sys.TaskbarWidget
 	onLanguageChange func(string)
@@ -73,7 +73,6 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 	lastErr := s.lastErr
 	s.mu.Unlock()
 
-	helperInstalled := daemon.IsInstalled()
 	helperRunning := false
 	helperOutdated := false
 	helperAuthError := ""
@@ -92,6 +91,8 @@ func (s *AppService) GetRuntimeInfo() model.RuntimeInfo {
 		}
 		cancel()
 	}
+	// A responding helper is necessarily installed; skip the slower install probe when running.
+	helperInstalled := helperRunning || daemon.IsInstalled()
 	if lastErr == "" && s.tun != nil {
 		lastErr = s.tun.LastError()
 	}
@@ -126,16 +127,19 @@ func (s *AppService) InstallHelper() (model.RuntimeInfo, error) {
 	s.lastErr = ""
 	s.mu.Unlock()
 	// Wait briefly for LaunchDaemon / Task Scheduler to bring up the new helper and verify auth.
+	// Windows Scheduled Tasks can take several seconds to spawn the helper after registration,
+	// so poll until the matching helper accepts our token and client identity (or time out).
 	if s.helper != nil {
 		s.helper.CloseIdleConnections()
-		for i := 0; i < 20; i++ {
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 			ping, err := s.helper.Ping(ctx)
 			cancel()
-			if err == nil && ping.OK && ping.AuthError == "" {
+			if err == nil && ping.OK && ping.Version == daemon.HelperVersion && ping.AuthError == "" {
 				break
 			}
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond)
 		}
 	}
 	info := s.GetRuntimeInfo()

@@ -798,6 +798,50 @@ const ProxyDeckShell: React.FC = () => {
     });
   }, []);
 
+  // The helper may still be starting after installation or at app launch. Poll until it is
+  // ready (or give up after ~60s) so the reinstall banner clears without another user action.
+  const helperStatusPending =
+    runtimeLoaded &&
+    Boolean(runtimeInfo.helperInstalled) &&
+    (!(
+      runtimeInfo.helperRunning &&
+      !runtimeInfo.helperOutdated &&
+      !runtimeInfo.helperAuthError
+    ) ||
+      isHelperReinstallError(runtimeInfo.tunError));
+  useEffect(() => {
+    if (!isWailsRuntime() || !helperStatusPending) return;
+    let cancelled = false;
+    let inFlight = false;
+    let attempts = 0;
+    let timer: number | null = null;
+    const maxAttempts = 30;
+    const poll = () => {
+      if (cancelled || inFlight) return;
+      if (attempts >= maxAttempts) {
+        if (timer !== null) window.clearInterval(timer);
+        return;
+      }
+      attempts += 1;
+      inFlight = true;
+      api.app
+        .getRuntimeInfo()
+        .then((rt) => {
+          if (!cancelled) setRuntimeInfo(rt);
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    poll();
+    timer = window.setInterval(poll, 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [helperStatusPending, setRuntimeInfo]);
+
   // Batch live latency results (~100ms window) so 16 concurrent workers don't trigger 16 store updates/renders.
   useEffect(() => {
     if (!isWailsRuntime()) return;
@@ -932,8 +976,10 @@ const ProxyDeckShell: React.FC = () => {
       const info = await api.app.installHelper();
       setRuntimeInfo(info);
       hide();
-      if (info.helperRunning) {
+      if (info.helperRunning && !info.helperOutdated && !info.helperAuthError) {
         message.success(t('app.installHelperSuccess'));
+      } else if (info.helperAuthError) {
+        message.error(t('app.installHelperFailed', { error: info.helperAuthError }));
       } else {
         message.warning(t('app.installHelperWaiting'));
       }
