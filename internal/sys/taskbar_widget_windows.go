@@ -589,7 +589,7 @@ func (w *TaskbarWidget) releaseFonts() {
 func (w *TaskbarWidget) rebuildFonts(dpi uint32) {
 	w.releaseFonts()
 	faceName, _ := windows.UTF16PtrFromString("Segoe UI")
-	fontH := -int32((int64(11)*int64(dpi) + 36) / 72)
+	fontH := -int32((int64(9)*int64(dpi) + 36) / 72)
 	if fontH > -11 {
 		fontH = -11
 	}
