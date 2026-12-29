@@ -431,27 +431,34 @@ func resolveTrayLocale(lang string) string {
 	case "zh-CN", "en", "ja", "ko", "fr", "ru":
 		return lang
 	}
+	if loc := matchTrayLocaleTag(systemLocaleTag()); loc != "" {
+		return loc
+	}
 	for _, envKey := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		v := strings.ToLower(strings.TrimSpace(os.Getenv(envKey)))
-		if v == "" || v == "c" || v == "posix" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(v, "zh"):
-			return "zh-CN"
-		case strings.HasPrefix(v, "en"):
-			return "en"
-		case strings.HasPrefix(v, "ja"):
-			return "ja"
-		case strings.HasPrefix(v, "ko"):
-			return "ko"
-		case strings.HasPrefix(v, "fr"):
-			return "fr"
-		case strings.HasPrefix(v, "ru"):
-			return "ru"
+		if loc := matchTrayLocaleTag(os.Getenv(envKey)); loc != "" {
+			return loc
 		}
 	}
 	return "en"
+}
+
+func matchTrayLocaleTag(tag string) string {
+	v := strings.ToLower(strings.TrimSpace(tag))
+	switch {
+	case strings.HasPrefix(v, "zh"):
+		return "zh-CN"
+	case strings.HasPrefix(v, "en"):
+		return "en"
+	case strings.HasPrefix(v, "ja"):
+		return "ja"
+	case strings.HasPrefix(v, "ko"):
+		return "ko"
+	case strings.HasPrefix(v, "fr"):
+		return "fr"
+	case strings.HasPrefix(v, "ru"):
+		return "ru"
+	}
+	return ""
 }
 
 func trayLabels(locale string, isMac bool) (show, tun, speed, quit string) {
