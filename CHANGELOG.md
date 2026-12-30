@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.1] - 2026-12-31
+
+### Fixed
+- Prevented privileged helper (`com.proxydeck.helper`) SIGSEGV crashes during streaming graph latency tests (`POST /v1/proxy/graph-test-stream`) by synchronizing and closing the response `emit` callback and ignoring late background dial callbacks in chain and load-balance graph tests.
+- Disabled duplicate stderr logging in `com.proxydeck.helper` (so regular logs only write to the rotating log file) and downgraded high-frequency per-dial `INFO` logs to `DEBUG` to prevent unbounded `/var/log/proxydeck-helper.err` growth.
+
+### Changed
+- Added a lightweight `POST /v1/rules/sync` endpoint and asynchronous coalesced `SyncHelperRules()` / `SyncHelperConfigAsync()` sync paths so toggling, editing, reordering, or deleting routing rules no longer stalls the UI for up to 3 seconds waiting on a full config sync.
+- Split `RuleService.applyRulesOnly()` from full subscription policy recompilation so rule-only changes do not recompile all subscription rules.
+- Added per-section change detection inside helper `Server.applyConfig()` to skip unchanged `registry.Rebuild`, `router.SetRules`, `router.SetSubscriptionPolicies`, DNS updates, and SQLite writes (ignoring transient proxy latency updates when comparing subscription policy inputs).
+- Only triggered helper config sync from `SaveSettings()` when helper-relevant settings (`LogRetention`, `TunName`, `TunMTU`) change.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
