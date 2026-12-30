@@ -329,6 +329,7 @@ const ConnectedConnectionsView: React.FC<{
   const setTrafficRange = useTelemetryStore((s) => s.setTrafficRange);
   const setTrafficHistory = useTelemetryStore((s) => s.setTrafficHistory);
   const setConnections = useTelemetryStore((s) => s.setConnections);
+  const setConnLogs = useTelemetryStore((s) => s.setConnLogs);
   const setConnLogQuery = useTelemetryStore((s) => s.setConnLogQuery);
   const clearConnLogs = useTelemetryStore((s) => s.clearConnLogs);
   const resetTrafficTotals = useTelemetryStore((s) => s.resetTrafficTotals);
@@ -350,6 +351,21 @@ const ConnectedConnectionsView: React.FC<{
       .listActive()
       .then((conns) => {
         if (!cancelled) setConnections(conns);
+      })
+      .catch(() => {});
+    api.conn
+      .queryLogs(useTelemetryStore.getState().connLogQuery)
+      .then((page) => {
+        if (!cancelled) {
+          setConnLogs(page.items, {
+            total: page.total,
+            groupTotal: page.groupTotal ?? 0,
+            allTotal: page.allTotal,
+            blockedCount: page.blockedCount,
+            proxyCount: page.proxyCount,
+            directCount: page.directCount,
+          });
+        }
       })
       .catch(() => {});
     return () => {
