@@ -2,9 +2,12 @@ package tracker
 
 import (
 	"net"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"proxydeck/internal/model"
+	"proxydeck/internal/storage"
 )
 
 func TestTrackerLifecycleAndClose(t *testing.T) {
@@ -121,5 +124,76 @@ func TestTrackedConnForwardsCloseWrite(t *testing.T) {
 	}
 	if !mock.called {
 		t.Fatalf("expected CloseWrite to delegate to underlying conn")
+	}
+}
+
+func TestTrafficStatsPersistAndReset(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	trk := NewTracker(5)
+	trk.SetDB(db)
+
+	_, addBytes1, done1 := trk.Register(model.ActiveConnection{Process: "app", Domain: "a.com", Port: 443}, nil)
+	addBytes1(100, 200)
+	done1()
+
+	_, addBytes2, done2 := trk.Register(model.ActiveConnection{Process: "app", Domain: "b.com", Port: 443}, nil)
+	addBytes2(50, 75)
+
+	// Flush saves closed + active bytes.
+	trk.FlushTrafficStats()
+	up, down, err := db.LoadTrafficStats()
+	if err != nil {
+		t.Fatalf("load traffic stats: %v", err)
+	}
+	if up != 150 || down != 275 {
+		t.Fatalf("expected persisted 150/275, got %d/%d", up, down)
+	}
+
+	// Simulate restart: a new tracker loads the persisted totals.
+	trk2 := NewTracker(5)
+	trk2.SetDB(db)
+	snap := trk2.sample(time.Now(), nil, nil)
+	if snap.TotalUpBytes != 150 || snap.TotalDownBytes != 275 {
+		t.Fatalf("expected restored 150/275, got %d/%d", snap.TotalUpBytes, snap.TotalDownBytes)
+	}
+
+	// Reset on trk while conn2 is still active zeroes totals immediately and in DB.
+	trk.ResetTrafficStats()
+	snap = trk.sample(time.Now(), nil, nil)
+	if snap.TotalUpBytes != 0 || snap.TotalDownBytes != 0 {
+		t.Fatalf("expected 0/0 right after reset, got %d/%d", snap.TotalUpBytes, snap.TotalDownBytes)
+	}
+	up, down, err = db.LoadTrafficStats()
+	if err != nil {
+		t.Fatalf("load traffic stats after reset: %v", err)
+	}
+	if up != 0 || down != 0 {
+		t.Fatalf("expected persisted 0/0 after reset, got %d/%d", up, down)
+	}
+
+	// Subsequent traffic on the still-active connection counts cleanly after reset.
+	addBytes2(20, 30)
+	snap = trk.sample(time.Now(), nil, nil)
+	if snap.TotalUpBytes != 20 || snap.TotalDownBytes != 30 {
+		t.Fatalf("expected 20/30 after post-reset bytes, got %d/%d", snap.TotalUpBytes, snap.TotalDownBytes)
+	}
+	done2()
+	snap = trk.sample(time.Now(), nil, nil)
+	if snap.TotalUpBytes != 20 || snap.TotalDownBytes != 30 {
+		t.Fatalf("expected 20/30 after closing conn2, got %d/%d", snap.TotalUpBytes, snap.TotalDownBytes)
+	}
+	trk.FlushTrafficStats()
+	up, down, err = db.LoadTrafficStats()
+	if err != nil {
+		t.Fatalf("load traffic stats after flush: %v", err)
+	}
+	if up != 20 || down != 30 {
+		t.Fatalf("expected persisted 20/30 after flush, got %d/%d", up, down)
 	}
 }

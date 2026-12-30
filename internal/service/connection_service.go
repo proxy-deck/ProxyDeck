@@ -99,3 +99,12 @@ func (s *ConnectionService) GetTrafficHistory(rangeKey string) []model.TrafficPo
 	}
 	return s.tracker.GetTrafficHistory(rangeKey)
 }
+
+func (s *ConnectionService) ResetTrafficStats() {
+	slog.Info("resetting cumulative traffic stats")
+	if s.helper != nil && s.helper.IsRunning() {
+		_ = s.helper.ResetTrafficStats(context.Background())
+		return
+	}
+	s.tracker.ResetTrafficStats()
+}

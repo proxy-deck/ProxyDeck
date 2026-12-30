@@ -331,6 +331,7 @@ const ConnectedConnectionsView: React.FC<{
   const setConnections = useTelemetryStore((s) => s.setConnections);
   const setConnLogQuery = useTelemetryStore((s) => s.setConnLogQuery);
   const clearConnLogs = useTelemetryStore((s) => s.clearConnLogs);
+  const resetTrafficTotals = useTelemetryStore((s) => s.resetTrafficTotals);
   const rangeReqIdRef = useRef(0);
   const hasFetchedRef = useRef(false);
 
@@ -393,6 +394,15 @@ const ConnectedConnectionsView: React.FC<{
       primaryColor={primaryColor}
       onTogglePause={toggleLivePaused}
       onChangeRange={handleChangeRange}
+      onResetTrafficStats={async () => {
+        try {
+          if (isWailsRuntime()) await api.conn.resetTrafficStats();
+          resetTrafficTotals();
+          message.info(t('conn.resetStatsDone'));
+        } catch (err) {
+          message.error(t('conn.resetStatsFailed', { error: formatErr(err) }));
+        }
+      }}
       onCloseConn={async (id) => {
         try {
           if (isWailsRuntime()) {

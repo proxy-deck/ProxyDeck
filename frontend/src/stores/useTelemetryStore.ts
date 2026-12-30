@@ -139,6 +139,7 @@ export interface TelemetryState {
     totalUpBytes: number;
     totalDownBytes: number;
   }) => void;
+  resetTrafficTotals: () => void;
   setTrafficRange: (range: string) => void;
   setTrafficHistory: (history: TrafficPoint[]) => void;
   toggleLivePaused: () => void;
@@ -416,6 +417,7 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
     }),
 
   setTrafficStats: (stats) => set(stats),
+  resetTrafficTotals: () => set({ totalUpBytes: 0, totalDownBytes: 0 }),
   setTrafficRange: (range) => set({ trafficRange: range }),
   setTrafficHistory: (history) => set({ trafficHistory: history }),
   toggleLivePaused: () => set((s) => ({ livePaused: !s.livePaused })),

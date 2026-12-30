@@ -232,6 +232,7 @@ export const api = {
     },
     clearLogs: () => ConnSvc.ClearLogs(),
     getHistory: async (rangeKey: string): Promise<TrafficPoint[]> => ((await ConnSvc.GetTrafficHistory(rangeKey)) || []) as unknown as TrafficPoint[],
+    resetTrafficStats: () => ConnSvc.ResetTrafficStats(),
   },
   dns: {
     getConfig: async (): Promise<DNSConfig> => normDnsCfg((await DNSSvc.GetConfig()) as unknown as DNSConfig),

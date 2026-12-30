@@ -14,6 +14,7 @@ import {
   Play,
   Plus,
   Power,
+  RotateCcw,
   Search,
   Trash2,
   XCircle,
@@ -183,6 +184,7 @@ interface ConnectionsViewProps {
   primaryColor: string;
   onTogglePause: () => void;
   onChangeRange: (range: string) => void;
+  onResetTrafficStats: () => Promise<void>;
   onCloseConn: (id: string) => Promise<void>;
   onCloseAll: () => Promise<void>;
   onKillProcess: (conn: ActiveConnection) => Promise<void>;
@@ -215,6 +217,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   primaryColor,
   onTogglePause,
   onChangeRange,
+  onResetTrafficStats,
   onCloseConn,
   onCloseAll,
   onKillProcess,
@@ -1226,7 +1229,23 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       {/* Unified KPI Surface + Flat AreaChart */}
       {activeTab === 'active' && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch shrink-0">
-        <div className="rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 grid grid-cols-2 gap-x-5 gap-y-3 content-between">
+        <div className="relative rounded-[10px] border border-zinc-200/80 dark:border-white/[0.07] bg-[var(--card)] dark:bg-zinc-900/60 p-4 grid grid-cols-2 gap-x-5 gap-y-3 content-between">
+          <div className="absolute top-2.5 right-2.5">
+            <Popconfirm
+              title={t('conn.resetStatsConfirm')}
+              onConfirm={onResetTrafficStats}
+              disabled={totalUpBytes === 0 && totalDownBytes === 0}
+            >
+              <Button
+                type="text"
+                size="small"
+                icon={<RotateCcw className="w-3.5 h-3.5" />}
+                disabled={totalUpBytes === 0 && totalDownBytes === 0}
+                title={t('conn.resetStats')}
+                aria-label={t('conn.resetStats')}
+              />
+            </Popconfirm>
+          </div>
           <div>
             <div className="text-xs" style={{ color: token.colorTextSecondary }}>
               {t('conn.kpiActive')}

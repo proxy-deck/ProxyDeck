@@ -539,6 +539,53 @@ func (d *DB) ClearDNSLogs() error {
 	return err
 }
 
+// LoadTrafficStats loads the persisted cumulative upload/download byte counters.
+func (d *DB) LoadTrafficStats() (upBytes, downBytes int64, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return 0, 0, errDBClosed
+	}
+	err = d.sqlDB.QueryRow(
+		`SELECT total_up_bytes, total_down_bytes FROM traffic_stats WHERE id = 1`,
+	).Scan(&upBytes, &downBytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("load traffic stats: %w", err)
+	}
+	return upBytes, downBytes, nil
+}
+
+// SaveTrafficStats upserts the cumulative upload/download byte counters.
+func (d *DB) SaveTrafficStats(upBytes, downBytes int64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sqlDB == nil {
+		return errDBClosed
+	}
+	if upBytes < 0 {
+		upBytes = 0
+	}
+	if downBytes < 0 {
+		downBytes = 0
+	}
+	_, err := d.sqlDB.Exec(
+		`INSERT INTO traffic_stats (id, total_up_bytes, total_down_bytes, updated_at)
+		 VALUES (1, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+		   total_up_bytes = excluded.total_up_bytes,
+		   total_down_bytes = excluded.total_down_bytes,
+		   updated_at = excluded.updated_at`,
+		upBytes, downBytes, time.Now().Unix(),
+	)
+	if err != nil {
+		return fmt.Errorf("save traffic stats: %w", err)
+	}
+	return nil
+}
+
 func escapeLike(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return r.Replace(s)

@@ -24,6 +24,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/subscription/fetch", s.handleSubscriptionFetch)
 	mux.HandleFunc("GET /v1/telemetry", s.handleTelemetry)
 	mux.HandleFunc("GET /v1/traffic", s.handleTraffic)
+	mux.HandleFunc("POST /v1/traffic/reset", s.handleTrafficReset)
 	mux.HandleFunc("GET /v1/logs/conn", s.handleConnLogs)
 	mux.HandleFunc("POST /v1/logs/conn/query", s.handleConnLogsQuery)
 	mux.HandleFunc("POST /v1/logs/conn/clear", s.handleConnLogsClear)
@@ -316,6 +317,15 @@ func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 		rangeKey = "1m"
 	}
 	writeJSON(w, http.StatusOK, s.tracker.GetTrafficHistory(rangeKey))
+}
+
+func (s *Server) handleTrafficReset(w http.ResponseWriter, _ *http.Request) {
+	s.tracker.ResetTrafficStats()
+	s.mu.Lock()
+	s.lastSnap.TotalUpBytes = 0
+	s.lastSnap.TotalDownBytes = 0
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleConnLogs(w http.ResponseWriter, _ *http.Request) {

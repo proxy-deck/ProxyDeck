@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 var schemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS subscriptions (
@@ -160,6 +160,12 @@ var schemaStatements = []string{
 		config_json TEXT NOT NULL,
 		sort_order  INTEGER NOT NULL DEFAULT 0,
 		updated_at  INTEGER NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS traffic_stats (
+		id               INTEGER PRIMARY KEY CHECK (id = 1),
+		total_up_bytes   INTEGER NOT NULL DEFAULT 0,
+		total_down_bytes INTEGER NOT NULL DEFAULT 0,
+		updated_at       INTEGER NOT NULL DEFAULT 0
 	)`,
 }
 

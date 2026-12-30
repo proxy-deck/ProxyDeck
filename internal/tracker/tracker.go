@@ -37,6 +37,9 @@ type Tracker struct {
 	totalDownBase atomic.Int64
 	aggUpRate     atomic.Int64
 	aggDownRate   atomic.Int64
+	lastSavedUp   int64
+	lastSavedDown int64
+	lastPersistAt time.Time
 
 	hist1m  []model.TrafficPoint
 	hist5m  []model.TrafficPoint
@@ -65,15 +68,82 @@ func NewTracker(logRetention int) *Tracker {
 	return t
 }
 
-// SetDB attaches a SQLite store for durable connection log persistence and search.
+const trafficPersistInterval = 5 * time.Second
+
+// SetDB attaches a SQLite store for durable connection log and traffic counter persistence.
 func (t *Tracker) SetDB(db *storage.DB) {
 	t.mu.Lock()
 	t.db = db
 	limit := t.logRetention
 	t.mu.Unlock()
-	if db != nil && limit > 0 {
-		db.SetMaxLogs(limit)
+	if db != nil {
+		if limit > 0 {
+			db.SetMaxLogs(limit)
+		}
+		if up, down, err := db.LoadTrafficStats(); err == nil {
+			t.mu.Lock()
+			t.totalUpBase.Store(up)
+			t.totalDownBase.Store(down)
+			t.lastSavedUp = up
+			t.lastSavedDown = down
+			t.lastPersistAt = time.Now()
+			t.mu.Unlock()
+		}
 	}
+}
+
+// ResetTrafficStats resets cumulative upload and download counters to zero (in memory and SQLite).
+func (t *Tracker) ResetTrafficStats() {
+	var activeUp, activeDown int64
+	t.mu.Lock()
+	for _, e := range t.conns {
+		activeUp += e.upBytes.Load()
+		activeDown += e.downBytes.Load()
+	}
+	// Offset active connections so displayed totals drop to 0 immediately without
+	// altering per-connection byte counters, and transfer cleanly when they close.
+	t.totalUpBase.Store(-activeUp)
+	t.totalDownBase.Store(-activeDown)
+	t.lastSavedUp = 0
+	t.lastSavedDown = 0
+	t.lastPersistAt = time.Now()
+	db := t.db
+	t.mu.Unlock()
+	if db != nil {
+		_ = db.SaveTrafficStats(0, 0)
+	}
+}
+
+// FlushTrafficStats immediately persists cumulative counters to SQLite if they have changed.
+func (t *Tracker) FlushTrafficStats() {
+	var activeUp, activeDown int64
+	t.mu.Lock()
+	db := t.db
+	if db == nil {
+		t.mu.Unlock()
+		return
+	}
+	for _, e := range t.conns {
+		activeUp += e.upBytes.Load()
+		activeDown += e.downBytes.Load()
+	}
+	totalUp := t.totalUpBase.Load() + activeUp
+	totalDown := t.totalDownBase.Load() + activeDown
+	if totalUp < 0 {
+		totalUp = 0
+	}
+	if totalDown < 0 {
+		totalDown = 0
+	}
+	if totalUp == t.lastSavedUp && totalDown == t.lastSavedDown {
+		t.mu.Unlock()
+		return
+	}
+	t.lastSavedUp = totalUp
+	t.lastSavedDown = totalDown
+	t.lastPersistAt = time.Now()
+	t.mu.Unlock()
+	_ = db.SaveTrafficStats(totalUp, totalDown)
 }
 
 func seedEmptySeries(now time.Time, count int, step time.Duration, layout string) []model.TrafficPoint {
@@ -123,10 +193,11 @@ func (t *Tracker) Start(isTunRunning func() bool, ruleHitsFn func() map[string]i
 	}()
 }
 
-// Stop terminates the sampling loop.
+// Stop terminates the sampling loop and flushes cumulative traffic stats.
 func (t *Tracker) Stop() {
 	t.once.Do(func() {
 		close(t.stopCh)
+		t.FlushTrafficStats()
 	})
 }
 
@@ -187,7 +258,26 @@ func (t *Tracker) sample(now time.Time, isTunRunning func() bool, ruleHitsFn fun
 	if t.tickCnt%150 == 0 {
 		t.hist1h = appendRing(t.hist1h, model.TrafficPoint{Time: now.Format("15:04"), Up: pt.Up, Down: pt.Down}, 24)
 	}
+	totalUp := t.totalUpBase.Load() + activeUp
+	totalDown := t.totalDownBase.Load() + activeDown
+	if totalUp < 0 {
+		totalUp = 0
+	}
+	if totalDown < 0 {
+		totalDown = 0
+	}
+	var persistDB *storage.DB
+	if t.db != nil && (totalUp != t.lastSavedUp || totalDown != t.lastSavedDown) && now.Sub(t.lastPersistAt) >= trafficPersistInterval {
+		persistDB = t.db
+		t.lastSavedUp = totalUp
+		t.lastSavedDown = totalDown
+		t.lastPersistAt = now
+	}
 	t.mu.Unlock()
+
+	if persistDB != nil {
+		_ = persistDB.SaveTrafficStats(totalUp, totalDown)
+	}
 
 	running := false
 	if isTunRunning != nil {
@@ -201,8 +291,8 @@ func (t *Tracker) sample(now time.Time, isTunRunning func() bool, ruleHitsFn fun
 		TunRunning:     running,
 		UpRate:         totalUpRate,
 		DownRate:       totalDownRate,
-		TotalUpBytes:   t.totalUpBase.Load() + activeUp,
-		TotalDownBytes: t.totalDownBase.Load() + activeDown,
+		TotalUpBytes:   totalUp,
+		TotalDownBytes: totalDown,
 		Connections:    conns,
 		RuleHits:       hits,
 		LatestPoint:    pt,

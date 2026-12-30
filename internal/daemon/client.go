@@ -424,6 +424,10 @@ func (c *Client) GetTrafficHistory(ctx context.Context, rangeKey string) ([]mode
 	return out, err
 }
 
+func (c *Client) ResetTrafficStats(ctx context.Context) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/traffic/reset", nil, nil)
+}
+
 func (c *Client) ListConnLogs(ctx context.Context) ([]model.ConnectionLog, error) {
 	var out []model.ConnectionLog
 	err := c.doJSON(ctx, http.MethodGet, "/v1/logs/conn", nil, &out)
