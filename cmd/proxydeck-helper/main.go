@@ -22,8 +22,9 @@ func main() {
 		resolvedLog = filepath.Join(filepath.Dir(*socketPath), "logs", "proxydeck-helper.log")
 	}
 	closeLog := logger.Init(logger.Options{
-		Component: "helper",
-		FilePath:  resolvedLog,
+		Component:     "helper",
+		FilePath:      resolvedLog,
+		DisableStderr: true,
 	})
 	defer closeLog()
 

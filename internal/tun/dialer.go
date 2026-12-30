@@ -54,7 +54,7 @@ func (e *Engine) installOutboundOverrides(
 				slog.Warn("tun physical dns dial failed", "network", network, "dns_server", server, "iface", ifaceName, "iface_index", ifaceIdx, "duration_ms", dur, "error", err)
 				return nil, err
 			}
-			slog.Info("tun physical dns dial ok", "network", network, "dns_server", server, "iface", ifaceName, "iface_index", ifaceIdx, "duration_ms", dur)
+			slog.Debug("tun physical dns dial ok", "network", network, "dns_server", server, "iface", ifaceName, "iface_index", ifaceIdx, "duration_ms", dur)
 			return conn, nil
 		},
 	}

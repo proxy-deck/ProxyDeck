@@ -80,7 +80,7 @@ func (h *OutboundHooks) DialContext(ctx context.Context, network, addr string) (
 	var start time.Time
 	if logOn {
 		start = time.Now()
-		slog.Info("outbound dial start", "mode", mode, "network", network, "addr", addr)
+		slog.Debug("outbound dial start", "mode", mode, "network", network, "addr", addr)
 	}
 
 	var conn net.Conn
@@ -108,7 +108,7 @@ func (h *OutboundHooks) DialContext(ctx context.Context, network, addr string) (
 					remoteAddr = conn.RemoteAddr().String()
 				}
 			}
-			slog.Info("outbound dial ok", "mode", mode, "network", network, "addr", addr, "local_addr", localAddr, "remote_addr", remoteAddr, "duration_ms", dur)
+			slog.Debug("outbound dial ok", "mode", mode, "network", network, "addr", addr, "local_addr", localAddr, "remote_addr", remoteAddr, "duration_ms", dur)
 		}
 	}
 	return conn, err
@@ -147,7 +147,7 @@ func (h *OutboundHooks) ResolveUDPAddr(ctx context.Context, network, address str
 			if udpAddr != nil {
 				resolved = udpAddr.String()
 			}
-			slog.Info("outbound udp resolve ok", "mode", mode, "network", network, "address", address, "resolved_addr", resolved, "duration_ms", dur)
+			slog.Debug("outbound udp resolve ok", "mode", mode, "network", network, "address", address, "resolved_addr", resolved, "duration_ms", dur)
 		}
 	}
 	return udpAddr, err
@@ -167,7 +167,7 @@ func (h *OutboundHooks) ListenPacket(ctx context.Context, network, addr string) 
 	var start time.Time
 	if logOn {
 		start = time.Now()
-		slog.Info("outbound udp listen start", "mode", mode, "network", network, "addr", addr)
+		slog.Debug("outbound udp listen start", "mode", mode, "network", network, "addr", addr)
 	}
 
 	var pc net.PacketConn
@@ -188,7 +188,7 @@ func (h *OutboundHooks) ListenPacket(ctx context.Context, network, addr string) 
 			if pc != nil && pc.LocalAddr() != nil {
 				localAddr = pc.LocalAddr().String()
 			}
-			slog.Info("outbound udp listen ok", "mode", mode, "network", network, "addr", addr, "local_addr", localAddr, "duration_ms", dur)
+			slog.Debug("outbound udp listen ok", "mode", mode, "network", network, "addr", addr, "local_addr", localAddr, "duration_ms", dur)
 		}
 	}
 	return pc, err
