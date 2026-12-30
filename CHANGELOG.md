@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0] - 2026-12-30
+
+### Added
+- Persisted cumulative upload and download traffic statistics across restarts in a dedicated SQLite `traffic_stats` table (schema v5), with periodic flushing and shutdown flush.
+- Added a reset statistics button with confirmation popover in the top-right corner of the Connections KPI panel, exposed via the daemon API (`POST /v1/traffic/reset`), `ConnectionService`, and Wails bindings across all 6 locales.
+
+### Fixed
+- Preloaded connection log counts when first entering the Connections monitor view so the Connection Logs tab badge shows the real count immediately instead of `0`.
+- Followed the system locale for the system tray menu language.
+- Cleared the privileged helper reinstall banner once the helper becomes ready.
+- Serialized Wails bindings generation before the frontend build to prevent build races.
+
+### Changed
+- Reduced the taskbar speed widget font size for a more compact layout.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
