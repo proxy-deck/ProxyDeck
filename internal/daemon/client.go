@@ -281,6 +281,10 @@ func (c *Client) SyncConfig(ctx context.Context, cfg model.Config) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/config/sync", cfg, nil)
 }
 
+func (c *Client) SyncRules(ctx context.Context, rules []model.RoutingRule) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/rules/sync", rules, nil)
+}
+
 func (c *Client) clientForTimeout(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		return c.httpClient

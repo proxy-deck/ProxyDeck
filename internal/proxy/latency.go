@@ -533,7 +533,11 @@ func testChainGraph(
 	failedHopIdx := -1
 	failedErr := ""
 
+	chainDone := false
 	emitLocked := func(phase string, activeNodeID string, activeEdge string, stepIdx int, res *model.GraphTestResult) {
+		if chainDone && phase != "done" {
+			return
+		}
 		ev := model.GraphTestProgress{
 			RunID:        opts.RunID,
 			GraphID:      cg.ID(),
@@ -597,6 +601,9 @@ func testChainGraph(
 		onSuccess: func(ms int) {
 			mu.Lock()
 			defer mu.Unlock()
+			if chainDone || ctx.Err() != nil {
+				return
+			}
 			entryDialPassed = true
 			edgeStatuses[0].Status = "passed"
 			edgeStatuses[0].Latency = ms
@@ -624,6 +631,9 @@ func testChainGraph(
 			onSuccess: func() {
 				mu.Lock()
 				defer mu.Unlock()
+				if chainDone || ctx.Err() != nil {
+					return
+				}
 				if !entryDialPassed {
 					// Hop succeeded without dialing raw Entry TCP (e.g., UDP/QUIC proxy like Hysteria2/TUIC,
 					// or a downstream hop reused a persistent pooled tunnel such as SSH).
@@ -727,6 +737,7 @@ func testChainGraph(
 
 	mu.Lock()
 	defer mu.Unlock()
+	chainDone = true
 
 	if probeRes.Latency > 0 {
 		exitStart := hopStart[nHops-1]
@@ -1076,6 +1087,7 @@ func testLBGraph(
 				}
 
 				entryDialPassed := false
+				branchDone := false
 				var outStart time.Time
 				var branchMu sync.Mutex
 
@@ -1099,11 +1111,22 @@ func testLBGraph(
 					hooks: hooks,
 					onSuccess: func(ms int) {
 						branchMu.Lock()
+						if branchDone || ctx.Err() != nil {
+							branchMu.Unlock()
+							return
+						}
 						entryDialPassed = true
 						outStart = time.Now()
 						branchMu.Unlock()
 
 						mu.Lock()
+						branchMu.Lock()
+						if branchDone || ctx.Err() != nil {
+							branchMu.Unlock()
+							mu.Unlock()
+							return
+						}
+						branchMu.Unlock()
 						edgeStatuses[inIdx].Status = "passed"
 						edgeStatuses[inIdx].Latency = ms
 						edgeStatuses[inIdx].Error = ""
@@ -1137,6 +1160,7 @@ func testLBGraph(
 				bRes := testLatencyWithMethod(bCtx, td, method, testURL, timeout)
 
 				branchMu.Lock()
+				branchDone = true
 				didEntryPass := entryDialPassed
 				outStartTime := outStart
 				branchMu.Unlock()

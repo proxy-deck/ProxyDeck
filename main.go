@@ -206,8 +206,12 @@ func main() {
 		appSvc.SyncHelperConfig()
 		backupSvc.TriggerAutoSync()
 	})
+	ruleSvc.SetOnRulesChange(func() {
+		appSvc.SyncHelperRules()
+		backupSvc.TriggerAutoSync()
+	})
 	dnsSvc.SetOnChange(func() {
-		appSvc.SyncHelperConfig()
+		appSvc.SyncHelperConfigAsync()
 		backupSvc.TriggerAutoSync()
 	})
 

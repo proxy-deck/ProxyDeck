@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"proxydeck/internal/logger"
@@ -19,6 +20,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/tun/start", s.handleTUNStart)
 	mux.HandleFunc("POST /v1/tun/stop", s.handleTUNStop)
 	mux.HandleFunc("POST /v1/config/sync", s.handleConfigSync)
+	mux.HandleFunc("POST /v1/rules/sync", s.handleRulesSync)
 	mux.HandleFunc("POST /v1/proxy/latency", s.handleProxyLatency)
 	mux.HandleFunc("POST /v1/proxy/graph-test-stream", s.handleProxyGraphTestStream)
 	mux.HandleFunc("POST /v1/subscription/fetch", s.handleSubscriptionFetch)
@@ -152,6 +154,18 @@ func (s *Server) handleConfigSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (s *Server) handleRulesSync(w http.ResponseWriter, r *http.Request) {
+	var rules []model.RoutingRule
+	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &rules) {
+		return
+	}
+	s.mu.Lock()
+	s.cfg.Rules = rules
+	s.mu.Unlock()
+	s.router.SetRules(rules)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleProxyLatency(w http.ResponseWriter, r *http.Request) {
 	var req LatencyTestRequest
 	if !decodeJSONBody(w, r, maxDefaultBodyBytes, &req) {
@@ -203,9 +217,22 @@ func (s *Server) handleProxyGraphTestStream(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
 
+	var emitMu sync.Mutex
+	emitClosed := false
+	defer func() {
+		emitMu.Lock()
+		emitClosed = true
+		emitMu.Unlock()
+	}()
+
 	emit := func(ev model.GraphTestProgress) {
 		data, err := json.Marshal(ev)
 		if err != nil {
+			return
+		}
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		if emitClosed || r.Context().Err() != nil {
 			return
 		}
 		_, _ = w.Write(append(data, '\n'))

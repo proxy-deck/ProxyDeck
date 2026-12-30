@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -32,6 +33,7 @@ type Server struct {
 	mu         sync.RWMutex
 	applyMu    sync.Mutex
 	cfg        model.Config
+	applied    bool
 
 	registry *proxy.Registry
 	subs     *subscription.Manager
@@ -168,25 +170,68 @@ func (s *Server) applyConfig(cfg model.Config) error {
 	defer s.applyMu.Unlock()
 
 	s.mu.Lock()
+	prev := s.cfg
+	firstApply := !s.applied
 	s.cfg = cfg
+	s.applied = true
 	s.mu.Unlock()
 
-	if err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGraphs, cfg.Subscriptions); err != nil {
-		return err
+	subsChanged := firstApply || !reflect.DeepEqual(prev.Subscriptions, cfg.Subscriptions)
+	nodeMetaChanged := firstApply || !proxyMetaEqual(prev.Proxies, cfg.Proxies)
+	proxiesChanged := firstApply || subsChanged || !reflect.DeepEqual(prev.Proxies, cfg.Proxies) || !reflect.DeepEqual(prev.ProxyGraphs, cfg.ProxyGraphs)
+	rulesChanged := firstApply || !reflect.DeepEqual(prev.Rules, cfg.Rules)
+	subPoliciesChanged := firstApply || subsChanged || nodeMetaChanged
+	dnsChanged := firstApply || !reflect.DeepEqual(prev.DNS, cfg.DNS)
+	staticDNSChanged := firstApply || !reflect.DeepEqual(prev.StaticDNS, cfg.StaticDNS)
+	excludedChanged := firstApply || !reflect.DeepEqual(prev.ExcludedDomains, cfg.ExcludedDomains)
+	retentionChanged := firstApply || prev.Settings.LogRetention != cfg.Settings.LogRetention
+	settingsChanged := firstApply || !reflect.DeepEqual(prev.Settings, cfg.Settings)
+
+	if proxiesChanged {
+		if err := s.registry.Rebuild(cfg.Proxies, cfg.ProxyGraphs, cfg.Subscriptions); err != nil {
+			return err
+		}
 	}
-	s.router.SetRules(cfg.Rules)
-	s.router.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHomeDir())
-	if err := s.dns.UpdateConfig(cfg.DNS); err != nil {
-		return err
+	if rulesChanged {
+		s.router.SetRules(cfg.Rules)
 	}
-	s.dns.SetStaticRules(cfg.StaticDNS)
-	s.dns.SetExcluded(cfg.ExcludedDomains)
-	s.dns.SetLogRetention(cfg.Settings.LogRetention)
-	s.tracker.SetLogRetention(cfg.Settings.LogRetention)
-	if s.db != nil {
+	if subPoliciesChanged {
+		s.router.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, mihomoHomeDir())
+	}
+	if dnsChanged {
+		if err := s.dns.UpdateConfig(cfg.DNS); err != nil {
+			return err
+		}
+	}
+	if staticDNSChanged {
+		s.dns.SetStaticRules(cfg.StaticDNS)
+	}
+	if excludedChanged {
+		s.dns.SetExcluded(cfg.ExcludedDomains)
+	}
+	if retentionChanged {
+		s.dns.SetLogRetention(cfg.Settings.LogRetention)
+		s.tracker.SetLogRetention(cfg.Settings.LogRetention)
+	}
+	anyChanged := proxiesChanged || rulesChanged || subPoliciesChanged || dnsChanged || staticDNSChanged || excludedChanged || settingsChanged
+	if anyChanged && s.db != nil {
 		_ = s.db.SaveConfig(cfg)
 	}
 	return nil
+}
+
+// proxyMetaEqual compares only proxy fields used when compiling subscription policies,
+// ignoring transient latency/last-tested updates.
+func proxyMetaEqual(a, b []model.ProxyNode) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Name != b[i].Name || a[i].SubscriptionID != b[i].SubscriptionID || a[i].Source != b[i].Source {
+			return false
+		}
+	}
+	return true
 }
 
 func mihomoHomeDir() string {

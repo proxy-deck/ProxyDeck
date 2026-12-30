@@ -22,9 +22,10 @@ import (
 type RuleService struct {
 	store    *config.Store
 	engine   *router.Engine
-	dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
-	onChange func()
-	emit     func(name string, data any)
+	dialer        func(ctx context.Context, network, addr string) (net.Conn, error)
+	onChange      func()
+	onRulesChange func()
+	emit          func(name string, data any)
 	geoMu    sync.Mutex
 }
 
@@ -37,6 +38,12 @@ func NewRuleService(store *config.Store, engine *router.Engine) *RuleService {
 
 func (s *RuleService) SetOnChange(fn func()) {
 	s.onChange = fn
+}
+
+// SetOnRulesChange wires a lightweight callback for rule-only changes (toggle/reorder/edit/delete).
+// When unset, rule-only changes fall back to SetOnChange.
+func (s *RuleService) SetOnRulesChange(fn func()) {
+	s.onRulesChange = fn
 }
 
 // SetDialer wires a TUN-safe outbound dialer used when downloading GeoDB files.
@@ -77,6 +84,17 @@ func (s *RuleService) applyRules() []model.RoutingRule {
 	s.engine.SetRules(cfg.Rules)
 	s.engine.SetSubscriptionPolicies(cfg.Subscriptions, cfg.Proxies, defaultMihomoHomeDir())
 	if s.onChange != nil {
+		s.onChange()
+	}
+	return s.engine.Rules()
+}
+
+func (s *RuleService) applyRulesOnly() []model.RoutingRule {
+	cfg := s.store.Get()
+	s.engine.SetRules(cfg.Rules)
+	if s.onRulesChange != nil {
+		s.onRulesChange()
+	} else if s.onChange != nil {
 		s.onChange()
 	}
 	return s.engine.Rules()
@@ -228,7 +246,7 @@ func (s *RuleService) SaveRule(rule model.RoutingRule) ([]model.RoutingRule, err
 		return nil, err
 	}
 	slog.Info("rule saved", "rule_id", rule.ID, "name", rule.Name, "target", rule.Target, "is_new", isNew)
-	return s.applyRules(), nil
+	return s.applyRulesOnly(), nil
 }
 
 func (s *RuleService) DeleteRule(id string) ([]model.RoutingRule, error) {
@@ -257,7 +275,7 @@ func (s *RuleService) DeleteRule(id string) ([]model.RoutingRule, error) {
 		return nil, err
 	}
 	slog.Info("rule deleted", "rule_id", id)
-	return s.applyRules(), nil
+	return s.applyRulesOnly(), nil
 }
 
 func (s *RuleService) ReorderRules(orderedIDs []string) ([]model.RoutingRule, error) {
@@ -298,7 +316,7 @@ func (s *RuleService) ReorderRules(orderedIDs []string) ([]model.RoutingRule, er
 		return nil, err
 	}
 	slog.Info("rules reordered", "count", len(orderedIDs))
-	return s.applyRules(), nil
+	return s.applyRulesOnly(), nil
 }
 
 func (s *RuleService) ToggleRule(id string, enabled bool) ([]model.RoutingRule, error) {
@@ -316,7 +334,7 @@ func (s *RuleService) ToggleRule(id string, enabled bool) ([]model.RoutingRule, 
 		return nil, err
 	}
 	slog.Info("rule toggled", "rule_id", id, "enabled", enabled)
-	return s.applyRules(), nil
+	return s.applyRulesOnly(), nil
 }
 
 func (s *RuleService) UpdateRuleTarget(id string, target string) ([]model.RoutingRule, error) {
@@ -340,7 +358,7 @@ func (s *RuleService) UpdateRuleTarget(id string, target string) ([]model.Routin
 		return nil, err
 	}
 	slog.Info("rule target updated", "rule_id", id, "target", target)
-	return s.applyRules(), nil
+	return s.applyRulesOnly(), nil
 }
 
 func (s *RuleService) TestMatch(process, domain string) model.RuleMatchResult {

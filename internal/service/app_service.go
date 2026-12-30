@@ -34,6 +34,14 @@ type AppService struct {
 	taskbarWidget    *sys.TaskbarWidget
 	onLanguageChange func(string)
 	lastErr          string
+
+	syncRulesMu      sync.Mutex
+	syncRulesRunning bool
+	syncRulesPending bool
+
+	syncCfgMu      sync.Mutex
+	syncCfgRunning bool
+	syncCfgPending bool
 }
 
 func NewAppService(store *config.Store, tunEng *tun.Engine, dnsEng *dns.Engine, trk *tracker.Tracker, helper *daemon.Client) *AppService {
@@ -184,6 +192,80 @@ func (s *AppService) SyncHelperConfig() {
 	_ = s.helper.SyncConfig(ctx, s.store.Get())
 }
 
+// SyncHelperConfigAsync pushes the current config snapshot in the background,
+// coalescing rapid updates so UI actions never stall on helper IPC.
+func (s *AppService) SyncHelperConfigAsync() {
+	if s.helper == nil || !s.helper.IsRunning() {
+		return
+	}
+	s.syncCfgMu.Lock()
+	if s.syncCfgRunning {
+		s.syncCfgPending = true
+		s.syncCfgMu.Unlock()
+		return
+	}
+	s.syncCfgRunning = true
+	s.syncCfgMu.Unlock()
+
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = s.helper.SyncConfig(ctx, s.store.Get())
+			cancel()
+
+			s.syncCfgMu.Lock()
+			if s.syncCfgPending {
+				s.syncCfgPending = false
+				s.syncCfgMu.Unlock()
+				continue
+			}
+			s.syncCfgRunning = false
+			s.syncCfgMu.Unlock()
+			return
+		}
+	}()
+}
+
+// SyncHelperRules asynchronously pushes only the routing rules to the helper daemon,
+// coalescing rapid changes so rule toggles never block the UI.
+// Falls back to SyncHelperConfig if an older helper lacks /v1/rules/sync.
+func (s *AppService) SyncHelperRules() {
+	if s.helper == nil || !s.helper.IsRunning() {
+		return
+	}
+	s.syncRulesMu.Lock()
+	if s.syncRulesRunning {
+		s.syncRulesPending = true
+		s.syncRulesMu.Unlock()
+		return
+	}
+	s.syncRulesRunning = true
+	s.syncRulesMu.Unlock()
+
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			err := s.helper.SyncRules(ctx, s.store.Get().Rules)
+			cancel()
+			if err != nil {
+				ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = s.helper.SyncConfig(ctx2, s.store.Get())
+				cancel2()
+			}
+
+			s.syncRulesMu.Lock()
+			if s.syncRulesPending {
+				s.syncRulesPending = false
+				s.syncRulesMu.Unlock()
+				continue
+			}
+			s.syncRulesRunning = false
+			s.syncRulesMu.Unlock()
+			return
+		}
+	}()
+}
+
 func (s *AppService) GetSettings() model.AppSettings {
 	return s.store.Get().Settings
 }
@@ -214,7 +296,8 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	default:
 		settings.FlagFont = config.DefaultFlagFont()
 	}
-	prevAutoStart := s.store.Get().Settings.AutoStart
+	prevSettings := s.store.Get().Settings
+	prevAutoStart := prevSettings.AutoStart
 	if prevAutoStart != settings.AutoStart {
 		if err := sys.SetAutoStart(settings.AutoStart, ""); err != nil {
 			slog.Error("autostart update failed", "enable", settings.AutoStart, "error", err)
@@ -241,7 +324,9 @@ func (s *AppService) SaveSettings(settings model.AppSettings) (model.AppSettings
 	if onLang != nil {
 		onLang(settings.Language)
 	}
-	s.SyncHelperConfig()
+	if prevSettings.LogRetention != settings.LogRetention || prevSettings.TunName != settings.TunName || prevSettings.TunMTU != settings.TunMTU {
+		s.SyncHelperConfigAsync()
+	}
 	return settings, nil
 }
 
