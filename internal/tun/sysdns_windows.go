@@ -3,6 +3,7 @@
 package tun
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"strings"
@@ -24,6 +25,10 @@ func newSystemDNSBackup() *systemDNSBackup {
 }
 
 func (b *systemDNSBackup) discoverFirstDNS() string {
+	return b.discoverDNSForInterface("")
+}
+
+func (b *systemDNSBackup) discoverDNSForInterface(preferredAlias string) string {
 	size := uint32(16 * 1024)
 	var buf []byte
 	var err error
@@ -42,7 +47,8 @@ func (b *systemDNSBackup) discoverFirstDNS() string {
 		return "223.5.5.5:53"
 	}
 
-	var firstV6 string
+	preferredAlias = strings.ToLower(strings.TrimSpace(preferredAlias))
+	var prefV4, prefV6, anyV4, anyV6 string
 	for aa := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])); aa != nil; aa = aa.Next {
 		if aa.OperStatus != windows.IfOperStatusUp || aa.IfType == windows.IF_TYPE_SOFTWARE_LOOPBACK {
 			continue
@@ -53,6 +59,7 @@ func (b *systemDNSBackup) discoverFirstDNS() string {
 			strings.Contains(desc, "wintun") || strings.Contains(desc, "proxydeck") {
 			continue
 		}
+		isPreferred := preferredAlias != "" && friendly == preferredAlias
 		for dnsAddr := aa.FirstDnsServerAddress; dnsAddr != nil; dnsAddr = dnsAddr.Next {
 			ip := dnsAddr.Address.IP()
 			if ip == nil {
@@ -68,18 +75,31 @@ func (b *systemDNSBackup) discoverFirstDNS() string {
 				if strings.HasPrefix(s, "198.18.") {
 					continue
 				}
-				return net.JoinHostPort(s, "53")
+				hp := net.JoinHostPort(s, "53")
+				if isPreferred && prefV4 == "" {
+					prefV4 = hp
+				}
+				if anyV4 == "" {
+					anyV4 = hp
+				}
+				continue
 			}
 			if winSiteLocalDNS.Contains(addr) {
 				continue
 			}
-			if firstV6 == "" {
-				firstV6 = net.JoinHostPort(addr.String(), "53")
+			hp := net.JoinHostPort(addr.String(), "53")
+			if isPreferred && prefV6 == "" {
+				prefV6 = hp
+			}
+			if anyV6 == "" {
+				anyV6 = hp
 			}
 		}
 	}
-	if firstV6 != "" {
-		return firstV6
+	for _, cand := range []string{prefV4, anyV4, prefV6, anyV6} {
+		if cand != "" {
+			return cand
+		}
 	}
 	return "223.5.5.5:53"
 }
@@ -102,5 +122,15 @@ func (b *systemDNSBackup) applyTUN(_ string) error {
 	b.mu.Unlock()
 	return nil
 }
+
+func (b *systemDNSBackup) refreshPrimary(_ context.Context, ifaceName string) string {
+	server := b.discoverDNSForInterface(ifaceName)
+	b.mu.Lock()
+	b.primary = server
+	b.mu.Unlock()
+	return server
+}
+
+func (b *systemDNSBackup) ensureTUN(_ context.Context, _ string) {}
 
 func (b *systemDNSBackup) restore() {}

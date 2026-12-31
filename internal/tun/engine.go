@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	singtun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/logger"
+	"github.com/sagernet/sing/common/x/list"
 
 	"proxydeck/internal/dns"
 	"proxydeck/internal/model"
@@ -36,12 +38,16 @@ type Engine struct {
 	lastErr        string
 	runCtx         context.Context
 	cancel         context.CancelFunc
+	netWatchDone   chan struct{}
 	dnsSem         chan struct{}
 	tunDev         singtun.Tun
 	stack          singtun.Stack
 	netMonitor     singtun.NetworkUpdateMonitor
 	ifaceMonitor   singtun.DefaultInterfaceMonitor
+	ifaceSub       *list.Element[singtun.DefaultInterfaceUpdateCallback]
 	ifaceFinder    *control.DefaultInterfaceFinder
+	tunGateway4    netip.Addr
+	subnetRoutes   []netip.Prefix
 	dnsBackup      *systemDNSBackup
 	registry       *proxy.Registry
 	router         *router.Engine
@@ -130,6 +136,7 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return fmt.Errorf("create default interface monitor: %w", err)
 	}
 	if err := ifaceMon.Start(); err != nil {
+		_ = ifaceMon.Close()
 		_ = netMon.Close()
 		cancel()
 		e.lastErr = err.Error()
@@ -165,9 +172,12 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		mtu = 9000
 	}
 	var defaultIfaceName string
+	var defaultIfaceSig string
 	if di := ifaceMon.DefaultInterface(); di != nil {
 		defaultIfaceName = di.Name
+		defaultIfaceSig = interfaceSignature(di)
 	}
+	initialSubRoutes := buildSplitSubnetRoutes(defaultIfaceName)
 	tunName := strings.TrimSpace(settings.TunName)
 	tunOpts := singtun.Options{
 		Name:                    tunName,
@@ -264,24 +274,145 @@ func (e *Engine) Start(parentCtx context.Context, settings model.AppSettings, dn
 		return fmt.Errorf("start gVisor stack: %w", err)
 	}
 
-	// Backup and switch system DNS on macOS.
+	// Backup and switch system DNS on macOS first so manual/static DNS settings are
+	// recorded in dnsBackup before resolving the active interface's physical DNS.
 	if err := e.dnsBackup.applyTUN(dnsServerIP.String()); err != nil {
 		slog.Warn("apply TUN system DNS warning", "dns_server", dnsServerIP.String(), "error", err)
 	}
+	e.dnsBackup.refreshPrimary(ctx, defaultIfaceName)
+
+	tunNameLog, _ := ownTunName.Load().(string)
+	tunGateway4 := tunOpts.Inet4GatewayAddr()
+	netChangeCh := make(chan struct{}, 1)
+	netWatchDone := make(chan struct{})
 
 	e.runCtx = ctx
 	e.cancel = cancel
+	e.netWatchDone = netWatchDone
 	e.tunDev = tunDev
 	e.stack = stack
 	e.netMonitor = netMon
 	e.ifaceMonitor = ifaceMon
 	e.ifaceFinder = ifaceFinder
+	e.tunGateway4 = tunGateway4
+	e.subnetRoutes = initialSubRoutes
+	e.ifaceSub = ifaceMon.RegisterCallback(func(_ *control.Interface, _ int) {
+		select {
+		case netChangeCh <- struct{}{}:
+		default:
+		}
+	})
 	e.running = true
 	e.lastErr = ""
-	tunNameLog, _ := ownTunName.Load().(string)
-	slog.Info("TUN engine started", "tun_name", tunNameLog, "default_iface", defaultIfaceName, "cidr", inet4Prefix.String(), "dns_ip", dnsServerIP.String(), "mtu", mtu)
+	slog.Info("TUN engine started", "tun_name", tunNameLog, "default_iface", defaultIfaceName, "cidr", inet4Prefix.String(), "dns_ip", dnsServerIP.String(), "gateway", tunGateway4.String(), "mtu", mtu)
+	go e.watchNetworkChanges(ctx, ifaceMon, netChangeCh, netWatchDone, tunNameLog, dnsServerIP.String(), tunGateway4, defaultIfaceName, defaultIfaceSig, initialSubRoutes)
 	go e.pruneDeadProcessConnections(ctx)
 	return nil
+}
+
+// interfaceSignature builds a stable summary of the physical interface identity
+// and its IPv4 subnets so redundant route events can be skipped.
+func interfaceSignature(di *control.Interface) string {
+	if di == nil {
+		return ""
+	}
+	var nets []string
+	for _, a := range di.Addresses {
+		if a.IsValid() && a.Addr().Is4() {
+			nets = append(nets, a.String())
+		}
+	}
+	sort.Strings(nets)
+	return fmt.Sprintf("%s#%d|%s", di.Name, di.Index, strings.Join(nets, ","))
+}
+
+// watchNetworkChanges serializes OS network switches (Wi-Fi change, Ethernet
+// plug/unplug, DHCP renewal, sleep/wake) on a single worker goroutine so events
+// are never processed out of order and Stop() can cleanly wait for completion
+// before restoring system DNS and removing routes.
+func (e *Engine) watchNetworkChanges(
+	ctx context.Context,
+	ifaceMon singtun.DefaultInterfaceMonitor,
+	ch <-chan struct{},
+	done chan struct{},
+	ownTunName string,
+	dnsServer string,
+	tunGateway4 netip.Addr,
+	lastIfaceName string,
+	lastIfaceSig string,
+	subnetRoutes []netip.Prefix,
+) {
+	defer func() {
+		// Publish final tracked subnet routes before signaling done to Stop().
+		e.subnetRoutes = subnetRoutes
+		close(done)
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+
+		di := ifaceMon.DefaultInterface()
+		if di == nil {
+			if lastIfaceSig != "" || lastIfaceName != "" {
+				slog.Info("TUN default interface lost, resetting pooled connections", "prev_iface", lastIfaceName)
+				lastIfaceName = ""
+				lastIfaceSig = ""
+				if e.registry != nil {
+					e.registry.ResetPooledConnections()
+				}
+			}
+			continue
+		}
+		if ownTunName != "" && di.Name == ownTunName {
+			continue
+		}
+
+		sig := interfaceSignature(di)
+		if sig == lastIfaceSig {
+			continue
+		}
+
+		prevName := lastIfaceName
+		// Ensure any newly attached service's original static DNS is backed up before refreshing primary.
+		e.dnsBackup.ensureTUN(ctx, dnsServer)
+		if ctx.Err() != nil {
+			return
+		}
+		newDNS := e.dnsBackup.refreshPrimary(ctx, di.Name)
+		if ctx.Err() != nil {
+			return
+		}
+		subnetRoutes = syncSubnetRoutes(subnetRoutes, buildSplitSubnetRoutes(di.Name), tunGateway4)
+		flushInterfaceARP(di.Name)
+		flushDNSCache()
+
+		lastIfaceName = di.Name
+		lastIfaceSig = sig
+
+		if e.dns != nil {
+			e.dns.ClearCache()
+		}
+		if e.registry != nil {
+			e.registry.ResetPooledConnections()
+		}
+		if e.tracker != nil {
+			e.tracker.CloseAll()
+		}
+
+		slog.Info("TUN network changed, refreshed state",
+			"prev_iface", prevName,
+			"new_iface", di.Name,
+			"dns_server", newDNS,
+			"subnet_routes", len(subnetRoutes),
+		)
+	}
 }
 
 // pruneDeadProcessConnections periodically closes tracked connections whose owning
@@ -318,16 +449,28 @@ func (e *Engine) Stop() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	// Unregister network change callback and wait for the watcher goroutine to
+	// exit BEFORE restoring DNS or removing routes, so an in-flight network
+	// change cannot re-apply TUN DNS or routes after Stop().
+	if e.ifaceMonitor != nil && e.ifaceSub != nil {
+		e.ifaceMonitor.UnregisterCallback(e.ifaceSub)
+		e.ifaceSub = nil
+	}
+	if e.cancel != nil {
+		e.cancel()
+		e.cancel = nil
+	}
+	if e.netWatchDone != nil {
+		<-e.netWatchDone
+		e.netWatchDone = nil
+	}
+	e.runCtx = nil
+
 	// Always attempt DNS rollback even if partially started.
 	e.dnsBackup.restore()
 	e.registry.Hooks().SetOverrides(nil, nil, nil)
 	e.registry.ResetPooledConnections()
 
-	if e.cancel != nil {
-		e.cancel()
-		e.cancel = nil
-	}
-	e.runCtx = nil
 	if e.tracker != nil {
 		e.tracker.CloseAll()
 	}
@@ -352,6 +495,11 @@ func (e *Engine) Stop() error {
 		_ = e.netMonitor.Close()
 		e.netMonitor = nil
 	}
+	if len(e.subnetRoutes) > 0 {
+		removeSubnetRoutes(e.subnetRoutes, e.tunGateway4)
+		e.subnetRoutes = nil
+	}
+	e.tunGateway4 = netip.Addr{}
 	e.running = false
 	if firstErr != nil {
 		e.lastErr = firstErr.Error()

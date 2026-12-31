@@ -21,13 +21,13 @@ func (e *Engine) installOutboundOverrides(
 	ifaceMon singtun.DefaultInterfaceMonitor,
 	getOwnTunName func() string,
 ) {
-	bindToPhysical := func() (control.Func, string, int) {
+	bindToPhysical := func() (control.Func, string, int, error) {
 		di := ifaceMon.DefaultInterface()
 		ownName := getOwnTunName()
 		if di == nil || (ownName != "" && di.Name == ownName) {
-			return nil, "", 0
+			return nil, "", 0, singtun.ErrNoRoute
 		}
-		return control.BindToInterface(ifaceFinder, di.Name, di.Index), di.Name, di.Index
+		return control.BindToInterface(ifaceFinder, di.Name, di.Index), di.Name, di.Index, nil
 	}
 
 	// Resolve names through the physical DNS server instead of system DNS.
@@ -41,12 +41,14 @@ func (e *Engine) installOutboundOverrides(
 				slog.Warn("tun physical dns dial failed", "network", network, "error", "no physical DNS server available")
 				return nil, errors.New("no physical DNS server available")
 			}
+			ctl, ifaceName, ifaceIdx, err := bindToPhysical()
+			if err != nil {
+				slog.Warn("tun physical dns dial skipped: no physical interface", "network", network, "dns_server", server, "error", err)
+				return nil, err
+			}
 			var rd net.Dialer
 			rd.Timeout = 5 * time.Second
-			ctl, ifaceName, ifaceIdx := bindToPhysical()
-			if ctl != nil {
-				rd.Control = ctl
-			}
+			rd.Control = ctl
 			start := time.Now()
 			conn, err := rd.DialContext(rctx, network, server)
 			dur := time.Since(start).Milliseconds()
@@ -65,20 +67,28 @@ func (e *Engine) installOutboundOverrides(
 		nd.Timeout = 15 * time.Second
 		nd.KeepAlive = 30 * time.Second
 		nd.Resolver = physicalResolver
-		ctl, ifaceName, ifaceIdx := bindToPhysical()
-		if ctl != nil {
+		if !isLoopbackHostPort(addr) {
+			ctl, ifaceName, ifaceIdx, err := bindToPhysical()
+			if err != nil {
+				slog.Debug("tun outbound bind skipped: no physical interface", "op", "dial", "network", network, "addr", addr, "error", err)
+				return nil, err
+			}
 			nd.Control = ctl
+			slog.Debug("tun outbound bind", "op", "dial", "network", network, "addr", addr, "iface", ifaceName, "iface_index", ifaceIdx)
 		}
-		slog.Debug("tun outbound bind", "op", "dial", "network", network, "addr", addr, "iface", ifaceName, "iface_index", ifaceIdx)
 		return nd.DialContext(dctx, network, addr)
 	}
 	boundPacket := func(pctx context.Context, network, addr string) (net.PacketConn, error) {
 		var lc net.ListenConfig
-		ctl, ifaceName, ifaceIdx := bindToPhysical()
-		if ctl != nil {
+		if !isLoopbackHostPort(addr) {
+			ctl, ifaceName, ifaceIdx, err := bindToPhysical()
+			if err != nil {
+				slog.Debug("tun outbound bind skipped: no physical interface", "op", "packet", "network", network, "addr", addr, "error", err)
+				return nil, err
+			}
 			lc.Control = ctl
+			slog.Debug("tun outbound bind", "op", "packet", "network", network, "addr", addr, "iface", ifaceName, "iface_index", ifaceIdx)
 		}
-		slog.Debug("tun outbound bind", "op", "packet", "network", network, "addr", addr, "iface", ifaceName, "iface_index", ifaceIdx)
 		return lc.ListenPacket(pctx, network, addr)
 	}
 	boundResolveUDPAddr := func(rctx context.Context, network, address string) (*net.UDPAddr, error) {
@@ -122,4 +132,20 @@ func (e *Engine) installOutboundOverrides(
 		return &net.UDPAddr{IP: chosen, Port: port}, nil
 	}
 	e.registry.Hooks().SetOverrides(boundDial, boundPacket, boundResolveUDPAddr)
+}
+
+func isLoopbackHostPort(addr string) bool {
+	if addr == "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
